@@ -1,0 +1,17 @@
+name: macos app
+on:
+  push:
+    paths: ['MacApp/**', '.github/workflows/macos-app.yml']
+  workflow_dispatch:
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: xenoci-macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        working-directory: MacApp
+        run: time swift build -c release && file .build/release/QAMac

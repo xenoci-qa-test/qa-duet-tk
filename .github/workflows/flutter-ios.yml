@@ -3,9 +3,13 @@ on:
   push:
     paths: ['.github/workflows/flutter-ios.yml']
   workflow_dispatch:
+concurrency:
+  group: flutter-ios-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   flutter:
     runs-on: xenoci-macos-latest
+    timeout-minutes: 30
     steps:
       - name: preinstalled tools
         run: which flutter node pod ruby java || true; flutter --version || echo "no flutter"
