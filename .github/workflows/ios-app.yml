@@ -1,0 +1,25 @@
+name: ios app
+on:
+  push:
+    paths: ['IOSApp/**', '.github/workflows/ios-app.yml']
+  workflow_dispatch:
+concurrency:
+  group: ios-app-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: xenoci-macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: install xcodegen
+        run: time brew install xcodegen
+      - name: generate project
+        working-directory: IOSApp
+        run: xcodegen generate
+      - name: test on simulator
+        working-directory: IOSApp
+        run: |
+          DEST=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [0-9A-Za-z ]+' | sed 's/ *$//')
+          echo "simulator: $DEST"
+          time xcodebuild test -project QAApp.xcodeproj -scheme QAApp -destination "platform=iOS Simulator,name=$DEST" -quiet

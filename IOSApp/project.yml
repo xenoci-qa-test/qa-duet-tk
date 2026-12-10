@@ -1,0 +1,34 @@
+name: QAApp
+options:
+  bundleIdPrefix: com.example
+targets:
+  QAApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Sources]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.qaapp
+        CODE_SIGNING_ALLOWED: NO
+  QAAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Tests]
+    dependencies:
+      - target: QAApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.qaapptests
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  QAApp:
+    build:
+      targets:
+        QAApp: all
+    test:
+      targets: [QAAppTests]
