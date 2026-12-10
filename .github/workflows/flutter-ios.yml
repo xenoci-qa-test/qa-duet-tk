@@ -1,0 +1,20 @@
+name: flutter ios
+on:
+  push:
+    paths: ['.github/workflows/flutter-ios.yml']
+  workflow_dispatch:
+jobs:
+  flutter:
+    runs-on: xenoci-macos-latest
+    steps:
+      - name: preinstalled tools
+        run: which flutter node pod ruby java || true; flutter --version || echo "no flutter"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: create and build
+        run: |
+          flutter create --platforms=ios qa_flutter
+          cd qa_flutter
+          time flutter build ios --simulator --debug
