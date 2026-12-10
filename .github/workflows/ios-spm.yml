@@ -1,0 +1,18 @@
+name: ios spm
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  ios:
+    runs-on: xenoci-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cache before
+        run: date -u +%FT%TZ; du -sh ~/Library/Developer/Xcode/DerivedData 2>/dev/null || echo "no DerivedData"
+      - name: build for iOS simulator
+        run: time xcodebuild -scheme Hello -destination 'generic/platform=iOS Simulator' build -quiet
+      - name: test on macOS
+        run: time swift test
+      - name: cache after
+        run: date -u +%FT%TZ; du -sh ~/Library/Developer/Xcode/DerivedData 2>/dev/null || echo "no DerivedData"
