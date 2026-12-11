@@ -1,0 +1,15 @@
+name: qa-runner-cancel
+on:
+  workflow_dispatch:
+concurrency:
+  group: qa-runner-cancel
+  cancel-in-progress: true
+jobs:
+  long:
+    runs-on: xenoci
+    steps:
+      - name: Long work
+        run: |
+          echo "QA cancel start $(date -u +%H:%M:%S)"
+          sleep 240
+          echo "QA cancel end $(date -u +%H:%M:%S)"
