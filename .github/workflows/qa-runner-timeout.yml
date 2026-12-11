@@ -1,0 +1,25 @@
+name: qa-runner-timeout
+on:
+  workflow_dispatch:
+jobs:
+  timeout:
+    runs-on: xenoci
+    timeout-minutes: 1
+    steps:
+      - name: Sleep past the limit
+        run: |
+          echo "QA timeout start $(date -u +%H:%M:%S)"
+          sleep 120
+  artifact:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make a file
+        run: |
+          swift test 2>&1 | tail -3 > qa-result.txt
+          echo "QA macos=$(sw_vers -productVersion) xcode=$(xcodebuild -version | head -1) cpu=$(sysctl -n hw.ncpu)" | tee -a qa-result.txt
+          cat qa-result.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-result
+          path: qa-result.txt
