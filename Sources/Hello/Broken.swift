@@ -1,6 +1,5 @@
-// QA: compile error on purpose (line 4)
-public enum QABroken {
-    public static func value() -> Int {
-        return "not an int"
-    }
+// Compile-error test for PR annotations (do not merge)
+
+public func brokenNumber() -> Int {
+    return "not an int"
 }
