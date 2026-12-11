@@ -1,0 +1,14 @@
+Sources/Hello/Broken.swift
+  h_db2ccf50feda54 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "89df7eed63b75be610bd3ec258372a08037ea894",
+  "prompts": {},
+  "humans": {
+    "h_db2ccf50feda54": {
+      "author": "xenobox-qa-bot <qa@xenobox.dev>"
+    }
+  }
+}
