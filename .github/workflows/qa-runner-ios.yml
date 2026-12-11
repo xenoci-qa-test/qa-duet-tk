@@ -1,0 +1,21 @@
+name: qa-runner-ios
+on:
+  workflow_dispatch:
+jobs:
+  ios-test:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          which xcodegen || brew install xcodegen
+          cd IOSApp && xcodegen generate
+      - name: Test on simulator
+        run: |
+          cd IOSApp
+          xcodebuild test -project QAApp.xcodeproj -scheme QAApp \
+            -destination 'platform=iOS Simulator,name=iPhone 17' 2>&1 | tail -15
+      - name: Report
+        if: always()
+        run: |
+          echo "QA ios xcode=$(xcodebuild -version | head -1) sims=$(xcrun simctl list devices available | grep -c iPhone)" | tee -a "$GITHUB_STEP_SUMMARY"
