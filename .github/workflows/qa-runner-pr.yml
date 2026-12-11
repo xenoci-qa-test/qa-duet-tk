@@ -1,0 +1,11 @@
+name: qa-runner-pr
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift build
+        run: swift build 2>&1 | tail -20
+        shell: bash -o pipefail {0}
