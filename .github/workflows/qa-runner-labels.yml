@@ -1,0 +1,17 @@
+name: qa-runner-labels
+on:
+  workflow_dispatch:
+jobs:
+  labels:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [xenoci-standard, xenoci-macos]
+    runs-on: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift test
+        run: swift test 2>&1 | tail -3
+      - name: Report
+        if: always()
+        run: echo "QA label=${{ matrix.label }} macos=$(sw_vers -productVersion) xcode=$(xcodebuild -version | head -1) cpu=$(sysctl -n hw.ncpu) git=$(which git)"
