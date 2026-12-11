@@ -1,0 +1,16 @@
+name: qa-runner-parallel
+on:
+  workflow_dispatch:
+jobs:
+  par:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work
+        run: |
+          echo "QA par n=${{ matrix.n }} start=$(date -u +%H:%M:%S) cpu=$(sysctl -n hw.ncpu)" | tee -a "$GITHUB_STEP_SUMMARY"
+          swift test 2>&1 | tail -2
