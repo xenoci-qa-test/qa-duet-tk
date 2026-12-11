@@ -1,0 +1,33 @@
+name: qa-runner-swift
+on:
+  workflow_dispatch:
+jobs:
+  swift-xenoci:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine info
+        run: |
+          sw_vers
+          xcodebuild -version
+          sysctl -n machdep.cpu.brand_string
+          df -h / | tail -1
+          date -u
+      - name: SPM cache
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+      - name: Swift test
+        run: swift test 2>&1 | tail -20
+  swift-latest:
+    runs-on: xenoci-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine info
+        run: |
+          sw_vers
+          xcodebuild -version
+          date -u
+      - name: Swift test
+        run: swift test 2>&1 | tail -20
