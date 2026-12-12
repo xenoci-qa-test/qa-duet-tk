@@ -1,0 +1,16 @@
+name: qa-toolset
+on:
+  workflow_dispatch:
+jobs:
+  tools:
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: |
+          v() { if command -v "$1" >/dev/null 2>&1; then printf '%s=%s; ' "$1" "$("$@" 2>&1 | head -1 | tr -s ' ' | cut -c1-60)"; else printf '%s=MISSING; ' "$1"; fi; }
+          line=""
+          for t in "git --version" "git-lfs --version" "brew --version" "node --version" "npm --version" "ruby --version" "pod --version" "fastlane --version" "python3 --version" "java -version" "xcbeautify --version" "xcpretty --version" "swiftlint version" "gh --version" "jq --version" "cmake --version" "carthage version" "tuist version" "xcodegen --version"; do
+            line="$line$(v $t)"
+          done
+          echo "TOOLS $line"
+          echo "OS $(sw_vers -productVersion) arch=$(uname -m) xcodes=$(ls -d /Applications/Xcode*.app 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"
