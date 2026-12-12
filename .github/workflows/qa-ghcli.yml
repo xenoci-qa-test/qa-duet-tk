@@ -1,0 +1,21 @@
+name: qa-ghcli
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gh:
+    runs-on: xenoci
+    steps:
+      - run: echo "GH checkout start t=$(date -u +%T)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "GH checkout done t=$(date -u +%T) commits=$(git rev-list --count HEAD) head=$(git log -1 --format=%h)"
+          echo "GH api repo=$(gh api repos/${{ github.repository }} --jq .full_name 2>&1 | head -1)"
+          echo "GH api runs=$(gh run list -L 3 --json name,conclusion --jq '[.[]|.name+":"+.conclusion]|join(",")' 2>&1 | head -1)"
