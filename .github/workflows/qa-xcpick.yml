@@ -1,0 +1,37 @@
+name: qa-xcpick
+on: workflow_dispatch
+jobs:
+  pick:
+    runs-on: xenoci
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        xc: ["26.5", "26.6"]
+    steps:
+      - shell: bash
+        run: |
+          set -o pipefail
+          echo "XC runner=$RUNNER_NAME serial=$(system_profiler SPHardwareDataType | awk '/Serial/{print $4}')"
+          ls -d /Applications/Xcode*.app | tr '\n' ' '; echo
+          APP=""
+          for c in "/Applications/Xcode_${{ matrix.xc }}.app" "/Applications/Xcode_${{ matrix.xc }}.0.app" "/Applications/Xcode-${{ matrix.xc }}.app"; do
+            [ -d "$c" ] && APP="$c" && break
+          done
+          echo "XC want=${{ matrix.xc }} app=${APP:-none}"
+          [ -n "$APP" ] || exit 1
+          export DEVELOPER_DIR="$APP/Contents/Developer"
+          echo "XC version=$(xcodebuild -version | tr '\n' ' ')"
+          echo "XC runtimes=$(xcrun simctl list runtimes available | grep -o 'iOS [0-9.]*' | sort -u | tr '\n' ',')"
+          mkdir -p p/Sources/P && cd p
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "P", platforms: [.iOS(.v17)],
+            products: [.library(name: "P", targets: ["P"])],
+            targets: [.target(name: "P")])
+          EOF
+          echo 'public func hi() -> String { "hi" }' > Sources/P/P.swift
+          t=$(date +%s)
+          xcodebuild -scheme P -destination 'generic/platform=iOS Simulator' -derivedDataPath dd build -quiet 2>&1 | tail -3
+          echo "XC build rc=${PIPESTATUS[0]} secs=$(( $(date +%s) - t ))"
