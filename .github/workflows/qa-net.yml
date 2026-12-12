@@ -1,0 +1,21 @@
+name: qa-net
+on:
+  workflow_dispatch:
+jobs:
+  net:
+    runs-on: xenoci
+    steps:
+      - run: |
+          echo "proxy=$HTTPS_PROXY"
+          for u in https://github.com https://cdn.cocoapods.org https://registry.npmjs.org https://pypi.org/simple/ https://dl.google.com https://swiftpackageindex.com; do
+            r=$(curl -s -o /dev/null -w "%{http_code} %{time_total}s" --max-time 20 "$u" || echo "fail")
+            echo "NET $u $r"
+          done
+      - run: |
+          t0=$(date +%s)
+          curl -sL --max-time 120 -o /tmp/big.tar.gz https://github.com/apple/swift-nio/archive/refs/heads/main.tar.gz
+          ls -l /tmp/big.tar.gz | awk '{print "DL bytes="$5}'
+          echo "DL secs=$(( $(date +%s) - t0 ))"
+      - run: |
+          python3 -m pip download --no-deps -d /tmp/pip requests 2>&1 | tail -2
+          echo "NET-DONE"
