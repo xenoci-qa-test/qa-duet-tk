@@ -1,0 +1,22 @@
+name: qa-outputs
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    outputs:
+      word: ${{ steps.s.outputs.word }}
+    steps:
+      - id: s
+        run: |
+          echo "QA_ENV=env-ok" >> "$GITHUB_ENV"
+          echo "word=out-ok" >> "$GITHUB_OUTPUT"
+          mkdir -p "$HOME/qa-bin" && printf '#!/bin/sh\necho path-ok\n' > "$HOME/qa-bin/qatool" && chmod +x "$HOME/qa-bin/qatool"
+          echo "$HOME/qa-bin" >> "$GITHUB_PATH"
+          echo "### qa-outputs summary ok" >> "$GITHUB_STEP_SUMMARY"
+      - run: echo "OUT env=$QA_ENV step=${{ steps.s.outputs.word }} path=$(qatool 2>/dev/null || echo missing)"
+  two:
+    needs: one
+    runs-on: xenoci
+    steps:
+      - run: echo "OUT job=${{ needs.one.outputs.word }} env_in_two=${QA_ENV:-none}"
