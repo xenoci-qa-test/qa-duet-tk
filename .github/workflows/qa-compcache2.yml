@@ -1,0 +1,29 @@
+name: qa-compcache2
+on:
+  workflow_dispatch:
+jobs:
+  first:
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: &mk |
+          set -eo pipefail
+          mkdir -p ccpkg/Sources/CC && cd ccpkg
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "CC", platforms: [.macOS(.v13)], products: [.library(name: "CC", targets: ["CC"])], targets: [.target(name: "CC")])
+          EOF
+          for i in $(seq 1 40); do
+            printf 'public struct T%d { public init() {}; public func v() -> Int { (0..<%d).map { $0 * 3 }.reduce(0, +) } }\n' $i $i > Sources/CC/T$i.swift
+          done
+          echo "CC schemes: $(xcodebuild -list 2>/dev/null | sed -n '/Schemes:/,$p' | tr -s ' \n' ' ')"
+          s=$(date +%s)
+          xcodebuild -scheme CC -destination 'generic/platform=macOS' -derivedDataPath dd build -quiet 2>&1 | tail -5
+          echo "CC build=$(( $(date +%s) - s ))s xcode=$(xcodebuild -version | head -1)"
+  second:
+    needs: first
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: *mk
