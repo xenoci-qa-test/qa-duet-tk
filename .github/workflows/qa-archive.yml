@@ -1,0 +1,49 @@
+name: qa-archive
+on: workflow_dispatch
+jobs:
+  ar:
+    runs-on: xenoci
+    timeout-minutes: 20
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p w/App && cd w
+          cat > project.yml <<'EOF'
+          name: QAApp
+          options:
+            bundleIdPrefix: dev.qa.duet
+          targets:
+            QAApp:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              info:
+                path: App/Info.plist
+                properties:
+                  UILaunchScreen: {}
+          EOF
+          cat > App/QAApp.swift <<'EOF'
+          import SwiftUI
+          @main struct QAApp: App {
+            var body: some Scene { WindowGroup { Text("Archive QA") } }
+          }
+          EOF
+          xcodegen generate >/dev/null
+          t=$(date +%s)
+          xcodebuild archive -project QAApp.xcodeproj -scheme QAApp -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath out/QAApp.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > log.txt 2>&1
+          rc=$?
+          echo "AR rc=$rc secs=$(( $(date +%s) - t ))"
+          grep -E "ARCHIVE (SUCCEEDED|FAILED)|error:" log.txt | tail -3 | sed 's/^/AR log: /'
+          if [ -d out/QAApp.xcarchive ]; then
+            echo "AR size=$(du -sh out/QAApp.xcarchive | cut -f1) app=$(ls out/QAApp.xcarchive/Products/Applications 2>/dev/null) dsyms=$(ls out/QAApp.xcarchive/dSYMs 2>/dev/null | wc -l | tr -d ' ')"
+            cd out && zip -qry QAApp.xcarchive.zip QAApp.xcarchive && echo "AR zip=$(du -h QAApp.xcarchive.zip | cut -f1)"
+          fi
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-archive
+          path: w/out/QAApp.xcarchive.zip
