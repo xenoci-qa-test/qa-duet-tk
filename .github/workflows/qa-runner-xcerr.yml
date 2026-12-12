@@ -1,0 +1,12 @@
+name: qa-runner-xcerr
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  xcodebuild:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with xcodebuild
+        shell: bash -o pipefail {0}
+        run: xcodebuild build -scheme Hello -destination 'platform=macOS' | tail -25
