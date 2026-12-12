@@ -1,0 +1,40 @@
+name: qa-retry
+on: workflow_dispatch
+jobs:
+  rt:
+    runs-on: xenoci
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p p/Sources/RT p/Tests/RTTests && cd p
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "RT", platforms: [.iOS(.v17)],
+            products: [.library(name: "RT", targets: ["RT"])],
+            targets: [.target(name: "RT"), .testTarget(name: "RTTests", dependencies: ["RT"])])
+          EOF
+          echo 'public let v = 1' > Sources/RT/RT.swift
+          cat > Tests/RTTests/Flaky.swift <<'EOF'
+          import XCTest
+          final class Flaky: XCTestCase {
+            func testFlakyOnce() {
+              let f = NSTemporaryDirectory() + "qa-flaky-marker"
+              if FileManager.default.fileExists(atPath: f) { XCTAssertTrue(true); return }
+              FileManager.default.createFile(atPath: f, contents: nil)
+              XCTFail("QA flaky first attempt")
+            }
+            func testStable() { XCTAssertEqual(1, 1) }
+          }
+          EOF
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS-27-2" in k for x in v if x["name"].startswith("iPhone")))')
+          t=$(date +%s)
+          xcodebuild test -scheme RT -destination "id=$SIM" -derivedDataPath dd \
+            -retry-tests-on-failure -test-iterations 3 > log.txt 2>&1
+          rc=$?
+          echo "RT rc=$rc secs=$(( $(date +%s) - t ))"
+          echo "RT failed_lines=$(grep -ciE 'test case .*failed' log.txt) passed_lines=$(grep -ciE 'test case .*passed' log.txt)"
+          grep -iE "QA flaky|Executed [0-9]+ test|TEST (SUCCEEDED|FAILED)|retr" log.txt | tail -8 | sed 's/^/RT log: /'
+          exit $rc
