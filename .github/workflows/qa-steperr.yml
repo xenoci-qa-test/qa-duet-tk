@@ -1,0 +1,39 @@
+name: qa-steperr
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: soft fail
+        id: soft
+        continue-on-error: true
+        run: |
+          echo "SE soft start"
+          exit 3
+      - name: step timeout
+        id: slow
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          echo "SE slow start=$(date -u +%H:%M:%S)"
+          sleep 120
+          echo "SE slow should-not-print"
+      - name: after soft
+        run: |
+          echo "SE soft outcome=${{ steps.soft.outcome }} conclusion=${{ steps.soft.conclusion }}"
+          echo "SE slow outcome=${{ steps.slow.outcome }} conclusion=${{ steps.slow.conclusion }} now=$(date -u +%H:%M:%S)"
+      - name: hard fail
+        id: hard
+        run: |
+          echo "SE hard start"
+          exit 4
+      - name: skipped on failure
+        run: echo "SE should-not-print"
+      - name: on failure
+        if: failure()
+        run: echo "SE failure-step ran hard=${{ steps.hard.outcome }}"
+      - name: always
+        if: always()
+        run: echo "SE always ran job=${{ job.status }}"
