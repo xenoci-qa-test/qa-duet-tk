@@ -8,7 +8,7 @@ jobs:
       - run: |
           mkdir -p out
           dd if=/dev/urandom of=out/blob.bin bs=1m count=20
-          shasum -a 256 out/blob.bin | tee out/sum.txt
+          cd out && shasum -a 256 blob.bin | tee sum.txt
       - uses: actions/upload-artifact@v4
         with:
           name: qa-blob
@@ -23,4 +23,5 @@ jobs:
           path: in/
       - run: |
           cd in
+          ls -la
           shasum -a 256 -c sum.txt
