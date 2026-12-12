@@ -1,0 +1,17 @@
+name: qa-setupjava
+on:
+  workflow_dispatch:
+jobs:
+  java:
+    runs-on: xenoci
+    steps:
+      - run: echo "JAVA before t=$(date -u +%T)"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          echo "JAVA after t=$(date -u +%T) home=$JAVA_HOME"
+          java -version 2>&1 | head -1
+          printf 'public class Q { public static void main(String[] a){ System.out.println("JAVA run ok"); } }\n' > Q.java
+          javac Q.java && java Q
