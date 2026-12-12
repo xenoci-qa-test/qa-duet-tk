@@ -1,0 +1,33 @@
+name: qa-compcache5
+on:
+  workflow_dispatch:
+jobs:
+  base:
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: &mk |
+          set -eo pipefail
+          mkdir -p ccpkg/Sources/A ccpkg/Sources/B && cd ccpkg
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "CC", platforms: [.macOS(.v13)], products: [.library(name: "CC", targets: ["A", "B"])], targets: [.target(name: "A"), .target(name: "B")])
+          EOF
+          for m in A B; do
+            for i in $(seq 1 30); do
+              printf 'public struct %s%d { public init() {}; public func v() -> Int { (0..<%d).map { $0 * 7 }.reduce(0, +) } }\n' $m $i $i > Sources/$m/$m$i.swift
+            done
+          done
+          if [ "${CHANGE:-0}" = 1 ]; then echo 'public extension B1 { func w() -> Int { 9 } }' >> Sources/B/B1.swift; fi
+          s=$(date +%s)
+          xcodebuild -scheme CC -destination 'generic/platform=macOS' -derivedDataPath dd build -quiet 2>&1 | tail -2
+          echo "CC5 change=${CHANGE:-0} build=$(( $(date +%s) - s ))s"
+  changed:
+    needs: base
+    runs-on: xenoci
+    env:
+      CHANGE: 1
+    steps:
+      - shell: bash
+        run: *mk
