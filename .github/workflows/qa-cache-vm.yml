@@ -1,0 +1,27 @@
+name: qa-cache-vm
+on:
+  workflow_dispatch:
+jobs:
+  save:
+    runs-on: xenoci
+    steps:
+      - run: |
+          mkdir -p cachedir
+          head -c 50000000 /dev/urandom > cachedir/blob.bin
+          echo "CACHE save sum=$(shasum -a 256 cachedir/blob.bin | cut -d' ' -f1) t=$(date -u +%T)"
+      - uses: actions/cache/save@v4
+        with:
+          path: cachedir
+          key: qa-cache-${{ github.run_id }}
+      - run: echo "CACHE saved t=$(date -u +%T)"
+  restore:
+    needs: save
+    runs-on: xenoci
+    steps:
+      - run: echo "CACHE restore start t=$(date -u +%T)"
+      - id: c
+        uses: actions/cache/restore@v4
+        with:
+          path: cachedir
+          key: qa-cache-${{ github.run_id }}
+      - run: echo "CACHE check hit=${{ steps.c.outputs.cache-hit }} sum=$(shasum -a 256 cachedir/blob.bin 2>/dev/null | cut -d' ' -f1) t=$(date -u +%T)"
