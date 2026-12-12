@@ -1,0 +1,16 @@
+name: qa-ws
+on:
+  workflow_dispatch:
+jobs:
+  ws:
+    runs-on: xenoci
+    steps:
+      - run: |
+          echo "PWD=$PWD"
+          echo "BEFORE head=$(git rev-parse --short HEAD 2>/dev/null || echo none) dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ') files=$(ls -A | wc -l | tr -d ' ')"
+          for d in ~/Library/Caches/org.swift.swiftpm ~/Library/org.swift.swiftpm ~/.swiftpm; do
+            echo "SPMCACHE $d $(du -sh "$d" 2>/dev/null | cut -f1 || echo none) $(ls "$d"/repositories 2>/dev/null | head -3 | tr '\n' ' ')"
+          done
+      - uses: actions/checkout@v4
+      - run: |
+          echo "AFTER head=$(git rev-parse --short HEAD) dirty=$(git status --porcelain | wc -l | tr -d ' ') files=$(ls -A | wc -l | tr -d ' ')"
