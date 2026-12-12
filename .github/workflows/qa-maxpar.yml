@@ -1,0 +1,23 @@
+name: qa-maxpar
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenoci
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [1, 2, 3, 4]
+        exclude:
+          - n: 3
+        include:
+          - n: 2
+            extra: plus
+    steps:
+      - name: run
+        run: |
+          echo "MP n=${{ matrix.n }} extra=${{ matrix.extra || 'none' }} start=$(date -u +%H:%M:%S)"
+          sleep 20
+          echo "MP n=${{ matrix.n }} end=$(date -u +%H:%M:%S) runner=$RUNNER_NAME"
