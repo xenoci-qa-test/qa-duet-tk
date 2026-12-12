@@ -1,0 +1,25 @@
+name: qa-fleet
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    runs-on: xenoci
+    steps:
+      - run: |
+          mac=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print substr($4,1,8)}')
+          os=$(sw_vers -buildVersion)
+          set=""
+          for v in 26.4 26.4.1 26.5 26.6 27.2; do
+            p=/Applications/Xcode_$v.app/Contents/version.plist
+            if [ -e "$p" ]; then
+              b=$(/usr/libexec/PlistBuddy -c 'Print ProductBuildVersion' "$p")
+            else
+              b=none
+            fi
+            set="$set $v=$b"
+          done
+          echo "FLEET n=${{ matrix.n }} mac=$mac os=$os$set"
