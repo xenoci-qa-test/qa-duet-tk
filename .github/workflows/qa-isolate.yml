@@ -1,0 +1,19 @@
+name: qa-isolate
+on:
+  workflow_dispatch:
+jobs:
+  leave:
+    runs-on: xenoci
+    steps:
+      - run: |
+          nohup bash -c 'exec -a qaisolate_sleeper sleep 3000' >/dev/null 2>&1 &
+          echo "$(date -u +%T)" > /tmp/qa_isolate_tmp.txt
+          echo "$(date -u +%T)" > ~/qa_isolate_home.txt
+          sleep 2
+          echo "LEAVE host=$(hostname) pid=$(pgrep -f qaisolate_sleeper | head -1)"
+  check:
+    needs: leave
+    runs-on: xenoci
+    steps:
+      - run: |
+          echo "CHECK host=$(hostname) sleeper=$(pgrep -f qaisolate_sleeper | head -1 || true) tmp=$([ -f /tmp/qa_isolate_tmp.txt ] && echo yes || echo no) home=$([ -f ~/qa_isolate_home.txt ] && echo yes || echo no)"
