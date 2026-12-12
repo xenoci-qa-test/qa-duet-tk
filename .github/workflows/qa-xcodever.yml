@@ -1,0 +1,16 @@
+name: qa-xcodever
+on:
+  workflow_dispatch:
+jobs:
+  ver:
+    runs-on: xenoci
+    steps:
+      - run: |
+          for v in 26.0 26.0.0 26.3 26.3.0 26.4.1 26.5 26.6 27.2; do
+            app=/Applications/Xcode_$v.app
+            echo "== $v"
+            ls -ld "$app" | awk '{print $1, $NF}'
+            readlink "$app" || echo "(not a link)"
+            DEVELOPER_DIR=$app/Contents/Developer xcodebuild -version | tr '\n' ' '
+            echo
+          done
