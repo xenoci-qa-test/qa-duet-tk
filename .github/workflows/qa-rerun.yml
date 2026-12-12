@@ -1,0 +1,16 @@
+name: qa-rerun
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: attempt
+        run: |
+          echo "RA run_id=${{ github.run_id }} attempt=${{ github.run_attempt }} runner=$RUNNER_NAME start=$(date -u +%H:%M:%S)"
+          if [ "${{ github.run_attempt }}" -lt 2 ]; then
+            echo "RA failing on first attempt"
+            exit 1
+          fi
+          echo "RA passed on attempt ${{ github.run_attempt }}"
