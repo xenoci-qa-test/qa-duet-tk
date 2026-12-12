@@ -1,0 +1,16 @@
+name: qa-annot
+on:
+  workflow_dispatch:
+jobs:
+  annot:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "::notice file=README.md,line=1::QA notice on README line 1"
+          echo "::warning file=README.md,line=2,col=3::QA warning with column"
+          echo "::group::long output"
+          for i in $(seq 1 20000); do echo "line $i of 20000"; done
+          echo "::endgroup::"
+          echo "::error file=README.md,line=3,title=QA title::QA error with title"
+          exit 1
