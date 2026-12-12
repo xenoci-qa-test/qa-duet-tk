@@ -1,0 +1,77 @@
+name: qa-uitest
+on: workflow_dispatch
+jobs:
+  ui:
+    runs-on: xenoci
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p w/App w/UITests && cd w
+          cat > project.yml <<'EOF'
+          name: QAApp
+          options:
+            bundleIdPrefix: dev.qa.duet
+          targets:
+            QAApp:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              info:
+                path: App/Info.plist
+                properties:
+                  UILaunchScreen: {}
+            QAAppUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [UITests]
+              dependencies:
+                - target: QAApp
+          schemes:
+            QAApp:
+              build:
+                targets:
+                  QAApp: all
+              test:
+                targets: [QAAppUITests]
+          EOF
+          cat > App/QAApp.swift <<'EOF'
+          import SwiftUI
+          @main struct QAApp: App {
+            var body: some Scene { WindowGroup { ContentView() } }
+          }
+          struct ContentView: View {
+            @State var n = 0
+            var body: some View {
+              VStack {
+                Text("Count \(n)").accessibilityIdentifier("label")
+                Button("Tap") { n += 1 }.accessibilityIdentifier("tap")
+              }
+            }
+          }
+          EOF
+          cat > UITests/QAUITests.swift <<'EOF'
+          import XCTest
+          final class QAUITests: XCTestCase {
+            func testTap() {
+              let app = XCUIApplication()
+              app.launch()
+              XCTAssertEqual(app.staticTexts["label"].label, "Count 0")
+              app.buttons["tap"].tap()
+              XCTAssertEqual(app.staticTexts["label"].label, "Count 1")
+            }
+          }
+          EOF
+          xcodegen generate
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          echo "SIM $SIM"
+          t0=$(date +%s)
+          set +e
+          xcodebuild test -project QAApp.xcodeproj -scheme QAApp -destination "id=$SIM" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee log.txt | grep -E "Test Case|Executed|error:|TEST (SUCCEEDED|FAILED)"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "UITEST rc=$rc secs=$(( $(date +%s) - t0 ))"
+          exit $rc
