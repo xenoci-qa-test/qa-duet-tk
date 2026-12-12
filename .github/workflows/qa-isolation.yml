@@ -1,0 +1,25 @@
+name: qa-isolation
+on:
+  workflow_dispatch:
+jobs:
+  write:
+    runs-on: xenoci
+    steps:
+      - name: leave marker
+        run: |
+          echo "qa-marker $(date -u +%FT%TZ) $GITHUB_RUN_ID" | tee ~/qa-marker.txt
+          hostname; whoami
+  read:
+    needs: write
+    runs-on: xenoci
+    steps:
+      - name: look for marker
+        run: |
+          hostname; whoami
+          if [ -f ~/qa-marker.txt ]; then echo "MARKER FOUND:"; cat ~/qa-marker.txt; exit 1; else echo "clean: no marker"; fi
+  timeout:
+    runs-on: xenoci
+    timeout-minutes: 1
+    steps:
+      - name: sleep past timeout
+        run: for i in $(seq 1 18); do echo "tick $i"; sleep 10; done
