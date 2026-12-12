@@ -1,0 +1,41 @@
+name: qa-paratest3
+on: workflow_dispatch
+jobs:
+  pt:
+    runs-on: xenoci
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p p/Sources/PT p/Tests/PTTests && cd p
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "PT", platforms: [.iOS(.v17)],
+            products: [.library(name: "PT", targets: ["PT"])],
+            targets: [.target(name: "PT"), .testTarget(name: "PTTests", dependencies: ["PT"])])
+          EOF
+          echo 'public let v = 1' > Sources/PT/PT.swift
+          for c in A B C D E F; do
+            cat > Tests/PTTests/T$c.swift <<EOF
+          import XCTest
+          final class T$c: XCTestCase { func testSlow() { Thread.sleep(forTimeInterval: 5); XCTAssertTrue(true) } }
+          EOF
+          done
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS-27-2" in k for x in v if x["name"].startswith("iPhone")))')
+          xcodebuild build-for-testing -scheme PT -destination "id=$SIM" -derivedDataPath dd -quiet || exit 1
+          fail=0
+          for mode in NO YES; do
+            t=$(date +%s)
+            xcodebuild test-without-building -scheme PT -destination "id=$SIM" -derivedDataPath dd \
+              -parallel-testing-enabled $mode -parallel-testing-worker-count 3 > log_$mode.txt 2>&1
+            rc=$?
+            secs=$(( $(date +%s) - t ))
+            passed=$(grep -ciE "test case .*passed" log_$mode.txt)
+            clones=$(grep -oE "Clone [0-9]+ of [^']+" log_$mode.txt | sort -u | wc -l | tr -d ' ')
+            echo "PT3 parallel=$mode rc=$rc passed=$passed clones=$clones secs=$secs"
+            echo "PT3 $mode summary: $(grep -E 'TEST (SUCCEEDED|FAILED)|Executed [0-9]+ test' log_$mode.txt | tail -1)"
+            [ $rc -ne 0 ] && fail=1
+          done
+          exit $fail
