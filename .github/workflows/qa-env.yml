@@ -1,0 +1,17 @@
+name: qa-env
+on:
+  workflow_dispatch:
+jobs:
+  env:
+    runs-on: xenoci
+    steps:
+      - run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          df -h / | tail -1
+          xcode-select -p
+          ls /Applications | grep -i xcode
+          xcrun simctl list runtimes | tail -5
+          sudo -n true && echo "sudo: yes" || echo "sudo: no"
+          echo "home=$HOME user=$(whoami)"
+          brew --version | head -1 || true
