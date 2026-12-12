@@ -1,0 +1,26 @@
+name: qa-actcache
+on:
+  workflow_dispatch:
+concurrency:
+  group: qa-actcache
+  cancel-in-progress: true
+jobs:
+  cache:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: c
+        with:
+          path: ~/qa-cache-dir
+          key: qa-actcache-v1
+      - name: fill or use cache
+        run: |
+          echo "cache-hit=${{ steps.c.outputs.cache-hit }}"
+          if [ ! -f ~/qa-cache-dir/blob.bin ]; then
+            mkdir -p ~/qa-cache-dir
+            dd if=/dev/urandom of=~/qa-cache-dir/blob.bin bs=1m count=50
+          fi
+          ls -la ~/qa-cache-dir
+      - name: hold for cancel test
+        run: for i in $(seq 1 9); do echo "hold $i"; sleep 10; done
