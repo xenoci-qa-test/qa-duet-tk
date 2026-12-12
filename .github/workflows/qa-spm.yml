@@ -1,0 +1,23 @@
+name: qa-spm
+on:
+  workflow_dispatch:
+jobs:
+  spm:
+    runs-on: xenoci
+    steps:
+      - run: |
+          mkdir -p qaspm/Sources/qaspm && cd qaspm
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "qaspm",
+            dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0")],
+            targets: [.executableTarget(name: "qaspm", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])]
+          )
+          EOF
+          echo 'import ArgumentParser; @main struct Q: ParsableCommand { func run() { print("qaspm ok") } }' > Sources/qaspm/main.swift
+          t0=$(date +%s); swift package resolve 2>&1 | tail -2; t1=$(date +%s)
+          swift build -c release 2>&1 | tail -1; t2=$(date +%s)
+          .build/release/qaspm
+          echo "SPM resolve=$((t1-t0))s build=$((t2-t1))s"
