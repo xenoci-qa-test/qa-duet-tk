@@ -1,0 +1,41 @@
+name: qa-actions
+on: workflow_dispatch
+jobs:
+  act:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          mkdir -p .qa-act
+          cat > .qa-act/action.yml <<'EOF'
+          name: qa-act
+          inputs:
+            who:
+              required: true
+          outputs:
+            greeting:
+              value: ${{ steps.g.outputs.greeting }}
+          runs:
+            using: composite
+            steps:
+              - id: g
+                shell: bash
+                run: echo "greeting=hello ${{ inputs.who }}" >> "$GITHUB_OUTPUT"
+          EOF
+      - id: c
+        uses: ./.qa-act
+        with:
+          who: xenoci
+      - shell: bash
+        run: echo "ACT composite=${{ steps.c.outputs.greeting }}"
+      - id: s
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const r = await github.rest.repos.get({ owner: context.repo.owner, repo: context.repo.repo });
+            return `node=${process.version} repo=${r.data.full_name}`;
+      - shell: bash
+        run: echo "ACT script=${{ steps.s.outputs.result }}"
