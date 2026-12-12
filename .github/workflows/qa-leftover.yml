@@ -1,0 +1,14 @@
+name: qa-leftover
+on:
+  workflow_dispatch:
+jobs:
+  look:
+    runs-on: xenoci
+    steps:
+      - run: |
+          echo "PWD=$PWD"
+          ls -la
+          echo "LEFT qaspm=$([ -d qaspm ] && echo yes || echo no) build=$([ -d qaspm/.build ] && echo yes || echo no) Q.swift=$([ -f qaspm/Sources/qaspm/Q.swift ] && echo yes || echo no)"
+          du -sh qaspm 2>/dev/null || true
+          git status --porcelain 2>/dev/null | head -5 || echo "no git checkout"
+          date -u > marker.txt
