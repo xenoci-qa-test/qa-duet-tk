@@ -1,0 +1,44 @@
+name: qa-simlaunch
+on:
+  workflow_dispatch:
+jobs:
+  launch:
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p QAApp/Sources && cd QAApp
+          cat > project.yml <<'EOF'
+          name: QAApp
+          options:
+            bundleIdPrefix: dev.qa.duet
+          targets:
+            QAApp:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Sources]
+              info:
+                path: Sources/Info.plist
+                properties:
+                  UILaunchScreen: {}
+                  UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
+          EOF
+          cat > Sources/App.swift <<'EOF'
+          import SwiftUI
+          @main struct QAApp: App { var body: some Scene { WindowGroup { Text("QA Duet launch").font(.largeTitle) } } }
+          EOF
+          xcodegen generate --quiet
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcodebuild -project QAApp.xcodeproj -scheme QAApp -destination "platform=iOS Simulator,id=$ID" -derivedDataPath dd build -quiet 2>&1 | tail -2
+          s=$(date +%s); xcrun simctl boot "$ID" 2>/dev/null || true; xcrun simctl bootstatus "$ID" -b >/dev/null; b=$(( $(date +%s) - s ))
+          s=$(date +%s); xcrun simctl install "$ID" dd/Build/Products/Debug-iphonesimulator/QAApp.app; i=$(( $(date +%s) - s ))
+          s=$(date +%s); xcrun simctl launch "$ID" dev.qa.duet.QAApp; l=$(( $(date +%s) - s ))
+          sleep 3
+          mkdir -p shot && xcrun simctl io "$ID" screenshot shot/launch.png
+          echo "LAUNCH boot=${b}s install=${i}s launch=${l}s shot=$(stat -f%z shot/launch.png)B"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-simlaunch-shot
+          path: QAApp/shot/launch.png
