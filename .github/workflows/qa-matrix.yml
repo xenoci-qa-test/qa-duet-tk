@@ -3,16 +3,12 @@ on:
   pull_request:
   workflow_dispatch:
 jobs:
-  mac:
-    runs-on: xenoci-macos-latest
+  label:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [xenoci, xenoci-macos-latest, xenoci-macos, xenoci-standard]
+    runs-on: ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v4
-      - run: sw_vers && xcodebuild -version
-  intel:
-    runs-on: macos-13
-    steps:
-      - run: uname -m
-  linux:
-    runs-on: ubuntu-latest
-    steps:
-      - run: uname -a
+      - run: echo "label=${{ matrix.label }}" && sw_vers && xcodebuild -version && uname -m
