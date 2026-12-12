@@ -1,0 +1,37 @@
+name: qa-setupmix2
+on: workflow_dispatch
+jobs:
+  mix:
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          mkdir -p py node
+          echo "requests==2.32.3" > py/requirements.txt
+          cat > node/package.json <<'EOF'
+          {"name":"qa-mix","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}
+          EOF
+          cd node && npm install --package-lock-only --silent
+      - id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: py/requirements.txt
+      - shell: bash
+        run: |
+          t=$(date +%s); pip install -q -r py/requirements.txt
+          echo "MIX2 py_cache_hit=${{ steps.py.outputs.cache-hit }} python=${{ steps.py.outputs.python-version }} pip_secs=$(( $(date +%s) - t ))"
+      - id: nd
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: node/package-lock.json
+      - shell: bash
+        run: |
+          cd node; t=$(date +%s); npm ci --silent
+          echo "MIX2 node_cache_hit=${{ steps.nd.outputs.cache-hit }} node=$(node --version) npm_secs=$(( $(date +%s) - t ))"
+          echo "MIX2 ImageOS=${ImageOS:-unset} tool_cache=$(ls "$RUNNER_TOOL_CACHE" 2>/dev/null | tr '\n' ',')"
+          echo "MIX2 done"
