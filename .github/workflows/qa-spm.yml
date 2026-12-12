@@ -16,9 +16,10 @@ jobs:
             targets: [.executableTarget(name: "qaspm", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])]
           )
           EOF
-          echo 'import ArgumentParser; @main struct Q: ParsableCommand { func run() { print("qaspm ok") } }' > Sources/qaspm/Q.swift
+          printf 'import ArgumentParser\nstruct Q: ParsableCommand { func run() { print("qaspm ok") } }\nQ.main()\n' > Sources/qaspm/main.swift
+          rm -f Sources/qaspm/Q.swift
           t0=$(date +%s); swift package resolve 2>&1 | tail -2; t1=$(date +%s)
-          swift build -c release > build.log 2>&1 || { grep -E "error|warning" build.log | head -10; exit 1; }
+          swift build -c release > build.log 2>&1 || { grep -E "error:" build.log | head -10; exit 1; }
           t2=$(date +%s)
           .build/release/qaspm
           echo "SPM resolve=$((t1-t0))s build=$((t2-t1))s"
