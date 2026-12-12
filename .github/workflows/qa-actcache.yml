@@ -13,7 +13,9 @@ jobs:
         id: c
         with:
           path: ~/qa-cache-dir
-          key: qa-actcache-v1
+          key: qa-actcache-v2
+          restore-keys: |
+            qa-actcache-
       - name: fill or use cache
         run: |
           echo "cache-hit=${{ steps.c.outputs.cache-hit }}"
@@ -22,5 +24,3 @@ jobs:
             dd if=/dev/urandom of=~/qa-cache-dir/blob.bin bs=1m count=50
           fi
           ls -la ~/qa-cache-dir
-      - name: hold for cancel test
-        run: for i in $(seq 1 9); do echo "hold $i"; sleep 10; done
