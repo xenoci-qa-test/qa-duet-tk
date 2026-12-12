@@ -1,0 +1,11 @@
+name: qa-cache
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: xcodebuild Hello
+        shell: bash -o pipefail {0}
+        run: xcodebuild build -scheme Hello -destination 'platform=macOS' | tail -15
