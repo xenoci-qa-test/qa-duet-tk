@@ -1,0 +1,22 @@
+name: qa-container
+on:
+  workflow_dispatch:
+jobs:
+  with-container:
+    runs-on: xenoci
+    container: ubuntu:24.04
+    steps:
+      - run: uname -a
+  with-service:
+    runs-on: xenoci
+    services:
+      redis:
+        image: redis:7
+    steps:
+      - run: echo "service job ran"
+  docker-cli:
+    runs-on: xenoci
+    steps:
+      - run: |
+          which docker || echo "docker: not found"
+          docker info 2>&1 | head -3 || true
