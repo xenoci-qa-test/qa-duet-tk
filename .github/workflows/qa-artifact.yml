@@ -1,0 +1,26 @@
+name: qa-artifact
+on:
+  workflow_dispatch:
+jobs:
+  make:
+    runs-on: xenoci
+    steps:
+      - run: |
+          mkdir -p out
+          dd if=/dev/urandom of=out/blob.bin bs=1m count=20
+          shasum -a 256 out/blob.bin | tee out/sum.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-blob
+          path: out/
+  use:
+    needs: make
+    runs-on: xenoci
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-blob
+          path: in/
+      - run: |
+          cd in
+          shasum -a 256 -c sum.txt
