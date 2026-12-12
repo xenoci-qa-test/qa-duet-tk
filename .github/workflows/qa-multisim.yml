@@ -1,0 +1,22 @@
+name: qa-multisim
+on: workflow_dispatch
+jobs:
+  sims:
+    runs-on: xenoci
+    timeout-minutes: 20
+    steps:
+      - shell: bash
+        run: |
+          set -o pipefail
+          ids=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=[x["udid"] for k,v in d.items() if "iOS-27-2" in k for x in v if x["name"].startswith("iPhone")];print(" ".join(r[:3]))')
+          echo "MS ids=$ids"
+          echo "MS mem_before free_pages=$(vm_stat | awk '/Pages free/{print $3}')"
+          t=$(date +%s)
+          for i in $ids; do xcrun simctl boot "$i" & done; wait
+          for i in $ids; do xcrun simctl bootstatus "$i" -b >/dev/null & done; wait
+          echo "MS boot3_secs=$(( $(date +%s) - t ))"
+          echo "MS booted=$(xcrun simctl list devices booted | grep -c Booted)"
+          echo "MS mem_after free_pages=$(vm_stat | awk '/Pages free/{print $3}') swap=$(sysctl -n vm.swapusage | awk '{print $6}')"
+          echo "MS load=$(sysctl -n vm.loadavg)"
+          xcrun simctl shutdown all
+          echo "MS done"
