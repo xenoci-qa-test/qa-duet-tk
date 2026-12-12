@@ -1,0 +1,11 @@
+name: qa-test-fail
+on:
+  pull_request:
+jobs:
+  test:
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: QATests
+        run: swift test
