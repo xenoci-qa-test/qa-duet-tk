@@ -1,0 +1,27 @@
+name: qa-concur
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenoci
+    timeout-minutes: 10
+    concurrency:
+      group: qa-concur-lock
+      cancel-in-progress: false
+    steps:
+      - shell: bash
+        run: |
+          echo "CC a start=$(date -u +%H:%M:%S) runner=$RUNNER_NAME"
+          sleep 40
+          echo "CC a end=$(date -u +%H:%M:%S)"
+  b:
+    runs-on: xenoci
+    timeout-minutes: 10
+    concurrency:
+      group: qa-concur-lock
+      cancel-in-progress: false
+    steps:
+      - shell: bash
+        run: |
+          echo "CC b start=$(date -u +%H:%M:%S) runner=$RUNNER_NAME"
+          sleep 40
+          echo "CC b end=$(date -u +%H:%M:%S)"
