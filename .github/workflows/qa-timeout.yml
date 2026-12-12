@@ -1,0 +1,18 @@
+name: qa-timeout
+on:
+  workflow_dispatch:
+jobs:
+  slow:
+    runs-on: xenoci
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo "SLOW start $(date -u +%T)"
+          sleep 150
+          echo "SLOW should not print"
+  after:
+    needs: slow
+    if: always()
+    runs-on: xenoci
+    steps:
+      - run: echo "AFTER ran $(date -u +%T) slow=${{ needs.slow.result }}"
