@@ -10,12 +10,17 @@ jobs:
         with:
           ref: qa-test-fail
       - name: simulators
-        run: xcrun simctl list devices available | head -20
+        run: xcrun simctl list devices available | grep -E "iPhone (17|SE)" | head -10
+      - name: schemes
+        working-directory: QATests
+        run: xcodebuild -list
       - name: iOS simulator test
         working-directory: QATests
         shell: bash -o pipefail {0}
         run: |
-          xcodebuild test -scheme QATests \
+          SCHEME=$(xcodebuild -list -json | python3 -c 'import json,sys;d=json.load(sys.stdin);s=(d.get("workspace") or d.get("project") or {}).get("schemes",[]);print(next((x for x in s if x.endswith("-Package")), s[0]))')
+          echo "scheme=$SCHEME"
+          xcodebuild test -scheme "$SCHEME" \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -resultBundlePath ../qa-sim.xcresult | tail -30
       - name: upload result
@@ -24,3 +29,4 @@ jobs:
         with:
           name: qa-sim-xcresult
           path: qa-sim.xcresult
+          if-no-files-found: warn
