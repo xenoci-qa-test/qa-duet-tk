@@ -1,0 +1,37 @@
+name: qa-cachekey
+on:
+  workflow_dispatch:
+jobs:
+  save:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: make data
+        run: |
+          mkdir -p qa-ck
+          echo "saved-by-${{ github.run_id }}" > qa-ck/stamp.txt
+          echo "CK save stamp=$(cat qa-ck/stamp.txt)"
+      - uses: actions/cache/save@v4
+        with:
+          path: qa-ck
+          key: qa-ck-${{ github.run_id }}-full
+      - run: echo "CK save done"
+  restore:
+    needs: save
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: exact miss, prefix hit
+        id: r
+        uses: actions/cache/restore@v4
+        with:
+          path: qa-ck
+          key: qa-ck-${{ github.run_id }}-other
+          restore-keys: |
+            qa-ck-${{ github.run_id }}-
+      - name: report
+        run: |
+          echo "CK restore cache-hit=${{ steps.r.outputs.cache-hit }} matched=${{ steps.r.outputs.cache-matched-key }}"
+          echo "CK restore stamp=$(cat qa-ck/stamp.txt 2>/dev/null || echo missing)"
+          echo "CK runner=$RUNNER_NAME"
+          echo "CK done"
