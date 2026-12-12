@@ -1,0 +1,20 @@
+name: qa-plist
+on:
+  workflow_dispatch:
+jobs:
+  plist:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
+    runs-on: xenoci
+    steps:
+      - run: |
+          echo "mac=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}')"
+          for v in 26.0 26.3 26.4 26.4.1 26.5 26.6; do
+            app=/Applications/Xcode_$v.app
+            [ -e "$app" ] || { echo "$v: (none)"; continue; }
+            s=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+            b=$(/usr/libexec/PlistBuddy -c 'Print ProductBuildVersion' "$app/Contents/version.plist")
+            echo "$v: short=$s build=$b"
+          done
