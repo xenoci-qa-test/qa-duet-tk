@@ -1,0 +1,20 @@
+name: qa-simboot
+on:
+  workflow_dispatch:
+jobs:
+  boot:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
+    runs-on: xenoci
+    steps:
+      - run: |
+          mac=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print substr($4,1,8)}')
+          udid=$(xcrun simctl create qa-boot "iPhone 17" 2>&1 | tail -1)
+          t0=$(date +%s)
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1
+          t1=$(date +%s)
+          xcrun simctl shutdown "$udid"; xcrun simctl delete "$udid"
+          echo "SIMBOOT n=${{ matrix.n }} mac=$mac secs=$((t1-t0))"
