@@ -1,0 +1,31 @@
+name: LaunchQA
+options:
+  bundleIdPrefix: com.example
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  SlowApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Slow]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.example.slowapp } }
+  HangApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Hang]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.example.hangapp } }
+  CrashApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Crash]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.example.crashapp } }
+schemes:
+  SlowApp: { build: { targets: { SlowApp: all } } }
+  HangApp: { build: { targets: { HangApp: all } } }
+  CrashApp: { build: { targets: { CrashApp: all } } }
