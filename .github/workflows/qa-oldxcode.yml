@@ -1,0 +1,22 @@
+name: qa-oldxcode
+on:
+  workflow_dispatch:
+jobs:
+  sim:
+    strategy:
+      fail-fast: false
+      matrix:
+        xcode: ["26.0", "26.3", "26.4.1"]
+    runs-on: xenoci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: qa-test-fail
+      - run: sudo xcode-select -s /Applications/Xcode_${{ matrix.xcode }}.app
+      - run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -E "iPhone" | head -3
+      - working-directory: QATests
+        run: |
+          SCHEME=$(xcodebuild -list | python3 -c "import sys;print([l.strip() for l in sys.stdin if l.strip().endswith('-Package')][0])")
+          xcodebuild test -scheme "$SCHEME" -destination 'platform=iOS Simulator,name=iPhone 16' -only-testing:CalcTests/CalcTests/testAddPasses 2>&1 | tail -15
