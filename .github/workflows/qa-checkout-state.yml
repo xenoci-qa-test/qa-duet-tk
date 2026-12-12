@@ -1,0 +1,27 @@
+name: qa-checkout-state
+on: workflow_dispatch
+jobs:
+  co:
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          echo "CO runner=$RUNNER_NAME ws=$GITHUB_WORKSPACE uptime=$(uptime)"
+          if [ -d "$GITHUB_WORKSPACE" ]; then
+            echo "CO ws entries=$(ls -A "$GITHUB_WORKSPACE" | wc -l) size=$(du -sh "$GITHUB_WORKSPACE" 2>/dev/null | cut -f1)"
+            ls -lA "$GITHUB_WORKSPACE" | head -20
+            if [ -d "$GITHUB_WORKSPACE/.git" ]; then
+              cd "$GITHUB_WORKSPACE"
+              echo "CO git head=$(git rev-parse --short HEAD 2>&1) locks=$(find .git -name '*.lock' | tr '\n' ' ')"
+              echo "CO git status lines=$(timeout 30 git status --porcelain | wc -l)"
+            fi
+          else
+            echo "CO ws missing"
+          fi
+          df -h / | tail -1
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - shell: bash
+        if: always()
+        run: echo "CO after checkout head=$(git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD 2>&1) at $(date -u +%H:%M:%S)"
