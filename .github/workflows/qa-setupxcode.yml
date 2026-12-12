@@ -1,0 +1,18 @@
+name: qa-setupxcode
+on:
+  workflow_dispatch:
+jobs:
+  pick:
+    strategy:
+      fail-fast: false
+      matrix:
+        want: ["26.4", "26.4.1", "latest-stable", "26.0"]
+    runs-on: xenoci
+    steps:
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ matrix.want }}
+      - run: |
+          echo "want=${{ matrix.want }}"
+          xcode-select -p
+          xcodebuild -version | tr '\n' ' '; echo
