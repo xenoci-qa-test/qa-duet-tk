@@ -1,0 +1,18 @@
+name: qa-perf
+on:
+  workflow_dispatch:
+jobs:
+  perf:
+    runs-on: xenoci
+    steps:
+      - run: |
+          t0=$(date +%s); dd if=/dev/zero of=big.bin bs=1m count=2048 2>/dev/null; sync; t1=$(date +%s)
+          sudo purge 2>/dev/null || true
+          t2=$(date +%s); dd if=big.bin of=/dev/null bs=1m 2>/dev/null; t3=$(date +%s)
+          rm -f big.bin
+          t4=$(date +%s)
+          for i in $(seq 1 10); do ( openssl speed -seconds 5 sha256 >/dev/null 2>&1 ) & done; wait
+          t5=$(date +%s)
+          echo "PERF write2G=$((t1-t0))s read2G=$((t3-t2))s cpu10x5s=$((t5-t4))s"
+          echo "MEM $(vm_stat | grep -E 'Pages free|Pages inactive' | tr -s ' ' | tr '\n' ' ')"
+          echo "DISK $(df -h . | tail -1 | tr -s ' ')"
