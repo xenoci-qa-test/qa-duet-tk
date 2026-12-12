@@ -1,0 +1,23 @@
+name: qa-summary
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    outputs:
+      xcode: ${{ steps.v.outputs.xcode }}
+    steps:
+      - id: v
+        run: |
+          X=$(xcodebuild -version | head -1)
+          echo "xcode=$X" >> "$GITHUB_OUTPUT"
+          echo "## QA summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- $X" >> "$GITHUB_STEP_SUMMARY"
+          echo "- $(sw_vers -productVersion)" >> "$GITHUB_STEP_SUMMARY"
+  two:
+    needs: one
+    runs-on: xenoci
+    steps:
+      - run: |
+          echo "got: ${{ needs.one.outputs.xcode }}"
+          test -n "${{ needs.one.outputs.xcode }}"
