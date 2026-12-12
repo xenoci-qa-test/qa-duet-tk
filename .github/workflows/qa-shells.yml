@@ -1,0 +1,38 @@
+name: qa-shells
+on:
+  workflow_dispatch:
+jobs:
+  sh:
+    runs-on: xenoci
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: /tmp
+    steps:
+      - name: bash default
+        run: echo "SH bash pwd=$(pwd) ver=${BASH_VERSION}"
+      - name: sh
+        shell: sh
+        run: echo "SH sh ok pwd=$(pwd)"
+      - name: zsh
+        shell: zsh {0}
+        run: echo "SH zsh ok ver=$ZSH_VERSION"
+      - name: python
+        shell: python
+        run: |
+          import sys, os
+          print("SH python ok", sys.version.split()[0], os.getcwd())
+      - name: custom bash
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: echo "SH custom ok opts=$-"
+      - name: pwsh
+        continue-on-error: true
+        shell: pwsh
+        run: Write-Output "SH pwsh ok $($PSVersionTable.PSVersion)"
+      - name: pwsh check
+        if: always()
+        run: echo "SH pwsh path=$(command -v pwsh || echo none)"
+      - name: own dir
+        working-directory: ${{ runner.temp }}
+        run: echo "SH override pwd=$(pwd)"
+      - run: echo "SH done"
