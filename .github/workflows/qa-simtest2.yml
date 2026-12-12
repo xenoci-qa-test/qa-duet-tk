@@ -1,0 +1,31 @@
+name: qa-simtest2
+on:
+  workflow_dispatch:
+jobs:
+  simtest:
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p tp/Sources/CC tp/Tests/CCTests && cd tp
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "CC", platforms: [.iOS(.v17)], products: [.library(name: "CC", targets: ["CC"])], targets: [.target(name: "CC"), .testTarget(name: "CCTests", dependencies: ["CC"])])
+          EOF
+          echo 'public func triple(_ x: Int) -> Int { x * 3 }' > Sources/CC/CC.swift
+          cat > Tests/CCTests/CCTests.swift <<'EOF'
+          import XCTest
+          import CC
+          final class CCTests: XCTestCase {
+              func testPasses() { XCTAssertEqual(triple(2), 6) }
+              func testFailsOnPurpose() { XCTAssertEqual(triple(2), 7, "QA intended failure 2") }
+          }
+          EOF
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          set +e
+          xcodebuild test -scheme CC -destination "platform=iOS Simulator,id=$ID" 2>&1 | grep -E "Executed|error:" | tail -3
+          rc=${PIPESTATUS[0]}
+          echo "SIM2 rc=$rc"
+          exit $rc
