@@ -1,0 +1,37 @@
+name: qa-iosapp
+on:
+  workflow_dispatch:
+jobs:
+  app:
+    runs-on: xenoci
+    steps:
+      - shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p QAApp/Sources && cd QAApp
+          cat > project.yml <<'EOF'
+          name: QAApp
+          options:
+            bundleIdPrefix: dev.qa.duet
+          targets:
+            QAApp:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Sources]
+              info:
+                path: Sources/Info.plist
+                properties:
+                  UILaunchScreen: {}
+          EOF
+          cat > Sources/App.swift <<'EOF'
+          import SwiftUI
+          @main struct QAApp: App { var body: some Scene { WindowGroup { Text("QA Duet") } } }
+          EOF
+          xcodegen generate --quiet
+          s=$(date +%s)
+          xcodebuild -project QAApp.xcodeproj -scheme QAApp -destination 'generic/platform=iOS Simulator' -derivedDataPath dd build -quiet 2>&1 | tail -3
+          echo "APP sim=ok took=$(( $(date +%s) - s ))s"
+          s=$(date +%s)
+          xcodebuild -project QAApp.xcodeproj -scheme QAApp -destination 'generic/platform=iOS' -derivedDataPath dd build CODE_SIGNING_ALLOWED=NO -quiet 2>&1 | tail -3
+          echo "APP device_unsigned=ok took=$(( $(date +%s) - s ))s size=$(du -sh dd/Build/Products/Debug-iphoneos/QAApp.app | cut -f1)"
