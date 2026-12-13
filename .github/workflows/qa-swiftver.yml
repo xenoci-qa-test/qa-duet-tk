@@ -1,0 +1,31 @@
+name: qa-swiftver
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          v() { "$@" 2>&1 | grep -o -m1 'Swift version [0-9.]*' | awk '{print $3}'; }
+          SP=$(command -v swift)
+          K=$(file -b "$SP" 2>/dev/null | cut -c1-24 | tr ' ' '_')
+          L=n; [ -L "$SP" ] && L=y
+          T=$(readlink "$SP" 2>/dev/null | sed "s#$HOME#~#" | cut -c1-60)
+          S1=$(v swift --version)
+          S2=$(v xcrun swift --version)
+          S3=$(v "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift" --version)
+          XB=$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | awk '{print $2}')
+          PV=$(python --version 2>&1 | awk '{print $2}')
+          echo "r=path_swift=$S1 xcrun_swift=$S2 xcode_swift=$S3 xcode=$XB kind=$K link=$L target=$T python=$PV" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SV sum ${{ needs.one.outputs.r }}"
