@@ -1,0 +1,34 @@
+name: rs2-cache
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        required: true
+      mode:
+        default: save
+jobs:
+  big:
+        runs-on: xenoci-macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: tools
+        run: |
+          which zstd zstdmt gzip tar; tar --version | head -1; sw_vers -productVersion; uname -m
+      - uses: actions/cache@v4
+        id: c
+        with:
+          path: rnc-big
+          key: rnc-big-${{ inputs.key }}
+      - name: fill or verify
+        run: |
+          echo "RNC cache-hit=${{ steps.c.outputs.cache-hit }} matched=${{ steps.c.outputs.cache-matched-key }}"
+          if [ "${{ steps.c.outputs.cache-hit }}" = "true" ]; then
+            echo "RNC restored_bytes=$(du -sk rnc-big | cut -f1)KiB"
+            (cd rnc-big && shasum -a 256 -c SUMS) && echo "RNC verify=ok"
+          else
+            mkdir -p rnc-big
+            head -c 536870912 /dev/urandom > rnc-big/random.bin
+            yes "xenoci rn-cache compressible line 0123456789 abcdefghijklmnopqrstuvwxyz" | head -c 536870912 > rnc-big/text.txt
+            (cd rnc-big && shasum -a 256 random.bin text.txt > SUMS)
+            echo "RNC raw_bytes=$(du -sk rnc-big | cut -f1)KiB"
+          fi
