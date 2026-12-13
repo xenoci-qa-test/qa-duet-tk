@@ -1,0 +1,29 @@
+name: qa-envleak
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          N=$(env | cut -d= -f1 | grep -iE 'token|key|secret|pass|cred' | grep -vE '^(GITHUB_|ACTIONS_|RUNNER_)' | sort -u | tr '\n' ' ' | cut -c1-150)
+          F=0; L=""
+          for P in "$HOME"/.xenoci* "$HOME"/.xeno-ci "$HOME"/.config "$HOME"/actions-runner/.credentials* "$HOME"/actions-runner/.runner; do
+            [ -e "$P" ] || continue
+            C=$(grep -rliE 'token|secret|password|private_key' "$P" 2>/dev/null | wc -l | tr -d ' ')
+            [ "$C" -gt 0 ] && { F=$((F+C)); L="$L $(basename "$P"):$C"; }
+          done
+          RC=$( [ -r "$HOME/actions-runner/.credentials" ] && echo readable || echo no)
+          echo "r=envnames=${N:-none},files_with_tokens=$F,where=${L:-none},runner_cred=$RC" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EL sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
