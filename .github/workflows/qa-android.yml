@@ -1,0 +1,32 @@
+name: qa-android
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: pre
+        run: |
+          set +e +o pipefail
+          J=$(java -version 2>&1 | head -1 | tr -d '"' | cut -c1-40)
+          echo "pre=java0=${J:-none} ah=${ANDROID_HOME:-none} sdkm=$(command -v sdkmanager >/dev/null && echo yes || echo no) gradle=$(command -v gradle >/dev/null && echo yes || echo no) flutter=$(command -v flutter >/dev/null && echo yes || echo no) kotlin=$(command -v kotlinc >/dev/null && echo yes || echo no)" | tr -d '`' >> "$GITHUB_OUTPUT"
+          echo "t0=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - id: x
+        run: |
+          set +e +o pipefail
+          J=$(java -version 2>&1 | head -1 | tr -d '"' | cut -c1-40)
+          echo "r=${{ steps.pre.outputs.pre }} setup_java_s=$(( $(date +%s) - ${{ steps.pre.outputs.t0 }} )) java1=$J" | tr -d '`' | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: a
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "AN sum ${{ needs.a.outputs.r }} a=${{ needs.a.result }}"
