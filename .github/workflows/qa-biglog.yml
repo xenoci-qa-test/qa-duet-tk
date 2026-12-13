@@ -1,0 +1,24 @@
+name: qa-biglog
+on:
+  workflow_dispatch:
+jobs:
+  noisy:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.n.outputs.r }}
+    steps:
+      - id: n
+        run: |
+          T0=$(date +%s)
+          i=0
+          while [ $i -lt 200000 ]; do echo "line $i qa-biglog padding text to make it about fifty bytes"; i=$((i+1)); done
+          T=$(( $(date +%s) - T0 ))
+          echo "r=lines200000 t${T}s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: noisy
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "BL sum result=${{ needs.noisy.result }} ${{ needs.noisy.outputs.r }}"
