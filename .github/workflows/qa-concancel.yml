@@ -1,0 +1,28 @@
+name: qa-concancel
+on:
+  workflow_dispatch:
+jobs:
+  first:
+    runs-on: xenoci
+    timeout-minutes: 10
+    concurrency:
+      group: qa-cc-${{ github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - run: |
+          for i in 1 2 3 4 5 6 7 8 9; do sleep 10; echo "first alive ${i}0s"; done
+  second:
+    runs-on: xenoci
+    timeout-minutes: 10
+    concurrency:
+      group: qa-cc-${{ github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "second ran"
+  report:
+    needs: [first, second]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "CC sum first=${{ needs.first.result }} second=${{ needs.second.result }}"
