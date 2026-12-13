@@ -1,0 +1,32 @@
+name: qa-runtimes
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=""
+          for X in 26.6 27.0 27.2; do
+            D="/Applications/Xcode_$X.app/Contents/Developer"
+            if [ -d "$D" ]; then
+              SDK=$(DEVELOPER_DIR="$D" xcodebuild -showsdks 2>/dev/null | grep -o 'iphonesimulator[0-9.]*' | head -1 | sed 's/iphonesimulator//')
+              RT=$(DEVELOPER_DIR="$D" xcrun simctl list runtimes 2>/dev/null | grep '^iOS' | grep -v unavailable | awk '{print $2}' | tr '\n' '/')
+              R="$R x$X:sdk=$SDK,rt=$RT"
+            else
+              R="$R x$X:none"
+            fi
+          done
+          echo "r=$R" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RT sum ${{ needs.one.outputs.r }}"
