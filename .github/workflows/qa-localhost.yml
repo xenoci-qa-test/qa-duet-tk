@@ -1,0 +1,21 @@
+name: qa-localhost
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/www"; echo ok > "$RUNNER_TEMP/www/index.html"
+          cd "$RUNNER_TEMP/www"
+          python3 -m http.server 8765 >/dev/null 2>&1 &
+          sleep 2
+          c() { curl -s -o /dev/null --connect-timeout 5 --max-time 8 -w '%{http_code}' "$1"; }
+          L=$(c http://localhost:8765/)
+          I=$(c http://127.0.0.1:8765/)
+          H=$(c "http://$(hostname):8765/")
+          LD=$(curl -s -o /dev/null --noproxy '*' --max-time 8 -w '%{http_code}' http://localhost:8765/)
+          NP="${no_proxy:-${NO_PROXY:-none}}"
+          echo "LH sum localhost=$L loop=$I host=$H direct=$LD no_proxy=$NP"
