@@ -1,0 +1,33 @@
+name: qa-gui
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          U=$(id -u)
+          GUI=$(launchctl print gui/$U >/dev/null 2>&1 && echo yes || echo no)
+          CON=$(stat -f %Su /dev/console 2>/dev/null)
+          screencapture -x shot.png 2>/dev/null; SC=$?
+          SZ=$(stat -f %z shot.png 2>/dev/null || echo 0)
+          WH=$(sips -g pixelWidth -g pixelHeight shot.png 2>/dev/null | awk '/pixel/{printf "%s ",$2}')
+          echo "r=gui=$GUI,console=$CON,sc_rc=$SC,size=$SZ,wh=$WH" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot
+          path: shot.png
+          if-no-files-found: warn
+  report:
+    needs: g
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "GU sum ${{ needs.g.outputs.r }} g=${{ needs.g.result }}"
