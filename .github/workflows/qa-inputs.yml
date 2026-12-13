@@ -1,0 +1,30 @@
+name: qa-inputs
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: free text
+        type: string
+        default: hello-duet
+      flag:
+        description: boolean
+        type: boolean
+        default: true
+      level:
+        description: choice
+        type: choice
+        options: [low, mid, high]
+        default: mid
+jobs:
+  i:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: show inputs
+        run: |
+          echo "IN label=${{ inputs.label }} flag=${{ inputs.flag }} level=${{ inputs.level }}"
+          echo "IN event label=${{ github.event.inputs.label }} flag=${{ github.event.inputs.flag }}"
+          echo "IN actor=${{ github.actor }} event=${{ github.event_name }} ref=${{ github.ref_name }}"
+      - name: only when flag
+        if: inputs.flag
+        run: echo "IN flag-step ran"
