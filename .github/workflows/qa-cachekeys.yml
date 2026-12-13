@@ -1,0 +1,38 @@
+name: qa-cachekeys
+on:
+  workflow_dispatch:
+jobs:
+  save:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/ck"
+          dd if=/dev/urandom of="$RUNNER_TEMP/ck/blob.bin" bs=1m count=50 2>/dev/null
+          shasum -a 256 "$RUNNER_TEMP/ck/blob.bin" | cut -c1-12 > "$RUNNER_TEMP/ck/sum.txt"
+          cat "$RUNNER_TEMP/ck/sum.txt"
+      - uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ck
+          key: qa-ck-${{ github.run_id }}-a
+  load:
+    needs: save
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - id: t0
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - id: r
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ck
+          key: qa-ck-${{ github.run_id }}-zzz
+          restore-keys: qa-ck-${{ github.run_id }}-
+      - run: |
+          set +e +o pipefail
+          T=$(( $(date +%s) - ${{ steps.t0.outputs.t }} ))
+          SZ=$(du -sm "$RUNNER_TEMP/ck" 2>/dev/null | cut -f1)
+          S=$(shasum -a 256 "$RUNNER_TEMP/ck/blob.bin" 2>/dev/null | cut -c1-12)
+          W=$(cat "$RUNNER_TEMP/ck/sum.txt" 2>/dev/null)
+          M=n; [ -n "$S" ] && [ "$S" = "$W" ] && M=y
+          echo "CK sum exact=${{ steps.r.outputs.cache-hit }} matched=${{ steps.r.outputs.cache-matched-key }} size=${SZ}MB same=$M t=${T}s"
