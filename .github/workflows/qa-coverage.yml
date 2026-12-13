@@ -1,0 +1,30 @@
+name: qa-coverage
+on:
+  workflow_dispatch:
+jobs:
+  cov:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: test with coverage
+        id: f
+        run: |
+          set +e +o pipefail
+          R="$RUNNER_TEMP/cov.xcresult"
+          T0=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=macOS' -enableCodeCoverage YES -resultBundlePath "$R" > "$RUNNER_TEMP/t.log" 2>&1
+          RC=$?
+          SECS=$(( $(date +%s) - T0 ))
+          TL=$(grep -iE 'Executed [0-9]+ test' "$RUNNER_TEMP/t.log" | tail -1 | sed 's/^ *//' | cut -c1-60)
+          COV=$(xcrun xccov view --report --json "$R" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print("%.1f%% %d/%d" % (d.get("lineCoverage",0)*100, d.get("coveredLines",0), d.get("executableLines",0)))' 2>&1 | tail -1 | cut -c1-40)
+          echo "sum=rc=$RC secs=$SECS tests=[$TL] cov=[$COV]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: cov
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "CV sum ${{ needs.cov.outputs.sum }}"
