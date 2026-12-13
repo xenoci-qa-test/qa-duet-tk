@@ -1,0 +1,31 @@
+name: qa-gui2
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          E=$(screencapture -x mac.png 2>&1 | tr -d '\n,' | cut -c1-90); MC=$?
+          MS=$(stat -f %z mac.png 2>/dev/null || echo 0)
+          UD=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          T0=$(date +%s)
+          xcrun simctl boot "$UD" >/dev/null 2>&1
+          xcrun simctl bootstatus "$UD" -b >/dev/null 2>&1
+          BT=$(( $(date +%s) - T0 ))
+          xcrun simctl io "$UD" screenshot sim.png >/dev/null 2>&1; SR=$?
+          SS=$(stat -f %z sim.png 2>/dev/null || echo 0)
+          xcrun simctl shutdown "$UD" >/dev/null 2>&1
+          echo "r=mac_err=${E:-none},mac_size=$MS,boot=${BT}s,sim_rc=$SR,sim_size=$SS" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "GU2 sum ${{ needs.g.outputs.r }} g=${{ needs.g.result }}"
