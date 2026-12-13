@@ -1,0 +1,46 @@
+name: qa-setupenv
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: env
+        run: |
+          set +e +o pipefail
+          echo "E=os=$RUNNER_OS arch=$RUNNER_ARCH img=${ImageOS:-none}/${ImageVersion:-none} tc=${RUNNER_TOOL_CACHE:-none} tcfiles=$(ls ${RUNNER_TOOL_CACHE:-/nonexist} 2>/dev/null | tr '\n' ',' | cut -c1-80) node0=$(node -v 2>&1 | head -1) py0=$(python3 -V 2>&1 | head -1)" >> "$GITHUB_ENV"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        id: n
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          node-version: '22'
+      - name: mark node
+        if: always()
+        run: echo "T1=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        id: p
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          python-version: '3.12'
+      - name: final
+        id: f
+        if: always()
+        run: |
+          set +e +o pipefail
+          T2=$(date +%s)
+          N="node=${{ steps.n.outcome }} $(node -v 2>&1 | head -1) $((T1-T0))s"
+          P="py=${{ steps.p.outcome }} $(python -V 2>&1 | head -1) $((T2-T1))s"
+          echo "sum=$E | $N | $P" >> "$GITHUB_OUTPUT"
+  report:
+    needs: s
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SU sum ${{ needs.s.outputs.sum }}"
