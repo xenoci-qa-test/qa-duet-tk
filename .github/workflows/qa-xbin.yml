@@ -1,0 +1,26 @@
+name: qa-xbin
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          B="$HOME/.xenoci-bin"
+          N=$(ls "$B" 2>/dev/null | tr '\n' ',' | cut -c1-200)
+          POS=$(echo "$PATH" | tr ':' '\n' | grep -n -m1 'xenoci-bin' | cut -d: -f1)
+          w() { command -v "$1" | sed "s#$HOME#~#"; }
+          K=$(file -b "$B/python" 2>/dev/null | cut -c1-30 | tr ' ' '_')
+          echo "r=names=$N pos=${POS:-none} py3=$(w python3) py=$(w python) xcb=$(w xcodebuild) git=$(w git) swift=$(w swift) pykind=$K" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "XB sum ${{ needs.one.outputs.r }}"
