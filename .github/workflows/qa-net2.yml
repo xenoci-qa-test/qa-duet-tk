@@ -1,0 +1,26 @@
+name: qa-net2
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: probe
+        run: |
+          set +e +o pipefail
+          R="$RUNNER_TEMP/net2.txt"; : > "$R"
+          say() { echo "$1"; echo "$1" >> "$R"; }
+          say "NET2 proxy https=${HTTPS_PROXY:+set}${https_proxy:+set} no_proxy=${NO_PROXY:-none}"
+          for u in https://api.ipify.org https://ifconfig.me https://httpbin.org/get \
+                   https://raw.githubusercontent.com/github/gitignore/main/Swift.gitignore \
+                   https://objects.githubusercontent.com/ https://ghcr.io/v2/ \
+                   https://cdn.cocoapods.org/ https://gitlab.com/ https://bitbucket.org/ \
+                   https://dl.google.com/ https://repo.maven.apache.org/maven2/ ; do
+            OUT=$(curl -s -o /dev/null -m 15 -w '%{http_code} %{time_total}' "$u" 2>/dev/null)
+            RC=$?
+            say "NET2 $(echo "$u" | cut -d/ -f3) rc=$RC http_time=$OUT"
+          done
+      - name: summary
+        if: always()
+        run: cat "$RUNNER_TEMP/net2.txt"; echo "NET2 done"
