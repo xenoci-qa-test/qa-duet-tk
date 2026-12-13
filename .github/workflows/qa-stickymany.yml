@@ -1,0 +1,54 @@
+name: qa-stickymany
+on:
+  workflow_dispatch:
+env:
+  PROBE: |
+    set +e +o pipefail
+    X="$HOME/.xenoci-disk"
+    MNT=$(mount | grep -c xenoci-disk)
+    SEEN=$(ls -a "$X/home/" 2>/dev/null | grep 'qa-sd-' | sed 's/.qa-sd-//' | cut -c6-20 | tr '\n' ',')
+    [ "$MNT" -gt 0 ] && touch "$X/home/.qa-sd-$GITHUB_RUN_ID-$JOBN"
+    echo "out=mnt=$MNT seen=[$SEEN] host=$(sysctl -n kern.uuid | cut -c1-8)" >> "$GITHUB_OUTPUT"
+jobs:
+  s1:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs: { o: "${{ steps.e.outputs.out }}" }
+    steps:
+      - id: e
+        env: { JOBN: s1 }
+        run: bash -c "$PROBE"
+  s2:
+    needs: s1
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs: { o: "${{ steps.e.outputs.out }}" }
+    steps:
+      - id: e
+        env: { JOBN: s2 }
+        run: bash -c "$PROBE"
+  s3:
+    needs: s2
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs: { o: "${{ steps.e.outputs.out }}" }
+    steps:
+      - id: e
+        env: { JOBN: s3 }
+        run: bash -c "$PROBE"
+  s4:
+    needs: s3
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs: { o: "${{ steps.e.outputs.out }}" }
+    steps:
+      - id: e
+        env: { JOBN: s4 }
+        run: bash -c "$PROBE"
+  report:
+    needs: [s1, s2, s3, s4]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SM sum s1=[${{ needs.s1.outputs.o }}] s2=[${{ needs.s2.outputs.o }}] s3=[${{ needs.s3.outputs.o }}] s4=[${{ needs.s4.outputs.o }}]"
