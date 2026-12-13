@@ -1,0 +1,41 @@
+name: qa-mactype
+on:
+  workflow_dispatch:
+jobs:
+  m1:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          A=$([ -d /Applications/Xcode_26.4.1.app ] && echo A || echo B)
+          XD=$([ -d "$HOME/.xenoci-disk" ] && echo y || echo n)
+          XV=$(env | grep -i '^xenoci' | cut -d= -f1 | tr '\n' ',' | cut -c1-120)
+          RS=$(df -g / | awk 'NR==2{print $2}')
+          OS=$(sw_vers -buildVersion)
+          echo "sum=mac=$A xd=$XD vars=[$XV] root=${RS}G os=$OS host=$(hostname -s | cut -c1-12) runner=$(echo $RUNNER_NAME | cut -c1-14)" >> "$GITHUB_OUTPUT"
+  m2:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          A=$([ -d /Applications/Xcode_26.4.1.app ] && echo A || echo B)
+          XD=$([ -d "$HOME/.xenoci-disk" ] && echo y || echo n)
+          XV=$(env | grep -i '^xenoci' | cut -d= -f1 | tr '\n' ',' | cut -c1-120)
+          RS=$(df -g / | awk 'NR==2{print $2}')
+          OS=$(sw_vers -buildVersion)
+          echo "sum=mac=$A xd=$XD vars=[$XV] root=${RS}G os=$OS host=$(hostname -s | cut -c1-12) runner=$(echo $RUNNER_NAME | cut -c1-14)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [m1, m2]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "MT sum m1=[${{ needs.m1.outputs.sum }}] m2=[${{ needs.m2.outputs.sum }}]"
