@@ -1,0 +1,43 @@
+name: qa-ccache2
+on:
+  workflow_dispatch:
+jobs:
+  same:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.b.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build unchanged
+        id: b
+        run: |
+          set +e +o pipefail
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd" build > "$RUNNER_TEMP/b.log" 2>&1
+          echo "sum=rc=$? secs=$(( $(date +%s) - T0 ))" >> "$GITHUB_OUTPUT"
+  changed:
+    needs: same
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.b.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build changed
+        id: b
+        run: |
+          set +e +o pipefail
+          F=$(find Sources -name '*.swift' | head -1)
+          printf '\nfunc qaCacheProbe%s() -> Int { %s }\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ID" >> "$F"
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd" build > "$RUNNER_TEMP/b.log" 2>&1
+          echo "sum=rc=$? secs=$(( $(date +%s) - T0 )) file=$F" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [same, changed]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "CC2 sum same ${{ needs.same.outputs.sum }} | changed ${{ needs.changed.outputs.sum }}"
