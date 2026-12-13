@@ -1,0 +1,31 @@
+name: qa-ghscript
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  look:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.g.outputs.sum }}
+    steps:
+      - uses: actions/github-script@v7
+        id: g
+        continue-on-error: true
+        with:
+          script: |
+            const r = await github.rest.actions.listJobsForWorkflowRun({
+              owner: context.repo.owner, repo: context.repo.repo, run_id: context.runId });
+            const me = process.env.RUNNER_NAME;
+            const parts = r.data.jobs.map(j =>
+              `${j.name}:${j.status}/runner=${j.runner_name || '-'}/group=${j.runner_group_name || '-'}/labels=${(j.labels || []).join('+')}`);
+            core.setOutput('sum', `env_runner=${me} jobs=${r.data.total_count} ${parts.join(' ; ')}`);
+  report:
+    needs: look
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "GS sum look=${{ needs.look.result }} ${{ needs.look.outputs.sum }}"
