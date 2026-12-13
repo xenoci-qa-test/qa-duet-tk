@@ -1,0 +1,46 @@
+name: qa-diskleak
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          M="qa-mark-${{ github.run_id }}"
+          R=""
+          for D in "$HOME/.xenoci-disk" "$HOME/.xenoci-disk/home" "$HOME/Library/Caches" "$HOME/Library/Developer/Xcode/DerivedData"; do
+            touch "$D/$M" 2>/dev/null && S=w || S=ro
+            R="$R $(basename "$D")=$S"
+          done
+          echo "r=$R" >> "$GITHUB_OUTPUT"
+  rd:
+    needs: w
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          M="qa-mark-${{ github.run_id }}"
+          R=""
+          for D in "$HOME/.xenoci-disk" "$HOME/.xenoci-disk/home" "$HOME/Library/Caches" "$HOME/Library/Developer/Xcode/DerivedData"; do
+            [ -e "$D/$M" ] && S=seen || S=gone
+            rm -f "$D/$M" 2>/dev/null
+            R="$R $(basename "$D")=$S"
+          done
+          O=$(ls -a "$HOME/.xenoci-disk/home" 2>/dev/null | grep -c '^qa-mark-')
+          echo "r=$R older_marks=$O" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [w, rd]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "DL sum write:${{ needs.w.outputs.r }} read:${{ needs.rd.outputs.r }}"
