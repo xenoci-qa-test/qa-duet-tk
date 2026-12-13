@@ -1,0 +1,40 @@
+name: qa-perms
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  p:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: write with read-only token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          TAG="qa-perms-${{ github.run_id }}"
+          OUT=$(gh api -X POST "repos/${{ github.repository }}/git/refs" -f ref="refs/tags/$TAG" -f sha="${{ github.sha }}" 2>&1)
+          RC=$?
+          echo "PM write rc=$RC msg=$(echo "$OUT" | grep -oE 'HTTP [0-9]+|Resource not accessible[^"]*' | head -1)"
+          if [ $RC -eq 0 ]; then
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$TAG" >/dev/null 2>&1
+            echo "PM write UNEXPECTED success, tag deleted"
+          fi
+          READ=$(gh api "repos/${{ github.repository }}" --jq .full_name 2>&1)
+          echo "PM read repo=$READ"
+      - name: oidc
+        run: |
+          set +e +o pipefail
+          if [ -z "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
+            echo "PM oidc url=missing"
+          else
+            echo "PM oidc url=present"
+            TOK=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=qa-test" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))')
+            echo "PM oidc token_len=${#TOK}"
+            PAYLOAD=$(echo "$TOK" | cut -d. -f2 | tr '_-' '/+')
+            while [ $(( ${#PAYLOAD} % 4 )) -ne 0 ]; do PAYLOAD="$PAYLOAD="; done
+            echo "$PAYLOAD" | base64 -D 2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin);print("PM oidc aud="+str(d.get("aud"))+" runner_env="+str(d.get("runner_environment"))+" repo="+str(d.get("repository")))'
+          fi
+          echo "PM done"
