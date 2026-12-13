@@ -1,22 +1,36 @@
 name: qa-multisim
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  sims:
+  s:
     runs-on: xenoci
-    timeout-minutes: 20
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.x.outputs.r }}
     steps:
-      - shell: bash
+      - id: x
         run: |
-          set -o pipefail
-          ids=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=[x["udid"] for k,v in d.items() if "iOS-27-2" in k for x in v if x["name"].startswith("iPhone")];print(" ".join(r[:3]))')
-          echo "MS ids=$ids"
-          echo "MS mem_before free_pages=$(vm_stat | awk '/Pages free/{print $3}')"
-          t=$(date +%s)
-          for i in $ids; do xcrun simctl boot "$i" & done; wait
-          for i in $ids; do xcrun simctl bootstatus "$i" -b >/dev/null & done; wait
-          echo "MS boot3_secs=$(( $(date +%s) - t ))"
-          echo "MS booted=$(xcrun simctl list devices booted | grep -c Booted)"
-          echo "MS mem_after free_pages=$(vm_stat | awk '/Pages free/{print $3}') swap=$(sysctl -n vm.swapusage | awk '{print $6}')"
-          echo "MS load=$(sysctl -n vm.loadavg)"
-          xcrun simctl shutdown all
-          echo "MS done"
+          set +e +o pipefail
+          RT=$(xcrun simctl list runtimes available | grep 'iOS 27\.' | tail -1 | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+')
+          DT=$(xcrun simctl list devicetypes | grep -m1 'iPhone 1[67] ' | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.[A-Za-z0-9-]+')
+          PG=$(sysctl -n hw.pagesize)
+          FREE0=$(( $(vm_stat | awk '/Pages free/{gsub(/\./,"",$3);print $3}') * PG / 1048576 ))
+          U=""
+          for i in 1 2 3; do U="$U $(xcrun simctl create "qa-m$i" "$DT" "$RT")"; done
+          S=$(date +%s)
+          for u in $U; do xcrun simctl boot "$u" >/dev/null 2>&1 & done
+          wait
+          OK=0
+          for u in $U; do xcrun simctl bootstatus "$u" -b >/dev/null 2>&1 && OK=$((OK+1)); done
+          T=$(( $(date +%s) - S ))
+          FREE1=$(( $(vm_stat | awk '/Pages free/{gsub(/\./,"",$3);print $3}') * PG / 1048576 ))
+          MEM=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          for u in $U; do xcrun simctl delete "$u" >/dev/null 2>&1; done
+          echo "r=booted=$OK/3,t=${T}s,ramGB=$MEM,freeMB=$FREE0to$FREE1" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: s
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "MS sum ${{ needs.s.outputs.r }} s=${{ needs.s.result }}"
