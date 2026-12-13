@@ -1,0 +1,39 @@
+name: qa-simvid
+on:
+  workflow_dispatch:
+jobs:
+  v:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          UD=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$UD" >/dev/null 2>&1
+          xcrun simctl bootstatus "$UD" -b >/dev/null 2>&1
+          xcrun simctl io "$UD" recordVideo --codec=h264 -f vid.mp4 >rec.log 2>&1 &
+          P=$!
+          sleep 2
+          xcrun simctl openurl "$UD" https://example.com >/dev/null 2>&1
+          sleep 5
+          kill -INT $P; wait $P; VR=$?
+          VS=$(stat -f %z vid.mp4 2>/dev/null || echo 0)
+          VE=$(tail -1 rec.log | tr -d '\n,' | cut -c1-60)
+          xcrun simctl shutdown "$UD" >/dev/null 2>&1
+          echo "r=vid_rc=$VR,vid_size=$VS,last=${VE:-none}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vid
+          path: vid.mp4
+          if-no-files-found: warn
+  report:
+    needs: v
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SV sum ${{ needs.v.outputs.r }} v=${{ needs.v.result }}"
