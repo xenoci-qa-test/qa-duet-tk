@@ -1,0 +1,37 @@
+name: qa-sdk27
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenoci
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b]
+    outputs:
+      a: ${{ steps.x.outputs.a }}
+      b: ${{ steps.x.outputs.b }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=""
+          for X in 27.0 27.1 27.2; do
+            D="/Applications/Xcode_$X.app/Contents/Developer"
+            if [ -d "$D" ]; then
+              B=$(DEVELOPER_DIR="$D" xcodebuild -version 2>/dev/null | awk '/Build version/{print $3}')
+              S=$(DEVELOPER_DIR="$D" xcodebuild -showsdks 2>/dev/null | grep -o 'iphonesimulator[0-9.]*' | head -1 | sed 's/iphonesimulator//')
+              R="$R x$X:b=$B,sdk=$S"
+            else
+              R="$R x$X:none"
+            fi
+          done
+          echo "${{ matrix.k }}=$R" >> "$GITHUB_OUTPUT"
+  report:
+    needs: m
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "S27 sum A:${{ needs.m.outputs.a }} B:${{ needs.m.outputs.b }}"
