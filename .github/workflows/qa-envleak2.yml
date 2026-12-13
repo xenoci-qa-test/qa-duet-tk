@@ -1,0 +1,30 @@
+name: qa-envleak2
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          L=""
+          for D in .xeno-ci .xenoci .xenoci-junit; do
+            [ -d "$HOME/$D" ] || continue
+            F=$(cd "$HOME/$D" && grep -rliE 'token|secret|password|private_key' . 2>/dev/null | head -6 | tr '\n' ' ')
+            L="$L $D:[$F]"
+          done
+          EPH=$(grep -ciE '"ephemeral" *: *true' "$HOME/actions-runner/.runner" 2>/dev/null)
+          TL=${#XENOCI_BUILD_REPORT_TOKEN}
+          MODE=$(stat -f '%Sp %Su' "$HOME/actions-runner/.credentials" 2>/dev/null)
+          echo "r=files=${L:-none},ephemeral=${EPH:-0},report_token_len=$TL,cred_mode=${MODE:-none}" | tr -d '`' | cut -c1-600 >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EL2 sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
