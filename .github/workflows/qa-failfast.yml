@@ -4,19 +4,22 @@ on:
 jobs:
   m:
     runs-on: xenoci
-    timeout-minutes: 10
+    timeout-minutes: 5
     strategy:
       fail-fast: true
+      max-parallel: 2
       matrix:
-        k: [bad, slow]
+        k: [fail, sleep]
     steps:
       - run: |
-          if [ "${{ matrix.k }}" = "bad" ]; then sleep 20; echo "bad fails"; exit 1; fi
-          for i in 1 2 3 4 5 6 7 8 9; do sleep 10; echo "slow alive ${i}0s"; done
+          echo "start $(date +%s)"
+          if [ "${{ matrix.k }}" = "fail" ]; then sleep 15; echo "FF fail now"; exit 1; fi
+          for i in $(seq 1 12); do echo "FF tick $i $(date +%s)"; sleep 5; done
+          echo "FF sleep finished"
   report:
     needs: m
     if: always()
     runs-on: xenoci
     timeout-minutes: 5
     steps:
-      - run: echo "FF sum m=${{ needs.m.result }}"
+      - run: echo "FF sum m=${{ needs.m.result }} end=$(date +%s)"
