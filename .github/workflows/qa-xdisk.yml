@@ -1,0 +1,34 @@
+name: qa-xdisk
+on:
+  workflow_dispatch:
+jobs:
+  xd:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: inspect managed disk
+        id: f
+        run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          TREE=""
+          for d in "$X"/* "$X"/home/*; do
+            [ -e "$d" ] || continue
+            TREE="$TREE ${d#$X/}:$(du -sh "$d" 2>/dev/null | cut -f1 | tr -d ' ')"
+          done
+          LINKS=""
+          for p in Library/Developer/Xcode/DerivedData Library/Caches Library/Caches/org.swift.swiftpm .cocoapods Library/Caches/CocoaPods .npm .gradle .cache .swiftpm go Library/Developer/CoreSimulator; do
+            f="$HOME/$p"
+            if [ -L "$f" ]; then LINKS="$LINKS $p->$(readlink "$f" | sed "s#$X/##" | cut -c1-40)"; fi
+          done
+          DEV=$(df "$X" 2>/dev/null | awk 'NR==2{print $1" "$2}')
+          echo "sum=dev=[$DEV] tree=[$TREE ] links=[$LINKS ]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: xd
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "XD sum ${{ needs.xd.outputs.sum }}"
