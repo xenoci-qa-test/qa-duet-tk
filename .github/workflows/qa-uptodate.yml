@@ -1,0 +1,33 @@
+name: qa-uptodate
+on:
+  workflow_dispatch:
+jobs:
+  b:
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      one: ${{ steps.e.outputs.one }}
+      two: ${{ steps.e.outputs.two }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          MNT=$(mount | grep -c xenoci-disk)
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          PRE=$(ls -1 "$DD" 2>/dev/null | grep -c Hello)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1
+          RC=$?
+          CS=$(grep -c 'SwiftCompile\|CompileSwift ' /tmp/b.log)
+          LD=$(grep -c '^Ld ' /tmp/b.log)
+          echo "${{ matrix.n }}=mnt=$MNT pre_hello_dd=$PRE rc=$RC swiftcompile=$CS ld=$LD" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "UP sum one=[${{ needs.b.outputs.one }}] two=[${{ needs.b.outputs.two }}]"
