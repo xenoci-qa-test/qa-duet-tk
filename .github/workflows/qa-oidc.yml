@@ -1,0 +1,20 @@
+name: qa-oidc
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          HU=n; [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ] && HU=y
+          OUT="$RUNNER_TEMP/oidc.json"
+          CODE=$(curl -s -o "$OUT" --max-time 15 -w '%{http_code}' -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=qa-test")
+          LEN=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1])).get('value','')))" "$OUT" 2>/dev/null)
+          DOTS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('value','').count('.'))" "$OUT" 2>/dev/null)
+          rm -f "$OUT"
+          echo "OI sum has_url=$HU code=$CODE len=${LEN:-0} dots=${DOTS:-0}"
