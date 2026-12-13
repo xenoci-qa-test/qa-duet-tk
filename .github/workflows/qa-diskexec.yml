@@ -1,0 +1,50 @@
+name: qa-diskexec
+on:
+  workflow_dispatch:
+jobs:
+  plant:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          OPT=$(mount | grep xenoci-disk | sed 's/.*(//;s/)//;s/, /+/g;s/ /_/g' | head -1)
+          RUN=n
+          if [ "$MNT" -gt 0 ]; then
+            printf '#!/bin/sh\necho qa-ex-ok\n' > "$X/home/qa-ex.sh"
+            chmod +x "$X/home/qa-ex.sh"
+            [ "$("$X/home/qa-ex.sh" 2>/dev/null)" = "qa-ex-ok" ] && RUN=y
+          fi
+          echo "r=mnt$MNT run$RUN opt=$OPT" >> "$GITHUB_OUTPUT"
+  next:
+    needs: plant
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          F="$HOME/.xenoci-disk/home/qa-ex.sh"
+          MNT=$(mount | grep -c xenoci-disk)
+          SEEN=n; RUN=n
+          if [ -f "$F" ]; then
+            SEEN=y
+            [ "$("$F" 2>/dev/null)" = "qa-ex-ok" ] && RUN=y
+            rm -f "$F"
+          fi
+          LEFT=n; [ -e "$F" ] && LEFT=y
+          echo "r=mnt$MNT seen$SEEN run$RUN left$LEFT" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [plant, next]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EX sum plant=${{ needs.plant.outputs.r }} next=${{ needs.next.outputs.r }}"
