@@ -1,0 +1,19 @@
+name: qa-szclean
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          HAD=n
+          if [ "$MNT" -gt 0 ] && [ -f "$X/home/qa-sz.bin" ]; then
+            HAD=y
+            rm -f "$X/home/qa-sz.bin"
+            sync
+          fi
+          echo "SZC sum mnt=$MNT had=$HAD now_kb=$(du -sk "$X" 2>/dev/null | cut -f1)"
