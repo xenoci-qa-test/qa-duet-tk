@@ -1,0 +1,53 @@
+name: qa-linkmap
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          r() { if [ -L "$HOME/$1" ]; then echo "L"; elif [ -e "$HOME/$1" ]; then echo "D"; else echo "-"; fi; }
+          A=$([ -d /Applications/Xcode_26.4.1.app ] && echo A || echo B)
+          DEV=$(df "$HOME/.xenoci-disk" 2>/dev/null | awk 'NR==2{print $1}')
+          echo "sum=mac=$A dev=$DEV dd=$(r Library/Developer/Xcode/DerivedData) spm=$(r Library/Caches/org.swift.swiftpm) pod=$(r Library/Caches/CocoaPods) xd=$([ -d "$HOME/.xenoci-disk/home/Library" ] && echo y || echo n) runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  j2:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          r() { if [ -L "$HOME/$1" ]; then echo "L"; elif [ -e "$HOME/$1" ]; then echo "D"; else echo "-"; fi; }
+          A=$([ -d /Applications/Xcode_26.4.1.app ] && echo A || echo B)
+          DEV=$(df "$HOME/.xenoci-disk" 2>/dev/null | awk 'NR==2{print $1}')
+          echo "sum=mac=$A dev=$DEV dd=$(r Library/Developer/Xcode/DerivedData) spm=$(r Library/Caches/org.swift.swiftpm) pod=$(r Library/Caches/CocoaPods) xd=$([ -d "$HOME/.xenoci-disk/home/Library" ] && echo y || echo n) runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  j3:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          r() { if [ -L "$HOME/$1" ]; then echo "L"; elif [ -e "$HOME/$1" ]; then echo "D"; else echo "-"; fi; }
+          A=$([ -d /Applications/Xcode_26.4.1.app ] && echo A || echo B)
+          DEV=$(df "$HOME/.xenoci-disk" 2>/dev/null | awk 'NR==2{print $1}')
+          swift build > /tmp/b.log 2>&1
+          B=$([ -L .build ] && echo L || echo D)
+          echo "sum=mac=$A dev=$DEV dd=$(r Library/Developer/Xcode/DerivedData) spm=$(r Library/Caches/org.swift.swiftpm) pod=$(r Library/Caches/CocoaPods) xd=$([ -d "$HOME/.xenoci-disk/home/Library" ] && echo y || echo n) build=$B runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "LK sum j1=[${{ needs.j1.outputs.sum }}] j2=[${{ needs.j2.outputs.sum }}] j3=[${{ needs.j3.outputs.sum }}]"
