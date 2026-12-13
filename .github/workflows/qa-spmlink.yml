@@ -1,0 +1,36 @@
+name: qa-spmlink
+on:
+  workflow_dispatch:
+env:
+  P: depdemo
+jobs:
+  look:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: build and inspect
+        id: f
+        run: |
+          set +e +o pipefail
+          mkdir -p "$P/Sources/DepDemo"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "DepDemo", targets: [.executableTarget(name: "DepDemo")])\n' > "$P/Package.swift"
+          printf 'print("SL hello")\n' > "$P/Sources/DepDemo/main.swift"
+          (cd "$P" && swift build > "$RUNNER_TEMP/b.log" 2>&1); RC=$?
+          B="$P/.build"
+          KIND=$( [ -L "$B" ] && echo link || ( [ -d "$B" ] && echo dir || echo none ) )
+          TGT=$(readlink "$B" 2>/dev/null | cut -c1-80)
+          REAL=$(cd "$B" 2>/dev/null && pwd -P | cut -c1-80)
+          SZL=$(du -sh "$B" 2>/dev/null | cut -f1)
+          SZR=$(du -sh "$B/" 2>/dev/null | cut -f1)
+          DEV=$(df "$B/" 2>/dev/null | awk 'NR==2{print $1}')
+          ENVB=$(env | grep -iE 'swiftpm|build_dir|scratch' | cut -c1-60 | tr '\n' ',')
+          echo "sum=rc=$RC kind=$KIND target=[$TGT] real=[$REAL] du=$SZL du_follow=$SZR dev=$DEV env=[$ENVB]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: look
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SL sum ${{ needs.look.outputs.sum }}"
