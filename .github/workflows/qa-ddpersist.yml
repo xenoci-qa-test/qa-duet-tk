@@ -1,0 +1,53 @@
+name: qa-ddpersist
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.b.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and measure DerivedData
+        id: b
+        run: |
+          set +e +o pipefail
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          LNK=$(readlink "$DD" | sed "s#$HOME/##" | cut -c1-60)
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1
+          RC=$?
+          T1=$(date +%s)
+          N=$(ls -1 "$DD" 2>/dev/null | wc -l | tr -d ' ')
+          S=$(du -sh "$DD/" 2>/dev/null | cut -f1 | tr -d ' ')
+          NAMES=$(ls -1 "$DD" 2>/dev/null | cut -c1-20 | tr '\n' ',')
+          echo "sum=rc=$RC t=$((T1-T0))s link=[$LNK] n=$N size=$S names=[$NAMES] host=$(hostname -s | cut -c1-20)" >> "$GITHUB_OUTPUT"
+  after:
+    needs: build
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.a.outputs.sum }}
+    steps:
+      - name: look again without building
+        id: a
+        run: |
+          set +e +o pipefail
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          N=$(ls -1 "$DD" 2>/dev/null | wc -l | tr -d ' ')
+          S=$(du -sh "$DD/" 2>/dev/null | cut -f1 | tr -d ' ')
+          L=""
+          for d in "$HOME/.xenoci-disk/home/Library"/* "$HOME/.xenoci-disk/home/Library"/*/*; do
+            [ -d "$d" ] || continue
+            L="$L ${d#$HOME/.xenoci-disk/home/Library/}:$(du -sh "$d" 2>/dev/null | cut -f1 | tr -d ' ')"
+          done
+          echo "sum=n=$N size=$S lib=[$(echo "$L" | cut -c1-300) ] host=$(hostname -s | cut -c1-20)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [build, after]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "DP sum build=[${{ needs.build.outputs.sum }}] after=[${{ needs.after.outputs.sum }}]"
