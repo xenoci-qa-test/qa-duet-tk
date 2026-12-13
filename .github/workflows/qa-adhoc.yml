@@ -1,0 +1,30 @@
+name: qa-adhoc
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          printf 'print("hi")\n' > hi.swift
+          swiftc -O hi.swift -o hi >/dev/null 2>&1; B=$?
+          codesign --remove-signature hi >/dev/null 2>&1
+          codesign -s - -f hi >/dev/null 2>&1; S=$?
+          codesign -v hi >/dev/null 2>&1; V=$?
+          K=$(codesign -dv hi 2>&1 | grep -o 'Signature=[a-z-]*')
+          O=$(./hi)
+          ID=$(security find-identity -v -p codesigning 2>/dev/null | tail -1 | tr -d '`,' | cut -c1-40)
+          echo "r=build=rc$B,sign=rc$S,verify=rc$V,$K,run=$O,identities=$ID" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: c
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "AH sum ${{ needs.c.outputs.r }} c=${{ needs.c.result }}"
