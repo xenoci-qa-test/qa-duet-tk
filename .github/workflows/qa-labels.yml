@@ -1,15 +1,14 @@
 name: qa-labels
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  multi:
-    runs-on: [self-hosted, macOS, xenoci]
+  sh:
+    runs-on: [self-hosted, xenoci]
     timeout-minutes: 5
     steps:
-      - shell: bash
-        run: echo "LB multi runner=$RUNNER_NAME labels_ok at $(date -u +%H:%M:%S)"
-  latest:
-    runs-on: xenoci-macos-latest
+      - run: echo "LB sum job=sh runner=$RUNNER_NAME arch=$RUNNER_ARCH os=$RUNNER_OS"
+  full:
+    runs-on: [self-hosted, macOS, ARM64, xenoci]
     timeout-minutes: 5
     steps:
-      - shell: bash
-        run: echo "LB latest runner=$RUNNER_NAME xcode=$(xcodebuild -version | head -1) at $(date -u +%H:%M:%S)"
+      - run: echo "LB sum job=full runner=$RUNNER_NAME arch=$RUNNER_ARCH os=$RUNNER_OS"
