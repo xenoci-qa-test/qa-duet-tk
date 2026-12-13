@@ -1,0 +1,48 @@
+name: qa-stickyrel
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    strategy:
+      matrix:
+        n: [a, b]
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      a: ${{ steps.e.outputs.a }}
+      b: ${{ steps.e.outputs.b }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          S=$(date +%H%M%S)
+          MNT=$(mount | grep -c xenoci-disk)
+          sleep 30
+          echo "${{ matrix.n }}=mnt=$MNT start=$S end=$(date +%H%M%S)" >> "$GITHUB_OUTPUT"
+  c:
+    needs: p
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.e.outputs.sum }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          S=$(date +%H%M%S)
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          DEL=0
+          if [ "$MNT" -gt 0 ]; then
+            DEL=$(ls -a "$X/home/" | grep -c 'qa-sd-')
+            rm -f "$X/home/".qa-sd-*
+          fi
+          echo "sum=mnt=$MNT start=$S deleted_markers=$DEL" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [p, c]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RL sum a=[${{ needs.p.outputs.a }}] b=[${{ needs.p.outputs.b }}] c=[${{ needs.c.outputs.sum }}]"
