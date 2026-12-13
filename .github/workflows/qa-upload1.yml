@@ -1,0 +1,43 @@
+name: qa-upload1
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      u1: ${{ steps.a.outputs.t }}
+      u2: ${{ steps.b.outputs.t }}
+    steps:
+      - run: |
+          mkdir -p art
+          dd if=/dev/urandom of=art/big.bin bs=1m count=100 2>/dev/null
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-up1
+          path: art/big.bin
+          compression-level: 0
+          retention-days: 1
+      - id: a
+        run: |
+          echo "t=$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        env:
+          no_proxy: "*"
+        with:
+          name: qa-up2
+          path: art/big.bin
+          compression-level: 0
+          retention-days: 1
+      - id: b
+        if: always()
+        run: echo "t=$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "UP1 sum res=${{ needs.one.result }} up_proxy=${{ needs.one.outputs.u1 }} up_noproxy=${{ needs.one.outputs.u2 }}"
