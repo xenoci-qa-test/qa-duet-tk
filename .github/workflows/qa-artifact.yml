@@ -2,26 +2,44 @@ name: qa-artifact
 on:
   workflow_dispatch:
 jobs:
-  make:
+  up:
     runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.t.outputs.r }}
     steps:
       - run: |
-          mkdir -p out
-          dd if=/dev/urandom of=out/blob.bin bs=1m count=20
-          cd out && shasum -a 256 blob.bin | tee sum.txt
+          mkdir -p art
+          dd if=/dev/urandom of=art/big.bin bs=1m count=200 2>/dev/null
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: qa-blob
-          path: out/
-  use:
-    needs: make
+          name: qa-art
+          path: art/big.bin
+          compression-level: 0
+          retention-days: 1
+      - id: t
+        run: echo "r=up$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  down:
+    needs: up
     runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.t.outputs.r }}
     steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
-          name: qa-blob
-          path: in/
-      - run: |
-          cd in
-          ls -la
-          shasum -a 256 -c sum.txt
+          name: qa-art
+          path: got
+      - id: t
+        run: |
+          SZ=$(du -sk got 2>/dev/null | cut -f1)
+          echo "r=down$(( $(date +%s) - T0 ))s kb$SZ" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [up, down]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "AR sum up=${{ needs.up.outputs.r }} down=${{ needs.down.outputs.r }}"
