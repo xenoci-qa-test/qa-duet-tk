@@ -1,37 +1,34 @@
 name: qa-xcpick
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  pick:
+  one:
     runs-on: xenoci
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        xc: ["26.5", "26.6"]
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - shell: bash
+      - id: s
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.0'
+      - id: p
         run: |
-          set -o pipefail
-          echo "XC runner=$RUNNER_NAME serial=$(system_profiler SPHardwareDataType | awk '/Serial/{print $4}')"
-          ls -d /Applications/Xcode*.app | tr '\n' ' '; echo
-          APP=""
-          for c in "/Applications/Xcode_${{ matrix.xc }}.app" "/Applications/Xcode_${{ matrix.xc }}.0.app" "/Applications/Xcode-${{ matrix.xc }}.app"; do
-            [ -d "$c" ] && APP="$c" && break
-          done
-          echo "XC want=${{ matrix.xc }} app=${APP:-none}"
-          [ -n "$APP" ] || exit 1
-          export DEVELOPER_DIR="$APP/Contents/Developer"
-          echo "XC version=$(xcodebuild -version | tr '\n' ' ')"
-          echo "XC runtimes=$(xcrun simctl list runtimes available | grep -o 'iOS [0-9.]*' | sort -u | tr '\n' ',')"
-          mkdir -p p/Sources/P && cd p
-          cat > Package.swift <<'EOF'
-          // swift-tools-version:5.9
-          import PackageDescription
-          let package = Package(name: "P", platforms: [.iOS(.v17)],
-            products: [.library(name: "P", targets: ["P"])],
-            targets: [.target(name: "P")])
-          EOF
-          echo 'public func hi() -> String { "hi" }' > Sources/P/P.swift
-          t=$(date +%s)
-          xcodebuild -scheme P -destination 'generic/platform=iOS Simulator' -derivedDataPath dd build -quiet 2>&1 | tail -3
-          echo "XC build rc=${PIPESTATUS[0]} secs=$(( $(date +%s) - t ))"
+          set +e +o pipefail
+          v() { "$@" 2>&1 | tr '\n' ' ' | grep -o 'Build version [A-Za-z0-9]*' | head -1 | awk '{print $3}'; }
+          SX=$(v xcodebuild -version)
+          SXP=$(xcode-select -p | cut -c1-40 | tr '/ ' '__')
+          sudo -n xcode-select -s /Applications/Xcode_26.4.app 2>/dev/null; XSR=$?
+          XS=$(v xcodebuild -version)
+          D27=$(DEVELOPER_DIR=/Applications/Xcode_27.0.app/Contents/Developer v xcodebuild -version)
+          D27E=$(test -d /Applications/Xcode_27.0.app && echo y || echo n)
+          D26=$(DEVELOPER_DIR=/Applications/Xcode_26.4.app/Contents/Developer v xcodebuild -version)
+          echo "r=setup=${{ steps.s.outcome }}:$SX:$SXP sel=$XSR:$XS dd27=$D27E:$D27 dd264=$D26" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "XP sum ${{ needs.one.outputs.r }}"
