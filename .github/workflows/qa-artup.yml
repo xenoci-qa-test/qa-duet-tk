@@ -1,0 +1,48 @@
+name: qa-artup
+on:
+  workflow_dispatch:
+jobs:
+  up:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.t.outputs.r }}
+    steps:
+      - run: |
+          mkdir -p art
+          dd if=/dev/urandom of=art/big.bin bs=1m count=100 2>/dev/null
+          shasum -a 256 art/big.bin | cut -c1-16 > art/sum.txt
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: big
+          path: art
+          compression-level: 0
+      - id: t
+        run: echo "r=up=$(( $(date +%s) - T0 ))s,sum=$(cat art/sum.txt)" >> "$GITHUB_OUTPUT"
+  down:
+    needs: up
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.t.outputs.r }}
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: big
+          path: got
+      - id: t
+        run: |
+          set +e +o pipefail
+          D=$(( $(date +%s) - T0 ))
+          S=$(shasum -a 256 got/big.bin | cut -c1-16)
+          W=$(cat got/sum.txt)
+          echo "r=down=${D}s,same=$([ "$S" = "$W" ] && echo yes || echo no),size=$(du -m got/big.bin | cut -f1)M" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [up, down]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "AU sum ${{ needs.up.outputs.r }} ${{ needs.down.outputs.r }} up=${{ needs.up.result }} down=${{ needs.down.result }}"
