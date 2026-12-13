@@ -1,0 +1,21 @@
+name: qa-prdisk
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          SEEN=""
+          W=n
+          if [ "$MNT" -gt 0 ]; then
+            SEEN=$(ls -a "$X/home/" | grep 'qa-bd-' | sed 's/.qa-bd-//' | tr '\n' ',')
+            touch "$X/home/.qa-bd-pr-$GITHUB_RUN_ID" && W=y
+          fi
+          FORK=${{ github.event.pull_request.head.repo.fork }}
+          echo "PR sum event=$GITHUB_EVENT_NAME head=$GITHUB_HEAD_REF fork=$FORK mnt=$MNT write=$W seen=[$SEEN]"
