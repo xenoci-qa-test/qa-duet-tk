@@ -1,0 +1,17 @@
+name: qa-jobtimeout2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenoci
+    timeout-minutes: 1
+    steps:
+      - run: |
+          for i in $(seq 1 30); do echo "JT2 tick $i $(date +%s)"; sleep 5; done
+  report:
+    needs: t
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "JT2 sum t=${{ needs.t.result }} end=$(date +%s)"
