@@ -2,35 +2,30 @@ name: qa-keychain
 on:
   workflow_dispatch:
 jobs:
-  sign:
+  make:
     runs-on: xenoci
+    timeout-minutes: 10
     steps:
-      - shell: bash
-        run: |
-          set -eo pipefail
-          KC="$RUNNER_TEMP/qa.keychain-db"; PW=qa-temp-pass
-          security create-keychain -p "$PW" "$KC"
-          security set-keychain-settings -lut 600 "$KC"
-          security unlock-keychain -p "$PW" "$KC"
-          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          cat > cs.cnf <<'EOF'
-          [req]
-          distinguished_name=dn
-          x509_extensions=ext
-          prompt=no
-          [dn]
-          CN=QA Duet Test Signing
-          [ext]
-          keyUsage=critical,digitalSignature
-          extendedKeyUsage=critical,codeSigning
-          EOF
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout k.pem -out c.pem -config cs.cnf 2>/dev/null
-          openssl pkcs12 -export -inkey k.pem -in c.pem -out c.p12 -passout pass:p12pass -legacy 2>/dev/null || openssl pkcs12 -export -inkey k.pem -in c.pem -out c.p12 -passout pass:p12pass
-          security import c.p12 -k "$KC" -P p12pass -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KC" >/dev/null
-          echo "KC identities: $(security find-identity -p codesigning "$KC" | tr -s ' \n' ' ')"
-          cp /bin/echo ./qaecho
-          codesign --force -s "QA Duet Test Signing" --keychain "$KC" ./qaecho && echo "KC sign=ok" || echo "KC sign=fail"
-          echo "KC verify: $(codesign -dv ./qaecho 2>&1 | grep -E 'Authority|Signature' | tr '\n' ' ')"
-          security delete-keychain "$KC"
-          echo "KC cleaned"
+      - run: |
+          set +e +o pipefail
+          KD="$HOME/Library/Keychains"
+          B=$(ls "$KD" 2>/dev/null | grep -c 'qa-kc')
+          KC="qa-kc-${{ github.run_id }}.keychain-db"
+          security create-keychain -p qa "$KC"; C=$?
+          security list-keychains -d user -s "$KC" login.keychain-db; L=$?
+          N=$(security list-keychains -d user | grep -c 'qa-kc')
+          LNK=n; [ -L "$KD" ] && LNK=y
+          echo "KC1 sum before=$B create=$C list=$L listed=$N kd_link=$LNK"
+  after:
+    needs: make
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          KD="$HOME/Library/Keychains"
+          S=$(ls "$KD" 2>/dev/null | grep -c 'qa-kc')
+          ls "$KD"/qa-kc-* 2>/dev/null | while read f; do security delete-keychain "$f"; done
+          A=$(ls "$KD" 2>/dev/null | grep -c 'qa-kc')
+          echo "KC2 sum seen=$S left_after_delete=$A"
