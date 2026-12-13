@@ -1,0 +1,50 @@
+name: qa-simui
+on:
+  workflow_dispatch:
+jobs:
+  ui:
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - name: create and boot
+        run: |
+          set +e +o pipefail
+          T0=$(date +%s)
+          UDID=$(xcrun simctl create qa-ui "iPhone 17" com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          echo "UI create rc=$? udid=${UDID:0:8}"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1
+          echo "UI boot secs=$(( $(date +%s) - T0 ))"
+      - name: appearance and status bar
+        run: |
+          set +e +o pipefail
+          xcrun simctl ui "$UDID" appearance dark
+          echo "UI appearance now=$(xcrun simctl ui "$UDID" appearance 2>&1)"
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100
+          echo "UI statusbar rc=$?"
+          xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array ko-KR
+          xcrun simctl spawn "$UDID" defaults write -g AppleLocale ko_KR
+          echo "UI lang=$(xcrun simctl spawn "$UDID" defaults read -g AppleLanguages 2>&1 | tr -d ' \n')"
+      - name: screenshot
+        run: |
+          set +e +o pipefail
+          sleep 3
+          mkdir -p shots
+          xcrun simctl io "$UDID" screenshot shots/dark.png
+          echo "UI shot rc=$? bytes=$(stat -f%z shots/dark.png 2>/dev/null || echo 0)"
+          xcrun simctl ui "$UDID" appearance light
+          sleep 2
+          xcrun simctl io "$UDID" screenshot shots/light.png
+          echo "UI light bytes=$(stat -f%z shots/light.png 2>/dev/null || echo 0)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-simui
+          path: shots
+          retention-days: 1
+      - name: cleanup
+        if: always()
+        run: |
+          xcrun simctl shutdown "$UDID" 2>/dev/null
+          xcrun simctl delete "$UDID" 2>/dev/null
+          echo "UI done"
