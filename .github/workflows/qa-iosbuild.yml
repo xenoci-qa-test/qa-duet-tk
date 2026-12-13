@@ -1,0 +1,29 @@
+name: qa-iosbuild
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/b.log" 2>&1
+          RC=$?
+          T=$(( $(date +%s) - T0 ))
+          SC=$(grep -c 'SwiftCompile' "$RUNNER_TEMP/b.log")
+          OK=$(grep -c 'BUILD SUCCEEDED' "$RUNNER_TEMP/b.log")
+          ERR=$(grep -m1 'error:' "$RUNNER_TEMP/b.log" | cut -c1-80 | tr ' ' '_')
+          echo "r=rc$RC t${T}s sc$SC ok$OK err=$ERR" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "IB sum ${{ needs.one.outputs.r }}"
