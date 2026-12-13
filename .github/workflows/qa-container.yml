@@ -2,21 +2,17 @@ name: qa-container
 on:
   workflow_dispatch:
 jobs:
-  with-container:
+  boxed:
     runs-on: xenoci
-    container: ubuntu:24.04
+    timeout-minutes: 10
+    container:
+      image: alpine:3.20
     steps:
-      - run: uname -a
-  with-service:
+      - run: echo "CT inside $(uname -a)"
+  report:
+    needs: boxed
+    if: always()
     runs-on: xenoci
-    services:
-      redis:
-        image: redis:7
+    timeout-minutes: 5
     steps:
-      - run: echo "service job ran"
-  docker-cli:
-    runs-on: xenoci
-    steps:
-      - run: |
-          which docker || echo "docker: not found"
-          docker info 2>&1 | head -3 || true
+      - run: echo "CT sum boxed=${{ needs.boxed.result }}"
