@@ -1,0 +1,79 @@
+name: qa-spmcache
+on:
+  workflow_dispatch:
+env:
+  P: depdemo
+jobs:
+  cold:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.b.outputs.sum }}
+    steps:
+      - name: make package
+        run: |
+          mkdir -p "$P/Sources/DepDemo"
+          cat > "$P/Package.swift" <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "DepDemo",
+            dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", exact: "1.8.2")],
+            targets: [.executableTarget(name: "DepDemo", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])]
+          )
+          EOF
+          printf 'import ArgumentParser\nstruct Demo: ParsableCommand { func run() { print("SC hello") } }\nDemo.main()\n' > "$P/Sources/DepDemo/main.swift"
+      - name: build cold
+        id: b
+        run: |
+          set +e +o pipefail
+          T0=$(date +%s)
+          (cd "$P" && swift build > "$RUNNER_TEMP/b.log" 2>&1); RC=$?
+          echo "sum=rc=$RC $(( $(date +%s) - T0 ))s size=$(du -sh "$P/.build" 2>/dev/null | cut -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v4
+        with:
+          path: depdemo/.build
+          key: qa-spmcache-${{ github.run_id }}
+  warm:
+    needs: cold
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.b.outputs.sum }}
+    steps:
+      - name: make package
+        run: |
+          mkdir -p "$P/Sources/DepDemo"
+          cat > "$P/Package.swift" <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "DepDemo",
+            dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", exact: "1.8.2")],
+            targets: [.executableTarget(name: "DepDemo", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])]
+          )
+          EOF
+          printf 'import ArgumentParser\nstruct Demo: ParsableCommand { func run() { print("SC hello") } }\nDemo.main()\n' > "$P/Sources/DepDemo/main.swift"
+      - name: restore
+        id: r
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        id: c
+        with:
+          path: depdemo/.build
+          key: qa-spmcache-${{ github.run_id }}
+      - name: build warm
+        id: b
+        run: |
+          set +e +o pipefail
+          T1=$(date +%s)
+          (cd "$P" && swift build > "$RUNNER_TEMP/b.log" 2>&1); RC=$?
+          echo "sum=hit=${{ steps.c.outputs.cache-hit }} restore=$((T1-T0))s rc=$RC build=$(( $(date +%s) - T1 ))s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [cold, warm]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SC sum cold ${{ needs.cold.outputs.sum }} | warm ${{ needs.warm.outputs.sum }}"
