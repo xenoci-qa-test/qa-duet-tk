@@ -1,0 +1,44 @@
+name: qa-ddwipe
+on:
+  workflow_dispatch:
+jobs:
+  wipe:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          MNT=$(mount | grep -c xenoci-disk)
+          LNK=n; [ -L "$DD" ] && LNK=y
+          BEF=$(ls -1 "$DD" 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$DD"/* 2>/dev/null; RC1=$?
+          rm -rf "$DD" 2>/dev/null; RC2=$?
+          GONE=n; [ -e "$DD" ] || GONE=y
+          echo "r=mnt$MNT lnk$LNK bef$BEF rc$RC1/$RC2 gone$GONE" >> "$GITHUB_OUTPUT"
+  after:
+    needs: wipe
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          MNT=$(mount | grep -c xenoci-disk)
+          LNK=n; [ -L "$DD" ] && LNK=y
+          EX=n; [ -e "$DD" ] && EX=y
+          N=$(ls -1 "$DD" 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=mnt$MNT lnk$LNK ex$EX n$N" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [wipe, after]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "DW sum wipe=${{ needs.wipe.outputs.r }} after=${{ needs.after.outputs.r }}"
