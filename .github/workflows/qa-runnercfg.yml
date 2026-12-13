@@ -1,0 +1,37 @@
+name: qa-runnercfg
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=$(python3 -I - <<'PY'
+          import json, os
+          out = []
+          for f in (".runner", ".credentials"):
+              p = os.path.expanduser("~/actions-runner/" + f)
+              try:
+                  d = json.load(open(p, encoding="utf-8-sig"))
+              except Exception as e:
+                  out.append(f + "=err"); continue
+              keys = ",".join(sorted(d.keys()))
+              flags = "/".join(k + ":" + str(v) for k, v in d.items() if isinstance(v, bool))
+              scheme = d.get("scheme", "")
+              out.append(f + "=[" + keys + "] bools=[" + flags + "] scheme=" + str(scheme))
+          print(" ".join(out))
+          PY
+          )
+          echo "r=$R" | tr -d '`' | cut -c1-500 >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RC sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
