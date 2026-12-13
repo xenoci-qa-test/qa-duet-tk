@@ -1,5 +1,6 @@
 name: qa-failfast
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
   m:
     runs-on: xenoci
@@ -7,19 +8,15 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        n: [1, 2, 3]
+        k: [bad, slow]
     steps:
-      - shell: bash
-        run: |
-          echo "FF n=${{ matrix.n }} start=$(date -u +%H:%M:%S) runner=$RUNNER_NAME"
-          trap 'echo "FF n=${{ matrix.n }} got signal at $(date -u +%H:%M:%S)"' TERM INT
-          if [ "${{ matrix.n }}" = "1" ]; then
-            sleep 10
-            echo "FF n=1 failing on purpose at $(date -u +%H:%M:%S)"
-            exit 1
-          fi
-          for i in $(seq 1 120); do sleep 1; done
-          echo "FF n=${{ matrix.n }} finished sleep (not cancelled)"
-      - if: always()
-        shell: bash
-        run: echo "FF n=${{ matrix.n }} always step ran, status=${{ job.status }} at $(date -u +%H:%M:%S)"
+      - run: |
+          if [ "${{ matrix.k }}" = "bad" ]; then sleep 20; echo "bad fails"; exit 1; fi
+          for i in 1 2 3 4 5 6 7 8 9; do sleep 10; echo "slow alive ${i}0s"; done
+  report:
+    needs: m
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "FF sum m=${{ needs.m.result }}"
