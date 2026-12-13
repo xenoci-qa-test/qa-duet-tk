@@ -1,0 +1,56 @@
+name: qa-checkoutopts
+on:
+  workflow_dispatch:
+jobs:
+  co:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: t0
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        id: full
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          path: full
+          fetch-depth: 0
+      - name: t1
+        if: always()
+        run: echo "T1=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        id: lfs
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          path: lfs
+          lfs: true
+      - name: t2
+        if: always()
+        run: echo "T2=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        id: sparse
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          path: sparse
+          sparse-checkout: Sources
+      - name: final
+        id: f
+        if: always()
+        run: |
+          set +e +o pipefail
+          T3=$(date +%s)
+          FC=$(git -C full rev-list --count HEAD 2>&1 | head -1)
+          LV=$(git lfs version 2>&1 | head -1 | cut -c1-25)
+          SE=$(ls -A sparse 2>/dev/null | tr '\n' ',' | cut -c1-60)
+          echo "sum=full=${{ steps.full.outcome }} $((T1-T0))s commits=$FC | lfs=${{ steps.lfs.outcome }} $((T2-T1))s lfsver=[$LV] | sparse=${{ steps.sparse.outcome }} $((T3-T2))s top=[$SE]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: co
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "CO sum ${{ needs.co.outputs.sum }}"
