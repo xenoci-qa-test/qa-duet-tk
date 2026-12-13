@@ -1,0 +1,16 @@
+name: qa-longrun
+on:
+  workflow_dispatch:
+jobs:
+  long:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: hold runner
+        run: |
+          echo "LR start=$(date -u +%H:%M:%S) runner=$RUNNER_NAME"
+          for i in 1 2 3 4; do
+            sleep 30
+            echo "LR tick $i at $(date -u +%H:%M:%S)"
+          done
+          echo "LR end=$(date -u +%H:%M:%S)"
