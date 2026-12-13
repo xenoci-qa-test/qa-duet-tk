@@ -1,0 +1,28 @@
+name: qa-egresskill
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          T0=$(date +%s)
+          A=$(curl -s -o /dev/null --max-time 15 -w '%{http_code}' --noproxy '*' https://api.ipify.org)
+          echo "r=direct$A alive_start" >> "$GITHUB_OUTPUT"
+          for i in 1 2 3 4 5 6; do
+            sleep 10
+            echo "alive $(( $(date +%s) - T0 ))s"
+          done
+          echo "r=direct$A alive$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EK sum res=${{ needs.one.result }} ${{ needs.one.outputs.r }}"
