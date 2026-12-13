@@ -1,0 +1,33 @@
+name: qa-mirror
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      one: ${{ steps.e.outputs.one }}
+      two: ${{ steps.e.outputs.two }}
+    steps:
+      - id: s
+        run: echo "t0=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - id: e
+        run: |
+          set +e +o pipefail
+          T=$(( $(date +%s) - ${{ steps.s.outputs.t0 }} ))
+          MNT=$(mount | grep -c xenoci-disk)
+          MR=$([ -n "$XENOCI_TOOL_MIRROR" ] && echo y || echo n)
+          echo "${{ matrix.n }}=mnt=$MNT mirror=$MR py311=${T}s $(python3 --version 2>&1 | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+  report:
+    needs: r
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "MR sum one=[${{ needs.r.outputs.one }}] two=[${{ needs.r.outputs.two }}]"
