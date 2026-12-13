@@ -1,0 +1,23 @@
+name: qa-jobtimeout
+on:
+  workflow_dispatch:
+jobs:
+  slow:
+    runs-on: xenoci
+    timeout-minutes: 1
+    outputs:
+      start: ${{ steps.s.outputs.start }}
+    steps:
+      - name: start
+        id: s
+        run: echo "start=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+      - name: sleep 150
+        run: |
+          for i in 1 2 3 4 5; do echo "JT tick $i $(date -u +%H:%M:%S)"; sleep 30; done
+  report:
+    needs: slow
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "JT sum slow_result=${{ needs.slow.result }} start=${{ needs.slow.outputs.start }} now=$(date -u +%H:%M:%S)"
