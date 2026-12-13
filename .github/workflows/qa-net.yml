@@ -2,20 +2,22 @@ name: qa-net
 on:
   workflow_dispatch:
 jobs:
-  net:
+  n:
     runs-on: xenoci
+    timeout-minutes: 10
     steps:
-      - run: |
-          echo "proxy=$HTTPS_PROXY"
-          for u in https://github.com https://cdn.cocoapods.org https://registry.npmjs.org https://pypi.org/simple/ https://dl.google.com https://swiftpackageindex.com; do
-            r=$(curl -s -o /dev/null -w "%{http_code} %{time_total}s" --max-time 20 "$u" || echo "fail")
-            echo "NET $u $r"
+      - name: probe
+        run: |
+          set +e +o pipefail
+          R="$RUNNER_TEMP/net.txt"; : > "$R"
+          say() { echo "$1"; echo "$1" >> "$R"; }
+          say "NET proxy https=${HTTPS_PROXY:+set}${https_proxy:+set} http=${HTTP_PROXY:+set}${http_proxy:+set} no_proxy=${NO_PROXY:-none}"
+          for h in github.com api.github.com pypi.org registry.npmjs.org developer.apple.com example.com; do
+            IP=$(dscacheutil -q host -a name "$h" 2>/dev/null | awk '/ip_address/{print $2; exit}')
+            OUT=$(curl -s -o /dev/null -m 15 -w '%{http_code} %{time_total}' "https://$h/")
+            say "NET $h ip=${IP:-none} http_time=$OUT"
           done
-      - run: |
-          t0=$(date +%s)
-          curl -sL --max-time 120 -o /tmp/big.tar.gz https://github.com/apple/swift-nio/archive/refs/heads/main.tar.gz
-          ls -l /tmp/big.tar.gz | awk '{print "DL bytes="$5}'
-          echo "DL secs=$(( $(date +%s) - t0 ))"
-      - run: |
-          python3 -m pip download --no-deps -d /tmp/pip requests 2>&1 | tail -2
-          echo "NET-DONE"
+          say "NET public_ip=$(curl -s -m 10 https://api.ipify.org || echo fail)"
+      - name: summary
+        if: always()
+        run: cat "$RUNNER_TEMP/net.txt"; echo "NET done"
