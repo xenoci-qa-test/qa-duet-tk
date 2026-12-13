@@ -1,0 +1,24 @@
+name: qa-automode
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          AM=$(automationmodetool 2>&1 | tr '\n,' '  ' | cut -c1-80)
+          DT=$(DevToolsSecurity -status 2>&1 | tr -d '\n,' | cut -c1-50)
+          OS=$(osascript -e 'tell application "System Events" to count processes' 2>&1 | tr -d '\n,' | cut -c1-70)
+          echo "r=automode=$AM,devtools=$DT,sysevents=$OS" >> "$GITHUB_OUTPUT"
+  report:
+    needs: a
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "AM sum ${{ needs.a.outputs.r }} a=${{ needs.a.result }}"
