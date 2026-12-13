@@ -1,0 +1,38 @@
+name: qa-ddata
+on:
+  workflow_dispatch:
+jobs:
+  dd:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: inspect persistent caches
+        id: f
+        run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          DDL=""
+          for d in "$DD"/*; do
+            [ -e "$d" ] || continue
+            n=$(basename "$d" | cut -c1-24)
+            s=$(du -sh "$d" 2>/dev/null | cut -f1 | tr -d ' ')
+            m=$(stat -f %Sm -t %m%d-%H%M "$d" 2>/dev/null)
+            DDL="$DDL $n:$s:$m"
+          done
+          DDN=$(ls -1 "$DD" 2>/dev/null | wc -l | tr -d ' ')
+          SPM=$(du -sh "$HOME/Library/Caches/org.swift.swiftpm" 2>/dev/null | cut -f1 | tr -d ' ')
+          SPMR=$(ls -1 "$HOME/Library/Caches/org.swift.swiftpm/repositories" 2>/dev/null | sed 's/-[0-9a-f]*$//' | tr '\n' ',' | cut -c1-120)
+          POD=$(du -sh "$HOME/Library/Caches/CocoaPods" 2>/dev/null | cut -f1 | tr -d ' ')
+          GIT=$(ls -1 "$X/git" 2>/dev/null | tr '\n' ',' | cut -c1-120)
+          GITD=$(find "$X/git" -maxdepth 3 -type d 2>/dev/null | sed "s#$X/##" | head -8 | tr '\n' ',' | cut -c1-200)
+          echo "sum=ddn=$DDN dd=[$DDL ] spm=$SPM spmrepos=[$SPMR] pod=$POD git=[$GIT] gitdirs=[$GITD]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: dd
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "DD sum ${{ needs.dd.outputs.sum }}"
