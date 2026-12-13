@@ -1,0 +1,45 @@
+name: qa-envlen
+on:
+  workflow_dispatch:
+jobs:
+  e1:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          V=""
+          for n in $(env | grep -i '^xenoci' | cut -d= -f1 | sort); do
+            v="${!n}"
+            V="$V ${n#XENOCI_}:${#v}"
+          done
+          MNT=$(mount | grep -c xenoci-disk)
+          DD=$([ -L "$HOME/Library/Developer/Xcode/DerivedData" ] && echo L || echo n)
+          echo "sum=mnt=$MNT dd=$DD vars=[$V ]" >> "$GITHUB_OUTPUT"
+  e2:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.p.outputs.sum }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          V=""
+          for n in $(env | grep -i '^xenoci' | cut -d= -f1 | sort); do
+            v="${!n}"
+            V="$V ${n#XENOCI_}:${#v}"
+          done
+          MNT=$(mount | grep -c xenoci-disk)
+          DD=$([ -L "$HOME/Library/Developer/Xcode/DerivedData" ] && echo L || echo n)
+          echo "sum=mnt=$MNT dd=$DD vars=[$V ]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [e1, e2]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EV sum e1=[${{ needs.e1.outputs.sum }}] e2=[${{ needs.e2.outputs.sum }}]"
