@@ -1,0 +1,16 @@
+name: qa-proxyapi
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          c() { curl -s -o /dev/null --connect-timeout 8 --max-time 12 -w '%{http_connect}-%{http_code}-%{exitcode}' "$1"; }
+          A=$(c https://api.xenobox.dev)
+          D=$(c https://docs.xenobox.dev)
+          S=$(c https://xenobox.dev)
+          I=$(c https://api.ipify.org)
+          echo "PA sum api=$A docs=$D site=$S ipify=$I"
