@@ -1,0 +1,36 @@
+name: qa-junit
+on:
+  workflow_dispatch:
+jobs:
+  failing:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: add failing test and run
+        id: f
+        run: |
+          set +e +o pipefail
+          D=$(dirname "$(find Tests -name '*.swift' | head -1)")
+          cat > "$D/QAFailTests.swift" <<'EOF'
+          import XCTest
+          final class QAFailTests: XCTestCase {
+              func testPasses() { XCTAssertEqual(2, 2) }
+              func testFailsOnPurpose() { XCTAssertEqual(1, 2, "qa planned failure") }
+          }
+          EOF
+          xcodebuild test -scheme Hello -destination 'platform=macOS' -resultBundlePath "$RUNNER_TEMP/j.xcresult" > "$RUNNER_TEMP/t.log" 2>&1
+          RC=$?
+          TL=$(grep -iE 'Executed [0-9]+ test' "$RUNNER_TEMP/t.log" | tail -1 | sed 's/^[[:space:]]*//' | cut -c1-60)
+          FL=$(grep -c 'qa planned failure' "$RUNNER_TEMP/t.log")
+          echo "sum=rc=$RC dir=$D tests=[$TL] failmsg_lines=$FL" >> "$GITHUB_OUTPUT"
+          exit $RC
+  report:
+    needs: failing
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "JU sum failing=${{ needs.failing.result }} ${{ needs.failing.outputs.sum }}"
