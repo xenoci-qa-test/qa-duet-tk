@@ -1,0 +1,29 @@
+name: qa-pregit
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: before checkout
+        run: |
+          set +e +o pipefail
+          cd "$GITHUB_WORKSPACE"
+          HEAD0=$(git rev-parse --short HEAD 2>&1 | head -1)
+          BR=$(git rev-parse --abbrev-ref HEAD 2>&1 | head -1)
+          RM=$(git remote get-url origin 2>&1 | sed 's#https://[^@]*@#https://#' | head -1)
+          SZ=$(du -sh .git 2>/dev/null | cut -f1)
+          LK=$(find .git -name '*.lock' 2>/dev/null | wc -l | tr -d ' ')
+          NF=$(ls -A | wc -l | tr -d ' ')
+          echo "B head=$HEAD0 br=$BR remote=$RM gitsize=$SZ locks=$LK entries=$NF" > "$RUNNER_TEMP/gt.txt"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - name: after checkout
+        if: always()
+        run: |
+          set +e +o pipefail
+          SECS=$(( $(date +%s) - T0 ))
+          A="head=$(git rev-parse --short HEAD 2>&1 | head -1) want=${GITHUB_SHA:0:7} entries=$(ls -A | wc -l | tr -d ' ')"
+          echo "GT sum $(cat "$RUNNER_TEMP/gt.txt") | A $A checkout_secs=$SECS runner=$RUNNER_NAME"
