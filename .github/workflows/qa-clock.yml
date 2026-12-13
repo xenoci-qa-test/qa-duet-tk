@@ -1,0 +1,30 @@
+name: qa-clock
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=""
+          for H in github.com www.apple.com; do
+            HD=$(curl -sI -m 8 "https://$H" | awk -F': ' 'tolower($1)=="date"{print $2}' | tr -d '\r')
+            L=$(date -u +%s)
+            S=$(date -u -j -f '%a, %d %b %Y %H:%M:%S GMT' "$HD" +%s 2>/dev/null)
+            R="$R $H=$(( L - ${S:-$L} ))s"
+          done
+          NTP=$(sntp -t 3 time.apple.com 2>&1 | tail -1 | awk '{print $1}' | tr -cd '0-9.+-')
+          AUTO=$(systemsetup -getusingnetworktime 2>/dev/null | awk '{print $NF}')
+          echo "r=$R ntp=${NTP:-none} netTime=${AUTO:-unknown}" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: c
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "CK sum ${{ needs.c.outputs.r }} c=${{ needs.c.result }}"
