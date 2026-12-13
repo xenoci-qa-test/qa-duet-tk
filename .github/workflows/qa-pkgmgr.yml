@@ -1,0 +1,29 @@
+name: qa-pkgmgr
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          t() { local s=$(date +%s); "$@" >/dev/null 2>&1; local c=$?; echo "rc$c/$(( $(date +%s) - s ))s"; }
+          G=$(t gem install --user-install --no-document rainbow)
+          mkdir n && cd n && npm init -y >/dev/null 2>&1
+          N=$(t npm install --no-audit --no-fund lodash)
+          cd ..
+          P=$(t python3 -m pip install --user --break-system-packages requests)
+          C=$(t pod spec which Alamofire)
+          echo "r=gem=$G,npm=$N,pip=$P,podspec=$C" >> "$GITHUB_OUTPUT"
+  report:
+    needs: p
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "PK sum ${{ needs.p.outputs.r }} p=${{ needs.p.result }}"
