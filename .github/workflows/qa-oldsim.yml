@@ -1,0 +1,34 @@
+name: qa-oldsim
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=""
+          for V in 26 27; do
+            RT=$(xcrun simctl list runtimes available | grep "iOS $V\." | tail -1 | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+')
+            DT=$(xcrun simctl list devicetypes | grep -m1 'iPhone 1[67] ' | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.[A-Za-z0-9-]+')
+            S=$(date +%s)
+            U=$(xcrun simctl create "qa$V" "$DT" "$RT" 2>/dev/null)
+            xcrun simctl boot "$U" >/dev/null 2>&1
+            xcrun simctl bootstatus "$U" -b >/dev/null 2>&1; B=$?
+            T=$(( $(date +%s) - S ))
+            OSV=$(xcrun simctl getenv "$U" SIMULATOR_RUNTIME_VERSION 2>/dev/null)
+            xcrun simctl delete "$U" >/dev/null 2>&1
+            R="$R ios$V:os=${OSV:-none},boot_rc=$B,t=${T}s"
+          done
+          echo "r=$R" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: s
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "OS sum ${{ needs.s.outputs.r }} s=${{ needs.s.result }}"
