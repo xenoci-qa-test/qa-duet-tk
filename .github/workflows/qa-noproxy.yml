@@ -1,0 +1,28 @@
+name: qa-noproxy
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=""
+          for H in api.ipify.org ifconfig.me httpbin.org example.com; do
+            P=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "https://$H")
+            D=$(env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u ALL_PROXY -u all_proxy curl -s -o /dev/null -w '%{http_code}' -m 8 "https://$H")
+            R="$R $H:p$P/d$D"
+          done
+          IP=$(env -u HTTPS_PROXY -u https_proxy curl -s -m 8 https://api.ipify.org | grep -cE '^[0-9.]+$')
+          echo "r=$R ipify_body_ok=$IP" >> "$GITHUB_OUTPUT"
+  report:
+    needs: n
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "NP sum ${{ needs.n.outputs.r }} n=${{ needs.n.result }}"
