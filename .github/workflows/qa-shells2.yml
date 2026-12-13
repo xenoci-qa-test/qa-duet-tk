@@ -1,0 +1,34 @@
+name: qa-shells2
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: /tmp
+    outputs:
+      z: ${{ steps.z.outputs.v }}
+      s: ${{ steps.s.outputs.v }}
+      p: ${{ steps.p.outputs.v }}
+    steps:
+      - id: z
+        shell: zsh {0}
+        run: echo "v=zsh-$ZSH_VERSION-$(pwd)" >> "$GITHUB_OUTPUT"
+      - id: s
+        shell: sh
+        run: echo "v=sh-ok-$(pwd)" >> "$GITHUB_OUTPUT"
+      - id: p
+        shell: python
+        run: |
+          import os, sys
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("v=py-%d.%d-%s\n" % (sys.version_info[0], sys.version_info[1], os.getcwd()))
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SH2 sum r=${{ needs.one.result }} ${{ needs.one.outputs.z }} ${{ needs.one.outputs.s }} ${{ needs.one.outputs.p }}"
