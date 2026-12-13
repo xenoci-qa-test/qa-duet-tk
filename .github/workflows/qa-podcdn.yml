@@ -1,0 +1,28 @@
+name: qa-podcdn
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          E1=$(pod spec which Alamofire 2>&1 | grep -v '^$' | tail -1 | tr -d ',' | cut -c1-80)
+          RL=$(pod repo list 2>/dev/null | grep -c '^- Type')
+          CD=$(curl -s -o /dev/null -w '%{http_code}' -m 8 https://cdn.cocoapods.org/CocoaPods-version.yml)
+          S=$(date +%s)
+          pod repo add-cdn trunk https://cdn.cocoapods.org/ >/dev/null 2>&1; AR=$?
+          pod spec which Alamofire >/dev/null 2>&1; R2=$?
+          T=$(( $(date +%s) - S ))
+          echo "r=err1=$E1,repos=$RL,cdn=$CD,addcdn=rc$AR,retry=rc$R2,t=${T}s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: p
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "PC sum ${{ needs.p.outputs.r }} p=${{ needs.p.result }}"
