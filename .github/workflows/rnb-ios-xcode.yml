@@ -1,0 +1,42 @@
+name: rnb-ios-xcode
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rnb-ios-xcode.yml']
+concurrency:
+  group: rnb-ios-xcode-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: xenoci-macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: xenobox probe
+        if: always()
+        run: |
+          echo "runner=$RUNNER_NAME os=$(sw_vers -productVersion) xcode=$(xcodebuild -version | head -1) cpu=$(sysctl -n hw.ncpu) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))G"
+          echo "ACTIONS_CACHE_URL=${ACTIONS_CACHE_URL:-none} ACTIONS_RESULTS_URL=${ACTIONS_RESULTS_URL:-none}"
+          df -h / | tail -1
+      - name: restore DerivedData
+        id: dd
+        uses: actions/cache@v4
+        with:
+          path: IOSApp/DerivedData
+          key: rnb-ios-dd-${{ runner.os }}-${{ hashFiles('IOSApp/**/*.swift', 'IOSApp/project.yml') }}
+          restore-keys: rnb-ios-dd-${{ runner.os }}-
+      - name: install xcodegen
+        run: brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: generate
+        working-directory: IOSApp
+        run: xcodegen generate
+      - name: build and test
+        working-directory: IOSApp
+        run: |
+          echo "cache-hit=${{ steps.dd.outputs.cache-hit }}"
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          start=$(date +%s)
+          set -o pipefail
+          xcodebuild test -project QAApp.xcodeproj -scheme QAApp -destination "id=$UDID" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO 2>&1 | tail -25
+          echo "RNB_SECONDS build_test=$(( $(date +%s) - start ))"
