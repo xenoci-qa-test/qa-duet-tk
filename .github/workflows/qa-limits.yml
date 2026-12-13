@@ -1,0 +1,24 @@
+name: qa-limits
+on:
+  workflow_dispatch:
+jobs:
+  l:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          NF=$(ulimit -n); NFH=$(ulimit -Hn); NP=$(ulimit -u)
+          KF=$(sysctl -n kern.maxfilesperproc); KP=$(sysctl -n kern.maxprocperuid)
+          TZN=$(readlink /etc/localtime | sed 's|.*zoneinfo/||'); D=$(date +%z)
+          echo "r=nofile=$NF/$NFH,nproc=$NP,kfile=$KF,kproc=$KP,tz=$TZN$D,TZ=${TZ:-none},LANG=${LANG:-none},LC_ALL=${LC_ALL:-none},home=$HOME,user=$(whoami),sudo=$(sudo -n true 2>/dev/null && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: l
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "LM sum ${{ needs.l.outputs.r }}"
