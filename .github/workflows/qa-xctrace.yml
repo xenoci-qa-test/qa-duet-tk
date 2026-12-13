@@ -1,0 +1,28 @@
+name: qa-xctrace
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          V=$(xcrun xctrace version 2>&1 | head -1 | tr -cd '0-9a-zA-Z. ()' | cut -c1-40)
+          TP=$(xcrun xctrace list templates 2>/dev/null | grep -c 'Time Profiler')
+          S=$(date +%s)
+          E=$(xcrun xctrace record --template 'Time Profiler' --all-processes --time-limit 3s --output tp.trace --no-prompt 2>&1 | tail -1 | tr -d '`,' | cut -c1-70)
+          RC=$?
+          T=$(( $(date +%s) - S ))
+          SZ=$(du -sk tp.trace 2>/dev/null | cut -f1)
+          echo "r=ver=$V,tp_tmpl=$TP,t=${T}s,size_kb=${SZ:-0},last=$E" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "XT sum ${{ needs.t.outputs.r }} t=${{ needs.t.result }}"
