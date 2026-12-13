@@ -1,0 +1,32 @@
+name: qa-tools
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: probe
+        id: f
+        run: |
+          set +e +o pipefail
+          v() { local o; o=$("$@" 2>&1 | head -1 | tr -d '\r' | cut -c1-30); [ -z "$o" ] && o=none; echo "$o"; }
+          has() { command -v "$1" >/dev/null 2>&1 && v "$@" || echo missing; }
+          S="brew=$(has brew --version) ruby=$(has ruby -v) gem=$(has gem -v) pod=$(has pod --version) fastlane=$(has fastlane --version 2>/dev/null | tail -1) swiftlint=$(has swiftlint version) xcbeautify=$(has xcbeautify --version) xcpretty=$(has xcpretty --version) gh=$(has gh --version) jq=$(has jq --version) cmake=$(has cmake --version) git=$(has git --version)"
+          T0=$(date +%s)
+          if command -v brew >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet tree >/tmp/brew.log 2>&1
+            BR="brewinstall=rc$? $(( $(date +%s) - T0 ))s tree=$(tree --version 2>&1 | head -1 | cut -c1-20)"
+          else
+            BR="brewinstall=skipped"
+          fi
+          echo "sum=$S | $BR" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "TL sum ${{ needs.t.outputs.sum }}"
