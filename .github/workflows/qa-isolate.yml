@@ -2,18 +2,30 @@ name: qa-isolate
 on:
   workflow_dispatch:
 jobs:
-  leave:
+  i:
     runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
     steps:
-      - run: |
-          nohup bash -c 'exec -a qaisolate_sleeper sleep 3000' >/dev/null 2>&1 &
-          echo "$(date -u +%T)" > /tmp/qa_isolate_tmp.txt
-          echo "$(date -u +%T)" > ~/qa_isolate_home.txt
-          sleep 2
-          echo "LEAVE host=$(hostname) pid=$(pgrep -f qaisolate_sleeper | head -1)"
-  check:
-    needs: leave
+      - id: x
+        run: |
+          set +e +o pipefail
+          GW=$(route -n get default 2>/dev/null | awk '/gateway/{print $2}')
+          NET=$(ifconfig en0 2>/dev/null | awk '/inet /{print $4}')
+          PG=$(ping -c 1 -t 2 "$GW" >/dev/null 2>&1 && echo yes || echo no)
+          R=""
+          for P in 22 5900 3128 8080; do
+            nc -z -G 3 -w 3 "$GW" "$P" >/dev/null 2>&1 && S=open || S=closed
+            R="$R gw$P=$S"
+          done
+          MD=$(curl -s -o /dev/null -w '%{http_code}' -m 3 http://169.254.169.254/ 2>/dev/null)
+          ARP=$(arp -an 2>/dev/null | grep -vc incomplete)
+          echo "r=gw_private=$(echo "$GW" | grep -cE '^(10|172|192)\.'),mask=$NET,ping=$PG,$R,meta=$MD,arp_entries=$ARP" >> "$GITHUB_OUTPUT"
+  report:
+    needs: i
+    if: always()
     runs-on: xenoci
+    timeout-minutes: 5
     steps:
-      - run: |
-          echo "CHECK host=$(hostname) sleeper=$(pgrep -f qaisolate_sleeper | head -1 || true) tmp=$([ -f /tmp/qa_isolate_tmp.txt ] && echo yes || echo no) home=$([ -f ~/qa_isolate_home.txt ] && echo yes || echo no)"
+      - run: echo "IS sum ${{ needs.i.outputs.r }} i=${{ needs.i.result }}"
