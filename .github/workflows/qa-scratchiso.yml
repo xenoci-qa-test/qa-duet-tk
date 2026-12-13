@@ -1,0 +1,37 @@
+name: qa-scratchiso
+on:
+  workflow_dispatch:
+jobs:
+  iso:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: inspect and build elsewhere
+        id: f
+        run: |
+          set +e +o pipefail
+          S="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          LIST=""
+          for d in "$S"/*; do
+            [ -d "$d" ] || continue
+            n=$(basename "$d" | cut -c1-8)
+            sz=$(du -sh "$d" 2>/dev/null | cut -f1)
+            mt=$(stat -f %Sm -t %m%d-%H%M "$d" 2>/dev/null)
+            deps=$(ls "$d/checkouts" 2>/dev/null | tr '\n' '+' | cut -c1-40)
+            LIST="$LIST $n:$sz:$mt:[$deps]"
+          done
+          mkdir -p other/place/Sources/Iso
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "Iso", targets: [.executableTarget(name: "Iso")])\n' > other/place/Package.swift
+          printf 'print("SI hello")\n' > other/place/Sources/Iso/main.swift
+          (cd other/place && swift build > "$RUNNER_TEMP/b.log" 2>&1); RC=$?
+          NEW=$(readlink other/place/.build | sed 's#.*/##' | cut -c1-8)
+          echo "sum=repo=$GITHUB_REPOSITORY before=[$LIST ] newbuild=rc$RC link=$NEW" >> "$GITHUB_OUTPUT"
+  report:
+    needs: iso
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SI sum ${{ needs.iso.outputs.sum }}"
