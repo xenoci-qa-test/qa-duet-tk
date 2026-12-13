@@ -1,0 +1,38 @@
+name: qa-artxfer
+on:
+  workflow_dispatch:
+jobs:
+  up:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.mk.outputs.sum }}
+    steps:
+      - name: make file
+        id: mk
+        run: |
+          mkdir -p ax
+          head -c 5242880 /dev/urandom > ax/blob.bin
+          SUM=$(shasum -a 256 ax/blob.bin | cut -d' ' -f1)
+          echo "sum=$SUM" >> "$GITHUB_OUTPUT"
+          echo "AX up sum=${SUM:0:16} runner=$RUNNER_NAME t=$(date -u +%H:%M:%S)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-ax
+          path: ax/blob.bin
+          retention-days: 1
+      - run: echo "AX up done t=$(date -u +%H:%M:%S)"
+  down:
+    needs: up
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-ax
+          path: got
+      - name: compare
+        run: |
+          SUM=$(shasum -a 256 got/blob.bin | cut -d' ' -f1)
+          echo "AX down sum=${SUM:0:16} size=$(stat -f%z got/blob.bin) runner=$RUNNER_NAME t=$(date -u +%H:%M:%S)"
+          if [ "$SUM" = "${{ needs.up.outputs.sum }}" ]; then echo "AX match=yes"; else echo "AX match=NO"; fi
