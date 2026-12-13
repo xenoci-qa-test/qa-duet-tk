@@ -1,0 +1,18 @@
+name: qa-fresh2
+on:
+  workflow_dispatch:
+jobs:
+  f:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - name: inspect
+        run: |
+          set +e +o pipefail
+          BT=$(sysctl -n kern.boottime | tr -d ',{}' | tr -s ' ' | tr ' ' '_')
+          WSL=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | tr '\n' ',' )
+          TPL=$(ls -A "$RUNNER_TEMP" 2>/dev/null | tr '\n' ',')
+          DEV=$(df / | awk 'NR==2{print $1}')
+          SZ=$(diskutil info / 2>/dev/null | awk -F': *' '/Container Total Space|Disk Size/{print $2; exit}' | cut -d'(' -f1 | tr -d ' ')
+          UPT=$(uptime | sed 's/.*up \([^,]*\),.*/\1/' | tr -d ' ')
+          echo "FR2 sum boottime=$BT uptime=$UPT ws=[$WSL] temp=[$TPL] dev=$DEV size=$SZ cpu=$(sysctl -n hw.ncpu) model=$(sysctl -n hw.model) runner=$RUNNER_NAME"
