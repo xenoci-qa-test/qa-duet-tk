@@ -1,0 +1,20 @@
+name: qa-disksize
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          B=$(du -sk "$X" 2>/dev/null | cut -f1)
+          W=n
+          if [ "$MNT" -gt 0 ]; then
+            dd if=/dev/zero of="$X/home/qa-sz.bin" bs=1m count=1024 2>/dev/null && W=y
+            sync
+          fi
+          A=$(du -sk "$X" 2>/dev/null | cut -f1)
+          echo "SZ sum mnt=$MNT wrote=$W before_kb=$B after_kb=$A df=[$(df -k "$X" | awk 'NR==2{print $2":"$3":"$4}')] t=$(date +%H%M%S)"
