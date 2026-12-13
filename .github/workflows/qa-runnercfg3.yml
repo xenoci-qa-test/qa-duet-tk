@@ -1,0 +1,32 @@
+name: qa-runnercfg3
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=$(python3 -I - <<'PY'
+          import json, os
+          def load(f):
+              try:
+                  return json.load(open(os.path.expanduser("~/actions-runner/" + f), encoding="utf-8-sig"))
+              except Exception:
+                  return {}
+          r = load(".runner"); c = load(".credentials")
+          print("Ephemeral=%r DisableUpdate=%r UseV2Flow=%r Scheme=%r" % (r.get("Ephemeral"), r.get("DisableUpdate"), r.get("UseV2Flow"), c.get("Scheme")))
+          PY
+          )
+          echo "r=$R" | tr -d '`' | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RC3 sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
