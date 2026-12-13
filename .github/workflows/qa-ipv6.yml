@@ -1,0 +1,27 @@
+name: qa-ipv6
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          V6=$(ifconfig | grep -c 'inet6 [0-9a-f]*:' )
+          G6=$(ifconfig | grep 'inet6' | grep -vc 'fe80\|::1')
+          A=$(curl -6 -s -o /dev/null -w '%{http_code}' -m 10 https://github.com)
+          B=$(curl -4 -s -o /dev/null -w '%{http_code}' -m 10 https://github.com)
+          C=$(env -u HTTPS_PROXY -u https_proxy curl -s -o /dev/null -w '%{http_code}' -m 10 https://github.com)
+          D=$(dig +short AAAA github.com | head -1)
+          echo "r=v6addr=$V6,global=$G6,curl6=$A,curl4=$B,noproxy=$C,aaaa=${D:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: n
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "V6 sum ${{ needs.n.outputs.r }} n=${{ needs.n.result }}"
