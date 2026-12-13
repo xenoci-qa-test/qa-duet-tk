@@ -1,0 +1,29 @@
+name: qa-parallel
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenoci
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        n: [a, b, c]
+    outputs:
+      a: ${{ steps.t.outputs.a }}
+      b: ${{ steps.t.outputs.b }}
+      c: ${{ steps.t.outputs.c }}
+    steps:
+      - name: work
+        id: t
+        run: |
+          S=$(date -u +%H:%M:%S)
+          sleep 60
+          E=$(date -u +%H:%M:%S)
+          echo "${{ matrix.n }}=$S-$E" >> "$GITHUB_OUTPUT"
+  report:
+    needs: p
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "PA sum p=${{ needs.p.result }} a=${{ needs.p.outputs.a }} b=${{ needs.p.outputs.b }} c=${{ needs.p.outputs.c }}"
