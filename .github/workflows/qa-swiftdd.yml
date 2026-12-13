@@ -1,0 +1,33 @@
+name: qa-swiftdd
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          v() { "$@" 2>&1 | grep -o -m1 'Swift version [0-9.]*' | awk '{print $3}'; }
+          R=""
+          for X in 26.6 27.0 27.2; do
+            D="/Applications/Xcode_$X.app/Contents/Developer"
+            if [ -d "$D" ]; then
+              P=$(DEVELOPER_DIR="$D" v swift --version)
+              T=$(DEVELOPER_DIR="$D" v "$D/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift" --version)
+              R="$R x$X:path=$P,real=$T"
+            else
+              R="$R x$X:none"
+            fi
+          done
+          echo "r=$R" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SD2 sum ${{ needs.one.outputs.r }}"
