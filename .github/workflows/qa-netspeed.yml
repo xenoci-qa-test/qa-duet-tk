@@ -1,0 +1,17 @@
+name: qa-netspeed
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e +o pipefail
+          U1="https://speed.cloudflare.com/__down?bytes=50000000"
+          U2="https://github.com/swiftlang/swift-format/archive/refs/heads/main.tar.gz"
+          P=$(env | grep -ci '^https_proxy=')
+          s() { curl -s -o /dev/null --max-time 120 -w '%{http_code}/%{size_download}/%{speed_download}' "$@"; }
+          A=$(s "$U1"); B=$(s --noproxy '*' "$U1")
+          C=$(s -L "$U2"); D=$(s -L --noproxy '*' "$U2")
+          echo "NS sum proxyenv=$P cf=$A cf_np=$B gh=$C gh_np=$D"
