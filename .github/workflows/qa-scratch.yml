@@ -1,0 +1,51 @@
+name: qa-scratch
+on:
+  workflow_dispatch:
+env:
+  P: depdemo
+jobs:
+  one:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: build
+        id: f
+        run: |
+          set +e +o pipefail
+          mkdir -p "$P/Sources/DepDemo"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "DepDemo", dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", exact: "1.8.2")], targets: [.executableTarget(name: "DepDemo", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])])\n' > "$P/Package.swift"
+          printf 'import ArgumentParser\nstruct Demo: ParsableCommand { func run() { print("SR hello") } }\nDemo.main()\n' > "$P/Sources/DepDemo/main.swift"
+          PRE=$(du -sh "$HOME/.xenoci-disk/home/swiftpm-scratch/" 2>/dev/null | cut -f1)
+          N=$(ls "$HOME/.xenoci-disk/home/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          T0=$(date +%s)
+          (cd "$P" && swift build > "$RUNNER_TEMP/b.log" 2>&1); RC=$?
+          echo "sum=pre=$PRE dirs=$N rc=$RC $(( $(date +%s) - T0 ))s link=$(readlink "$P/.build" | sed 's#.*/##')" >> "$GITHUB_OUTPUT"
+  two:
+    needs: one
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: build again
+        id: f
+        run: |
+          set +e +o pipefail
+          mkdir -p "$P/Sources/DepDemo"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "DepDemo", dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", exact: "1.8.2")], targets: [.executableTarget(name: "DepDemo", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])])\n' > "$P/Package.swift"
+          printf 'import ArgumentParser\nstruct Demo: ParsableCommand { func run() { print("SR hello") } }\nDemo.main()\n' > "$P/Sources/DepDemo/main.swift"
+          PRE=$(du -sh "$HOME/.xenoci-disk/home/swiftpm-scratch/" 2>/dev/null | cut -f1)
+          N=$(ls "$HOME/.xenoci-disk/home/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          T0=$(date +%s)
+          (cd "$P" && swift build > "$RUNNER_TEMP/b.log" 2>&1); RC=$?
+          echo "sum=pre=$PRE dirs=$N rc=$RC $(( $(date +%s) - T0 ))s link=$(readlink "$P/.build" | sed 's#.*/##')" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [one, two]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SR sum one ${{ needs.one.outputs.sum }} | two ${{ needs.two.outputs.sum }}"
