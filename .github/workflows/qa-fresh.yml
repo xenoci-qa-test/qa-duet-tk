@@ -1,0 +1,25 @@
+name: qa-fresh
+on:
+  workflow_dispatch:
+jobs:
+  f:
+    runs-on: xenoci
+    timeout-minutes: 10
+    strategy:
+      max-parallel: 1
+      matrix:
+        n: [1, 2]
+    steps:
+      - name: check
+        id: c
+        run: |
+          set +e +o pipefail
+          HM=$(ls ~/qa-fresh-* 2>/dev/null | wc -l | tr -d ' ')
+          WS=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
+          TMPN=$(ls -A "$RUNNER_TEMP" 2>/dev/null | wc -l | tr -d ' ')
+          DF=$(df -g / | awk 'NR==2{print $4"G free of "$2"G"}')
+          MEM=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          UP=$(sysctl -n kern.boottime | sed 's/.*sec = \([0-9]*\).*/\1/')
+          UPMIN=$(( ( $(date +%s) - UP ) / 60 ))
+          echo "${{ github.run_id }}-${{ matrix.n }}" > ~/qa-fresh-${{ github.run_id }}-${{ matrix.n }}
+          echo "FR sum n=${{ matrix.n }} home_markers=$HM ws_entries=$WS temp_entries=$TMPN disk=$DF mem=${MEM}G uptime_min=$UPMIN host=$(hostname -s) runner=$RUNNER_NAME"
