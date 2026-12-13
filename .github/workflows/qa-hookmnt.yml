@@ -1,0 +1,30 @@
+name: qa-hookmnt
+on:
+  workflow_dispatch:
+jobs:
+  b:
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      one: ${{ steps.e.outputs.one }}
+      two: ${{ steps.e.outputs.two }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          MNT=$(mount | grep -c xenoci-disk)
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1
+          RC=$?
+          echo "${{ matrix.n }}=mnt=$MNT rc=$RC t=$(( $(date +%s) - T0 ))s runner=$(echo $RUNNER_NAME | cut -c12-20)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "HK sum one=[${{ needs.b.outputs.one }}] two=[${{ needs.b.outputs.two }}]"
