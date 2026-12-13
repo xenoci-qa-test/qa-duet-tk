@@ -1,0 +1,48 @@
+name: qa-stickyslots
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    strategy:
+      matrix:
+        n: [a, b]
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      a: ${{ steps.e.outputs.a }}
+      b: ${{ steps.e.outputs.b }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          U=$(diskutil info "$X" 2>/dev/null | awk -F: '/Volume UUID/{gsub(/ /,"",$2); print substr($2,1,8)}')
+          PRE=$(ls "$X/home/.qa-sd-"* 2>/dev/null | wc -l | tr -d ' ')
+          [ "$MNT" -gt 0 ] && touch "$X/home/.qa-sd-$GITHUB_RUN_ID-${{ matrix.n }}"
+          sleep 45
+          echo "${{ matrix.n }}=mnt=$MNT uuid=$U markers_before=$PRE t=$(date +%H%M%S)" >> "$GITHUB_OUTPUT"
+  c:
+    needs: p
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.e.outputs.sum }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          X="$HOME/.xenoci-disk"
+          MNT=$(mount | grep -c xenoci-disk)
+          U=$(diskutil info "$X" 2>/dev/null | awk -F: '/Volume UUID/{gsub(/ /,"",$2); print substr($2,1,8)}')
+          MK=$(ls "$X/home/" 2>/dev/null | grep -c "qa-sd-$GITHUB_RUN_ID")
+          ALL=$(ls -a "$X/home/" 2>/dev/null | grep -c 'qa-sd-')
+          echo "sum=mnt=$MNT uuid=$U this_run_markers=$MK all_markers=$ALL" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [p, c]
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "SD sum a=[${{ needs.p.outputs.a }}] b=[${{ needs.p.outputs.b }}] c=[${{ needs.c.outputs.sum }}]"
