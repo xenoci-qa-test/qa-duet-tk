@@ -1,0 +1,28 @@
+name: qa-egress
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          R=""
+          for T in github.com:22 example.com:80 example.com:443 portquiz.net:5432 portquiz.net:25 portquiz.net:8080; do
+            H=${T%:*}; P=${T#*:}
+            nc -z -G 5 -w 5 "$H" "$P" >/dev/null 2>&1 && S=open || S=closed
+            R="$R $T=$S"
+          done
+          D=$(dig +short @1.1.1.1 example.com | head -1 | grep -c '\.')
+          echo "r=$R dns_1111=$D" >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EG sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
