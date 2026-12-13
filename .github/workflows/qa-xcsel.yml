@@ -1,0 +1,33 @@
+name: qa-xcsel
+on:
+  workflow_dispatch:
+jobs:
+  x:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.f.outputs.sum }}
+    steps:
+      - name: probe
+        id: f
+        run: |
+          set +e +o pipefail
+          OUT="sel=$(xcode-select -p 2>&1 | cut -c1-40)"
+          for v in [REDACTED-PAN]; do
+            app="/Applications/Xcode_$v.app"
+            if [ -e "$app" ]; then
+              real=$(readlink "$app" 2>/dev/null | sed 's#.*/##')
+              b=$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>&1 | tr '\n' ' ' | sed 's/Xcode //;s/Build version //' | cut -c1-20)
+              OUT="$OUT $v=[$b${real:+ ->$real}]"
+            else
+              OUT="$OUT $v=missing"
+            fi
+          done
+          echo "sum=$OUT" >> "$GITHUB_OUTPUT"
+  report:
+    needs: x
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "XS sum ${{ needs.x.outputs.sum }}"
