@@ -1,0 +1,17 @@
+name: qa-xb-bigclone
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          w="$RUNNER_TEMP/bc"; rm -rf "$w"; mkdir -p "$w"; cd "$w"
+          t0=$(date +%s); git clone -q https://github.com/apple/swift-nio.git full; r1=$?; t1=$(date +%s)
+          git clone -q --depth 1 https://github.com/apple/swift-nio.git shallow; r2=$?; t2=$(date +%s)
+          n=$(git -C full rev-list --count HEAD 2>/dev/null)
+          s1=$(du -sm full | awk '{print $1}'); s2=$(du -sm shallow | awk '{print $1}')
+          rm -rf "$w"
+          echo "XBC sum full(rc=$r1 secs=$((t1-t0)) MB=$s1 commits=$n) shallow(rc=$r2 secs=$((t2-t1)) MB=$s2)"
