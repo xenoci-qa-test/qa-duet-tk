@@ -1,0 +1,12 @@
+name: rna-after-cancel
+on:
+  workflow_dispatch:
+jobs:
+  smoke:
+    runs-on: xenoci-macos
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo "RNA_AFTER start=$(date -u +%H:%M:%S) runner=$RUNNER_NAME"
+          sw_vers -productVersion
+          echo "RNA_AFTER ok"
