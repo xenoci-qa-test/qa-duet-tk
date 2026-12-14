@@ -1,0 +1,51 @@
+name: qa-xb-chain
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          [ "$m" = 1 ] && touch "$d/.qa-xc-$GITHUB_RUN_ID-1"
+          echo "sum=mnt=$m end=$(date +%s)" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          s=0; [ -e "$d/.qa-xc-$GITHUB_RUN_ID-1" ] && s=1
+          [ "$m" = 1 ] && touch "$d/.qa-xc-$GITHUB_RUN_ID-2"
+          echo "sum=mnt=$m saw1=$s start=$(date +%s)" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          s1=0; [ -e "$d/.qa-xc-$GITHUB_RUN_ID-1" ] && s1=1
+          s2=0; [ -e "$d/.qa-xc-$GITHUB_RUN_ID-2" ] && s2=1
+          rm -f "$d"/.qa-xc-* 2>/dev/null
+          echo "sum=mnt=$m saw1=$s1 saw2=$s2 start=$(date +%s)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XC sum j1(${{ needs.j1.outputs.sum }}) j2(${{ needs.j2.outputs.sum }}) j3(${{ needs.j3.outputs.sum }})"
