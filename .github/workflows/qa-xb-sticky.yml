@@ -1,0 +1,56 @@
+name: qa-xb-sticky
+on:
+  workflow_dispatch:
+jobs:
+  s1:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          mnt=0; [ -d "$d" ] && mnt=1
+          [ "$mnt" = 1 ] && touch "$d/.qa-xs-$GITHUB_RUN_ID"
+          dd=$(readlink "$HOME/Library/Developer/Xcode/DerivedData" >/dev/null && echo link || echo dir)
+          command -v xcodegen >/dev/null || brew install xcodegen >/dev/null 2>&1
+          cd IOSApp && xcodegen generate >/dev/null 2>&1
+          proj=$(ls -d *.xcodeproj | head -1)
+          t0=$(date +%s)
+          xcodebuild build -project "$proj" -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO >/tmp/b.log 2>&1; rc=$?
+          t1=$(date +%s)
+          c=$(grep -c "^SwiftCompile normal" /tmp/b.log)
+          echo "sum=mnt=$mnt dd=$dd rc=$rc build_s=$((t1-t0)) compiles=$c runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  s2:
+    needs: s1
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          mnt=0; [ -d "$d" ] && mnt=1
+          seen=0; [ -f "$d/.qa-xs-$GITHUB_RUN_ID" ] && seen=1
+          dd=$(readlink "$HOME/Library/Developer/Xcode/DerivedData" >/dev/null && echo link || echo dir)
+          command -v xcodegen >/dev/null || brew install xcodegen >/dev/null 2>&1
+          cd IOSApp && xcodegen generate >/dev/null 2>&1
+          proj=$(ls -d *.xcodeproj | head -1)
+          t0=$(date +%s)
+          xcodebuild build -project "$proj" -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO >/tmp/b.log 2>&1; rc=$?
+          t1=$(date +%s)
+          c=$(grep -c "^SwiftCompile normal" /tmp/b.log)
+          rm -f "$d"/.qa-xs-* 2>/dev/null
+          echo "sum=mnt=$mnt seen_s1_marker=$seen dd=$dd rc=$rc build_s=$((t1-t0)) compiles=$c runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [s1, s2]
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XS sum s1(${{ needs.s1.outputs.sum }}) s2(${{ needs.s2.outputs.sum }}) r=${{ needs.s1.result }}/${{ needs.s2.result }}"
