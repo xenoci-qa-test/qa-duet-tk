@@ -10,16 +10,18 @@ jobs:
     runs-on: xenoci
     timeout-minutes: 15
     steps:
-      - run: |
-          W=~/actions-runner/externals/node24/bin/node
-          echo "WRAPPER_LINES $(wc -l < $W)"
-          grep -n 'useblacksmith' $W | cut -c1-400
-          echo "STICKY_CFG_LEN ${#XENOCI_STICKY_CONFIG}"
       - uses: useblacksmith/stickydisk@v1
         with:
           key: rs2probe-${{ inputs.tag }}
           path: ./sd
       - run: |
+          echo "NODEV $(cat /usr/local/xeno-node/version 2>/dev/null)"
+          echo "RESULTS_FILE $(cat ~/.xenoci-results-url)"
           ls -la ~/.xenoci | grep -E 'sd-|stickydisk' || echo "NO_LOADER_FILES"
-          ls -d ~/actions-runner/_work/_actions/useblacksmith/stickydisk/*/dist 2>&1 | head -3
-          mount | grep -E "$(pwd)/sd" || echo "STICKY_NOT_MOUNTED"
+          L=~/.xenoci/sd-db9e337b4f71.mjs; U=$(cat ~/.xenoci-results-url); U=${U%/}
+          case $U in http://artifacts.ci.xeno) P=-p;; *) P=;; esac; echo "P=[$P]"
+          curl -fsS $P -m30 -o /tmp/l.g -w 'WRAP_CURL code=%{http_code} t=%{time_total}\n' $U/api/runner/v1/guest-assets/db9e337b4f71496540a7d31f2868faf36d0dd5e3f37a913f5852e5cea62e386c; echo "rc=$?"
+          shasum -a256 /tmp/l.g
+          D=~/actions-runner/_work/_actions/useblacksmith/stickydisk/v1/dist
+          XENOCI_STICKY_CONFIG=$XENOCI_STICKY_CONFIG ~/actions-runner/externals/node24/bin/node $D/index.js 2>&1 | head -8
+          ls -la ~/.xenoci | grep -E 'sd-|stickydisk' || echo "STILL_NO_LOADER"
