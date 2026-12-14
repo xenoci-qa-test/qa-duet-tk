@@ -1,0 +1,39 @@
+name: qa-xb-faildisk
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          [ "$m" = 1 ] && touch "$d/.qa-xfd-$GITHUB_RUN_ID"
+          echo "sum=mnt=$m" >> "$GITHUB_OUTPUT"
+          echo "XFD failing after write on purpose"; exit 1
+  r:
+    needs: w
+    if: always()
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          s=0; [ -e "$d/.qa-xfd-$GITHUB_RUN_ID" ] && s=1
+          old=$(ls -a "$d" 2>/dev/null | grep -c "^.qa-x")
+          rm -f "$d"/.qa-xfd-* "$d"/.qa-xr-* 2>/dev/null
+          echo "sum=mnt=$m seen=$s old_markers=$old" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [w, r]
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XFD sum w(${{ needs.w.outputs.sum }}) r(${{ needs.r.outputs.sum }}) res=${{ needs.w.result }}/${{ needs.r.result }}"
