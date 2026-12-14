@@ -1,0 +1,36 @@
+name: qa-flutter2
+on:
+  workflow_dispatch:
+jobs:
+  f:
+    runs-on: xenoci
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          T0=$(date +%s)
+          flutter create --platforms ios hi_app >/tmp/fc.log 2>&1; CRC=$?
+          T1=$(date +%s)
+          CERR=$(grep -m1 -iE 'error|fail' /tmp/fc.log | cut -c1-80)
+          BRC=skip; BERR=none
+          if [ $CRC -eq 0 ] && cd hi_app; then
+            flutter build ios --simulator --debug >/tmp/fb.log 2>&1; BRC=$?
+            BERR=$(grep -m1 -iE 'error' /tmp/fb.log | cut -c1-80)
+          fi
+          T2=$(date +%s)
+          echo "r=create_rc=$CRC create_s=$((T1-T0)) create_err=${CERR:-none} build_rc=$BRC build_s=$((T2-T1)) build_err=${BERR:-none}" | tr -d '`' | cut -c1-350 >> "$GITHUB_OUTPUT"
+  report:
+    needs: f
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "FL2 sum ${{ needs.f.outputs.r }} f=${{ needs.f.result }}"
