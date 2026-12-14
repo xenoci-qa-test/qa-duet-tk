@@ -1,0 +1,46 @@
+name: rnh-leftover2
+on:
+  workflow_dispatch:
+jobs:
+  plant:
+    runs-on: xenoci-macos
+    timeout-minutes: 20
+    outputs:
+      id: ${{ steps.p.outputs.id }}
+    steps:
+      - id: p
+        shell: bash {0}
+        run: |
+          M=rnhleft2
+          ID=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}')
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+          nohup sleep 100000 >/dev/null 2>&1 & echo "P proc rc=$?"
+          mkdir -p ~/Library/LaunchAgents; printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>com.$M</string><key>ProgramArguments</key><array><string>/bin/sleep</string><string>99999</string></array><key>RunAtLoad</key><true/></dict></plist>' > ~/Library/LaunchAgents/com.$M.plist; launchctl load ~/Library/LaunchAgents/com.$M.plist; echo "P agent rc=$?"
+          security create-keychain -p x $M.keychain; security add-generic-password -a $M -s $M -w secret $M.keychain; echo "P keychain rc=$?"
+          UD=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}'); xcrun simctl boot "$UD"; echo "P sim rc=$? $UD"
+          echo $M > /tmp/$M; echo $M > ~/$M; echo $M > /Users/Shared/$M; echo "P files rc=$?"
+          defaults write com.$M k v; echo "P defaults rc=$?"
+          (crontab -l 2>/dev/null; echo "* * * * * echo $M") | crontab -; echo "P cron rc=$?"
+          echo "P id=$ID"
+  check:
+    needs: plant
+    runs-on: xenoci-macos
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - shell: bash {0}
+        run: |
+          M=rnhleft2; L=""
+          ID=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}')
+          pgrep -f 'sleep 100000' >/dev/null && L="$L proc"
+          ls ~/Library/LaunchAgents/com.$M.plist >/dev/null 2>&1 && L="$L agentfile"
+          launchctl list | grep -q com.$M && L="$L agent"
+          security list-keychains | grep -q $M && L="$L keychain"; ls ~/Library/Keychains/$M.keychain* >/dev/null 2>&1 && L="$L keychainfile"
+          xcrun simctl list devices | grep -q Booted && L="$L sim"
+          for f in /tmp/$M ~/$M /Users/Shared/$M; do [ -e "$f" ] && L="$L file:$f"; done
+          defaults read com.$M k >/dev/null 2>&1 && L="$L defaults"
+          crontab -l 2>/dev/null | grep -q $M && L="$L cron"
+          echo "C n=${{ matrix.n }} id=$ID plant_id=${{ needs.plant.outputs.id }} leftovers=[${L# }]"
+          [ -z "$L" ]
