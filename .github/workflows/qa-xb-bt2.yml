@@ -1,0 +1,35 @@
+name: qa-xb-bt2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [swift, xcodebuild]
+    outputs:
+      swift: ${{ steps.r.outputs.swift }}
+      xcodebuild: ${{ steps.r.outputs.xcodebuild }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          if [ "${{ matrix.tool }}" = swift ]; then
+            swift test > out.txt 2>&1; rc=$?
+            p=$(grep -ci "passed" out.txt); f=$(grep -ci "failed" out.txt)
+          else
+            xcodebuild test -scheme Hello -destination 'platform=macOS' > out.txt 2>&1; rc=$?
+            p=$(grep -c "Test Case .* passed" out.txt); f=$(grep -c "Test Case .* failed" out.txt)
+          fi
+          c=$(grep -c "Compiling\|SwiftCompile" out.txt)
+          echo "${{ matrix.tool }}=rc=$rc passed_lines=$p failed_lines=$f compiles=$c secs=$(( $(date +%s)-s ))" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "BT2 sum swift(${{ needs.t.outputs.swift }}) xcb(${{ needs.t.outputs.xcodebuild }}) r=${{ needs.t.result }}"
