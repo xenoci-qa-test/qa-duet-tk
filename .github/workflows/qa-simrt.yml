@@ -1,0 +1,32 @@
+name: qa-simrt
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          RT=$(xcrun simctl list runtimes 2>/dev/null | grep -c '^iOS')
+          DEV=$(xcrun simctl list devices available 2>/dev/null | grep -c 'iPhone')
+          T0=$(date +%s)
+          U=$(xcrun simctl create qa-sim "iPhone 17" 2>&1 | tail -1)
+          T1=$(date +%s)
+          xcrun simctl boot "$U" >/dev/null 2>&1; BR=$?
+          xcrun simctl bootstatus "$U" -b >/dev/null 2>&1; BS=$?
+          T2=$(date +%s)
+          xcrun simctl io "$U" screenshot /tmp/s.png >/dev/null 2>&1; SR=$?
+          SZ=$(( $(stat -f %z /tmp/s.png 2>/dev/null || echo 0) / 1024 ))
+          xcrun simctl shutdown "$U" >/dev/null 2>&1
+          xcrun simctl delete "$U" >/dev/null 2>&1; DR=$?
+          T3=$(date +%s)
+          echo "r=rt=$RT iphones=$DEV create=$((T1-T0))s boot=$BR/$BS/$((T2-T1))s shot=$SR/${SZ}kb del=$DR/$((T3-T2))s" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenoci
+    steps:
+      - run: echo "SR sum ${{ needs.t.outputs.r }} t=${{ needs.t.result }}"
