@@ -1,0 +1,16 @@
+name: qa-xb-grp1
+on:
+  workflow_dispatch:
+concurrency:
+  group: qa-xb-grp
+  cancel-in-progress: false
+jobs:
+  w:
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          [ "$m" = 1 ] && touch "$d/.qa-xg-marker1"
+          sleep 30
+          echo "XG1 sum mnt=$m start_end=$(date +%s)"

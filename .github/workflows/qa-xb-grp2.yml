@@ -1,0 +1,16 @@
+name: qa-xb-grp2
+on:
+  workflow_dispatch:
+concurrency:
+  group: qa-xb-grp
+  cancel-in-progress: false
+jobs:
+  r:
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          s=0; [ -e "$d/.qa-xg-marker1" ] && s=1
+          rm -f "$d"/.qa-xg-* 2>/dev/null
+          echo "XG2 sum mnt=$m saw1=$s start=$(date +%s)"
