@@ -1,0 +1,25 @@
+name: rs2-stickyprobe
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: false
+        default: a
+jobs:
+  probe:
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - run: |
+          W=~/actions-runner/externals/node24/bin/node
+          echo "WRAPPER_LINES $(wc -l < $W)"
+          grep -n 'useblacksmith' $W | cut -c1-400
+          echo "STICKY_CFG_LEN ${#XENOCI_STICKY_CONFIG}"
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: rs2probe-${{ inputs.tag }}
+          path: ./sd
+      - run: |
+          ls -la ~/.xenoci | grep -E 'sd-|stickydisk' || echo "NO_LOADER_FILES"
+          ls -d ~/actions-runner/_work/_actions/useblacksmith/stickydisk/*/dist 2>&1 | head -3
+          mount | grep -E "$(pwd)/sd" || echo "STICKY_NOT_MOUNTED"
