@@ -1,49 +1,36 @@
 name: qa-archive
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  ar:
+  a:
     runs-on: xenoci
     timeout-minutes: 20
+    outputs:
+      r: ${{ steps.x.outputs.r }}
     steps:
-      - shell: bash
+      - id: x
         run: |
           set +e +o pipefail
-          mkdir -p w/App && cd w
-          cat > project.yml <<'EOF'
-          name: QAApp
-          options:
-            bundleIdPrefix: dev.qa.duet
-          targets:
-            QAApp:
-              type: application
-              platform: iOS
-              deploymentTarget: "17.0"
-              sources: [App]
-              info:
-                path: App/Info.plist
-                properties:
-                  UILaunchScreen: {}
-          EOF
-          cat > App/QAApp.swift <<'EOF'
-          import SwiftUI
-          @main struct QAApp: App {
-            var body: some Scene { WindowGroup { Text("Archive QA") } }
-          }
-          EOF
-          xcodegen generate >/dev/null
-          t=$(date +%s)
-          xcodebuild archive -project QAApp.xcodeproj -scheme QAApp -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath out/QAApp.xcarchive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > log.txt 2>&1
-          rc=$?
-          echo "AR rc=$rc secs=$(( $(date +%s) - t ))"
-          grep -E "ARCHIVE (SUCCEEDED|FAILED)|error:" log.txt | tail -3 | sed 's/^/AR log: /'
-          if [ -d out/QAApp.xcarchive ]; then
-            echo "AR size=$(du -sh out/QAApp.xcarchive | cut -f1) app=$(ls out/QAApp.xcarchive/Products/Applications 2>/dev/null) dsyms=$(ls out/QAApp.xcarchive/dSYMs 2>/dev/null | wc -l | tr -d ' ')"
-            cd out && zip -qry QAApp.xcarchive.zip QAApp.xcarchive && echo "AR zip=$(du -h QAApp.xcarchive.zip | cut -f1)"
-          fi
-          exit $rc
-      - uses: actions/upload-artifact@v4
-        with:
-          name: qa-archive
-          path: w/out/QAApp.xcarchive.zip
+          cd "$RUNNER_TEMP"
+          T0=$(date +%s)
+          brew install xcodegen >/tmp/br.log 2>&1; BRC=$?
+          T1=$(date +%s)
+          mkdir -p ArcApp/Sources
+          printf 'import SwiftUI\n@main struct ArcApp: App { var body: some Scene { WindowGroup { Text("hi") } } }\n' > ArcApp/Sources/App.swift
+          printf 'name: ArcApp\noptions:\n  bundleIdPrefix: dev.qa\ntargets:\n  ArcApp:\n    type: application\n    platform: macOS\n    deploymentTarget: "14.0"\n    sources: [Sources]\n    info:\n      path: Sources/Info.plist\n' > ArcApp/project.yml
+          cd ArcApp && xcodegen generate >/tmp/g.log 2>&1; GRC=$?
+          T2=$(date +%s)
+          xcodebuild -project ArcApp.xcodeproj -scheme ArcApp -configuration Release archive -archivePath "$RUNNER_TEMP/ArcApp.xcarchive" CODE_SIGNING_ALLOWED=NO >/tmp/a.log 2>&1; ARC=$?
+          T3=$(date +%s)
+          SZ=$(du -sk "$RUNNER_TEMP/ArcApp.xcarchive" 2>/dev/null | cut -f1)
+          APP=$(ls "$RUNNER_TEMP/ArcApp.xcarchive/Products/Applications" 2>/dev/null | head -1)
+          NT=$(xcrun --find notarytool >/dev/null 2>&1 && echo y || echo n)
+          E=$(grep -hE 'error' /tmp/g.log /tmp/a.log 2>/dev/null | head -1 | cut -c1-80)
+          echo "r=brew=$BRC/$((T1-T0))s gen=$GRC/$((T2-T1))s archive=$ARC/$((T3-T2))s kb=${SZ:-0} app=${APP:-none} notarytool=$NT err=${E:-none}" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: a
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "AR2 sum ${{ needs.a.outputs.r }} a=${{ needs.a.result }}"
