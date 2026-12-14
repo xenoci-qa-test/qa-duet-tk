@@ -1,0 +1,14 @@
+name: qa-xb-ro2
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          t=0; touch "$d/.qa-xo-$GITHUB_RUN_ID-2" 2>/dev/null && t=1
+          sleep 30
+          echo "XO2 sum mnt=$m wrote=$t"
