@@ -1,0 +1,30 @@
+name: qa-partest
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenoci
+    timeout-minutes: 25
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        run: |
+          set +e +o pipefail
+          S0=$(xcrun simctl list devices | grep -c 'Clone')
+          T0=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled YES -parallel-testing-worker-count 3 >/tmp/t.log 2>&1; TRC=$?
+          T1=$(date +%s)
+          CL=$(grep -ciE 'clone [0-9]+ of' /tmp/t.log)
+          S1=$(xcrun simctl list devices | grep -c 'Clone')
+          TS=$(grep -iE 'Executed [0-9]+ test' /tmp/t.log | tail -1 | cut -c1-70)
+          E=$(grep -E 'error:' /tmp/t.log | head -1 | cut -c1-80)
+          echo "r=test=$TRC/$((T1-T0))s clone_lines=$CL clones_before=$S0 clones_after=$S1 sum=${TS:-none} err=${E:-none}" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "PT sum ${{ needs.t.outputs.r }} t=${{ needs.t.result }}"
