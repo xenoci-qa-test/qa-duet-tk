@@ -1,0 +1,15 @@
+name: rna-fastlane
+on:
+  workflow_dispatch:
+jobs:
+  lane:
+    runs-on: xenoci-macos
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          which fastlane || brew list fastlane >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install fastlane
+          fastlane --version | head -1
+          start=$(date +%s)
+          fastlane run swiftlint mode:lint_only quiet:true || true
+          echo "RNA_FL_SECONDS=$(( $(date +%s) - start ))"
