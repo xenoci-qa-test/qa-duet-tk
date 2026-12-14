@@ -18,6 +18,8 @@ jobs:
           echo "UTCC $(sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "SELECT service||':'||client||'='||auth_value FROM access WHERE service LIKE '%Screen%'" 2>&1 | tr '\n' ' ')"
           echo "REPLAYD $(defaults read "$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist" 2>&1 | tr '\n' ' ')"
           E=$(screencapture -x /tmp/a.png 2>&1); echo "SC1 rc=$? err=$E size=$(stat -f %z /tmp/a.png 2>/dev/null || echo 0)"
+          sleep 2; log show --last 1m --style compact --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS[c] "ScreenCapture"' 2>&1 | grep -v '^Timestamp' | tail -8 | cut -c1-400 | sed 's/^/TCCLOG /'
+          log show --last 1m --style compact --predicate 'process == "tccd"' 2>&1 | grep -i -E 'AUTHREQ_ATTRIBUTION|responsible|attribution|requesting' | tail -6 | cut -c1-400 | sed 's/^/TCCATTR /'
           E=$(/bin/bash -c 'screencapture -x /tmp/b.png' 2>&1); echo "SC2 rc=$? err=$E size=$(stat -f %z /tmp/b.png 2>/dev/null || echo 0)"
           E=$(sudo -n screencapture -x /tmp/c.png 2>&1); echo "SC3_sudo rc=$? err=$E size=$(stat -f %z /tmp/c.png 2>/dev/null || echo 0)"
           E=$(launchctl asuser $(id -u) screencapture -x /tmp/d.png 2>&1); echo "SC4_asuser rc=$? err=$E size=$(stat -f %z /tmp/d.png 2>/dev/null || echo 0)"
