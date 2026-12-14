@@ -1,0 +1,15 @@
+name: qa-xb-compilefail
+on:
+  workflow_dispatch:
+jobs:
+  cf:
+    runs-on: xenobox
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          f=$(find Sources -name '*.swift' | head -1)
+          echo "XCF breaking $f"
+          echo 'let qaBroken: Int = "not an int"' >> "$f"
+          xcodebuild build -scheme Hello -destination 'platform=macOS' 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -5
+          exit ${PIPESTATUS[0]}
