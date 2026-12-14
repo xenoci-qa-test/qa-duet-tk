@@ -1,0 +1,47 @@
+name: qa-rn5
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenoci
+    timeout-minutes: 40
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: i
+        run: |
+          set +e
+          cd "$RUNNER_TEMP"
+          V=$(npm view react-native version)
+          npx --yes @react-native-community/cli@latest init RnApp --version "$V" --skip-install >/tmp/i.log 2>&1
+          echo "INIT rc=$?"
+          exit 0
+      - id: n
+        run: |
+          set +e
+          cd "$RUNNER_TEMP/RnApp" && npm install --no-audit --no-fund >/tmp/n.log 2>&1
+          echo "NPM rc=$?"
+          exit 0
+      - id: p
+        run: |
+          set +e
+          cd "$RUNNER_TEMP/RnApp/ios" && pod install >/tmp/p.log 2>&1
+          echo "POD rc=$?"
+          exit 0
+      - id: b
+        run: |
+          set +e
+          cd "$RUNNER_TEMP/RnApp/ios"
+          T=$(date +%s)
+          xcodebuild -workspace RnApp.xcworkspace -scheme RnApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' build >/tmp/b.log 2>&1; BRC=$?
+          echo "r=build=$BRC/$(( $(date +%s) - T ))s" >> "$GITHUB_OUTPUT"
+          echo "BUILD rc=$BRC"
+          exit 0
+      - run: echo "ALL STEPS DONE"
+  report:
+    needs: r
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RN5 sum ${{ needs.r.outputs.r }} r=${{ needs.r.result }}"
