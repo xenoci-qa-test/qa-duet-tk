@@ -1,0 +1,33 @@
+name: qa-flutter3
+on:
+  workflow_dispatch:
+jobs:
+  f:
+    runs-on: xenoci
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          flutter create --platforms ios hi_app >/tmp/fc.log 2>&1; CRC=$?
+          T1=$(date +%s)
+          BRC=skip
+          if [ $CRC -eq 0 ] && cd hi_app; then
+            flutter build ios --simulator --debug >/tmp/fb.log 2>&1; BRC=$?
+          fi
+          T2=$(date +%s)
+          echo "r=create_rc=$CRC build_rc=$BRC build_s=$((T2-T1)) (before 36s)" | tr -d '`' >> "$GITHUB_OUTPUT"
+  report:
+    needs: f
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "FL3 sum ${{ needs.f.outputs.r }} f=${{ needs.f.result }}"
