@@ -27,6 +27,17 @@ jobs:
           mount | grep -E "$(pwd)/sd" || echo "STICKY_NOT_MOUNTED"
           ls -la sd | head; cat sd/marker 2>/dev/null && echo "STICKY_HIT" || echo "STICKY_MISS"
           echo "${{ github.run_id }} n=${{ matrix.n }}" > sd/marker; dd if=/dev/urandom of=sd/blob bs=1m count=200 2>/dev/null; sync; du -sh sd
+  envprobe:
+    if: inputs.mode == 'envprobe'
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo "HOST $(sysctl -n hw.model) runner=$RUNNER_NAME"
+          echo "HAS_STICKY_CONFIG=${XENOCI_STICKY_CONFIG:+yes} HAS_CAP=${XENOCI_CACHE_JOB_CAPABILITY:+yes}"
+          env | cut -d= -f1 | grep -E '^(XENOCI|XENO_|ACTIONS_)' | sort | tr '\n' ' '; echo
+          for n in ~/actions-runner/externals/node*/bin/node; do echo "NODE $n $(head -c 120 "$n" | tr -cd '[:print:]' | head -c 80)"; ls -la "$(dirname "$n")/.xenoci" 2>&1 | head -3; done
+          ls -la ~/.xenoci 2>&1 | head; cat ~/.xenoci-results-url 2>&1
   cachert:
     if: inputs.mode == 'cachert'
     runs-on: xenoci
