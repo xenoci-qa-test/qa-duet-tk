@@ -1,0 +1,24 @@
+name: qa-whycompile
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenoci
+    timeout-minutes: 20
+    steps:
+      - run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p Ce/Sources/Ce
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "Ce", products: [.library(name: "Ce", targets: ["Ce"])], targets: [.target(name: "Ce")])\n' > Ce/Package.swift
+          printf 'public func quad(_ x: Int) -> Int {\n  let y: String = x * 4\n  return y\n}\n' > Ce/Sources/Ce/Ce.swift
+      - name: xcodebuild build
+        run: |
+          cd "$RUNNER_TEMP/Ce"
+          xcodebuild build -scheme Ce -destination 'platform=macOS'
+  report:
+    needs: c
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "WC sum c=${{ needs.c.result }}"
