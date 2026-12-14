@@ -1,0 +1,26 @@
+name: rnh-screen
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "SW $(sw_vers -productVersion) SIP $(csrutil status 2>&1)"
+          echo "WHO $(who | tr '\n' ';') CONSOLE $(stat -f %Su /dev/console)"
+          echo "UID $(id -u) PPID_CHAIN $(ps -o comm= -p $PPID) / $(ps -o comm= -p $(ps -o ppid= -p $PPID))"
+          launchctl print gui/$(id -u) >/dev/null 2>&1; echo "GUI_DOMAIN rc=$?"
+          echo "TCC_SYS $(sudo -n sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "SELECT service||':'||client||'='||auth_value FROM access WHERE service='kTCCServiceScreenCapture'" 2>&1 | tr '\n' ' ')"
+          echo "REPLAYD $(defaults read "$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist" 2>&1 | tr '\n' ' ')"
+          E=$(screencapture -x /tmp/a.png 2>&1); echo "SC1 rc=$? err=$E size=$(stat -f %z /tmp/a.png 2>/dev/null || echo 0)"
+          E=$(/bin/bash -c 'screencapture -x /tmp/b.png' 2>&1); echo "SC2 rc=$? err=$E size=$(stat -f %z /tmp/b.png 2>/dev/null || echo 0)"
+          E=$(sudo -n screencapture -x /tmp/c.png 2>&1); echo "SC3_sudo rc=$? err=$E size=$(stat -f %z /tmp/c.png 2>/dev/null || echo 0)"
+          E=$(launchctl asuser $(id -u) screencapture -x /tmp/d.png 2>&1); echo "SC4_asuser rc=$? err=$E size=$(stat -f %z /tmp/d.png 2>/dev/null || echo 0)"
+          system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Online' | head -4
+          UD=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$UD"; xcrun simctl bootstatus "$UD" -b >/dev/null 2>&1
+          xcrun simctl io "$UD" recordVideo --force /tmp/v.mov > /tmp/rv.log 2>&1 & RP=$!
+          sleep 8; kill -INT $RP; wait $RP; echo "SIMVIDEO rc=$? size=$(stat -f %z /tmp/v.mov 2>/dev/null || echo 0) log=$(tail -2 /tmp/rv.log | tr '\n' ' ')"
+          xcrun simctl shutdown "$UD"
