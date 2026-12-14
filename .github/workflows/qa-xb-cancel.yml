@@ -1,0 +1,27 @@
+name: qa-xb-cancel
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  long:
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          echo "XK start $(date +%s) runner=$RUNNER_NAME"
+          sleep 30
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null 2>&1
+          echo "XK cancel_rc=$? at $(date +%s)"
+          sleep 150
+          echo "XK not_cancelled $(date +%s)"
+  report:
+    needs: long
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XK sum long=${{ needs.long.result }} at=$(date +%s)"
