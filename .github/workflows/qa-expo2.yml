@@ -1,0 +1,33 @@
+name: qa-expo2
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 40
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          npx --yes create-expo-app@latest ExApp --template blank --no-install >/tmp/c.log 2>&1; CRC=$?
+          R="create=$CRC"
+          if [ $CRC -eq 0 ] && cd ExApp; then
+            npm install --no-audit --no-fund >/tmp/n.log 2>&1; NRC=$?
+            CI=1 npx expo prebuild --platform ios --no-install >/tmp/p.log 2>&1; PBC=$?
+            cd ios && pod install >/tmp/pi.log 2>&1; PIC=$?
+            T4=$(date +%s)
+            xcodebuild -workspace ExApp.xcworkspace -scheme ExApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' build >/tmp/b.log 2>&1; BRC=$?; T5=$(date +%s)
+            CM=$(grep -A1 'CompilationCacheMetrics' /tmp/b.log | tail -1 | cut -c1-60)
+            R="$R npm=$NRC prebuild=$PBC pod=$PIC build=$BRC/$((T5-T4))s (before 91s) xc_metrics=${CM:-none}"
+          fi
+          echo "r=$R" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EX2 sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
