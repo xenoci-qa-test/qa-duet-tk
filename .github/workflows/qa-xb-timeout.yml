@@ -1,0 +1,22 @@
+name: qa-xb-timeout
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox
+    timeout-minutes: 1
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          echo "sum=start=$(date +%s)" >> "$GITHUB_OUTPUT"
+          sleep 120
+          echo "XTO should not reach here"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XTO sum t(${{ needs.t.outputs.sum }}) r=${{ needs.t.result }} now=$(date +%s)"
