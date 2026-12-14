@@ -1,0 +1,19 @@
+name: qa-xb-hugeclone
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenobox
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          w="$RUNNER_TEMP/hc"; rm -rf "$w"; mkdir -p "$w"; cd "$w"
+          f0=$(df -g "$RUNNER_TEMP" | tail -1 | awk '{print $4}')
+          t0=$(date +%s); timeout 600 git clone -q https://github.com/apple/swift.git full; r1=$?; t1=$(date +%s)
+          n=$(git -C full rev-list --count HEAD 2>/dev/null)
+          s1=$(du -sm full 2>/dev/null | awk '{print $1}')
+          f1=$(df -g "$RUNNER_TEMP" | tail -1 | awk '{print $4}')
+          rm -rf "$w"
+          echo "XHC sum rc=$r1 secs=$((t1-t0)) MB=$s1 commits=$n freeGB=$f0/$f1"
