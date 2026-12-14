@@ -1,0 +1,30 @@
+name: qa-xb-conc6
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d, e, f]
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          s=$(date +%s)
+          sleep 20
+          echo "XM6 k=${{ matrix.k }} mnt=$m start=$s"
+  report:
+    needs: m
+    if: always()
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name|startswith("m")) | "\(.name|sub("m \\(";"")|sub("\\)";""))@\(.started_at[11:19])"' | sort -t@ -k2 | tr '\n' ' ' > s.txt
+          echo "XM6 sum $(cat s.txt) r=${{ needs.m.result }}"
