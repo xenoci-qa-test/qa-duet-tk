@@ -1,0 +1,37 @@
+name: qa-rn4
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenoci
+    timeout-minutes: 40
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          REG=$(npm config get registry)
+          LV=$(npm view react-native version 2>/dev/null)
+          DV=$(curl -s https://registry.npmjs.org/react-native/latest | python3 -c 'import sys,json;print(json.load(sys.stdin).get("version",""))' 2>/dev/null)
+          T0=$(date +%s)
+          npx --yes @react-native-community/cli@latest init RnApp --version "${DV:-$LV}" --skip-install >/tmp/i.log 2>&1; IRC=$?
+          T1=$(date +%s)
+          IE=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/i.log | grep -iE 'error' | grep -v '^\s*at ' | head -1 | cut -c1-90)
+          R="reg=$REG mirror_v=${LV:-none} npmjs_v=${DV:-none} init=$IRC/$((T1-T0))s ierr=${IE:-none}"
+          if [ $IRC -eq 0 ] && cd RnApp; then
+            npm install --no-audit --no-fund >/tmp/n.log 2>&1; NRC=$?; T2=$(date +%s)
+            cd ios && pod install >/tmp/p.log 2>&1; PRC=$?; T3=$(date +%s)
+            xcodebuild -workspace RnApp.xcworkspace -scheme RnApp -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' build >/tmp/b.log 2>&1; BRC=$?; T4=$(date +%s)
+            E=$(grep -m1 -E 'error' /tmp/n.log /tmp/p.log /tmp/b.log 2>/dev/null | cut -c1-80)
+            R="$R npm=$NRC/$((T2-T1))s pod=$PRC/$((T3-T2))s build=$BRC/$((T4-T3))s err=${E:-none}"
+          fi
+          echo "r=$R" | tr -d '`' | cut -c1-400 >> "$GITHUB_OUTPUT"
+  report:
+    needs: r
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RN4 sum ${{ needs.r.outputs.r }} r=${{ needs.r.result }}"
