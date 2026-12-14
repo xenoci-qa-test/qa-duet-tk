@@ -1,0 +1,32 @@
+name: qa-xb-build3
+on:
+  workflow_dispatch:
+jobs:
+  bt:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          t0=$(date +%s)
+          command -v xcodegen >/dev/null || brew install xcodegen >/dev/null 2>&1
+          cd IOSApp
+          xcodegen generate >/tmp/gen.log 2>&1; g=$?
+          proj=$(ls -d *.xcodeproj | head -1)
+          xcodebuild test -project "$proj" -scheme QAApp -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO >/tmp/t.log 2>&1; rc=$?
+          p=$(grep -i -c "Test Case .* passed" /tmp/t.log)
+          f=$(grep -i -c "Test Case .* failed" /tmp/t.log)
+          t1=$(date +%s)
+          echo "sum=gen=$g rc=$rc passed=$p failed=$f secs=$((t1-t0)) os=$(sw_vers -productVersion) xcode=$(xcodebuild -version | head -1 | tr ' ' '_') runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+          tail -5 /tmp/t.log
+          exit $rc
+  report:
+    needs: bt
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XB3 sum ${{ needs.bt.outputs.sum }} result=${{ needs.bt.result }}"
