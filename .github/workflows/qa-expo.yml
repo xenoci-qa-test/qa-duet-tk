@@ -1,0 +1,36 @@
+name: qa-expo
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenoci
+    timeout-minutes: 40
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          T0=$(date +%s)
+          npx --yes create-expo-app@latest ExApp --template blank --no-install >/tmp/c.log 2>&1; CRC=$?
+          T1=$(date +%s)
+          CE=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/c.log | grep -iE 'error' | grep -v '^\s*at ' | head -1 | cut -c1-80)
+          R="create=$CRC/$((T1-T0))s cerr=${CE:-none}"
+          if [ $CRC -eq 0 ] && cd ExApp; then
+            npm install --no-audit --no-fund >/tmp/n.log 2>&1; NRC=$?; T2=$(date +%s)
+            CI=1 npx expo prebuild --platform ios --no-install >/tmp/p.log 2>&1; PBC=$?; T3=$(date +%s)
+            cd ios && pod install >/tmp/pi.log 2>&1; PIC=$?; T4=$(date +%s)
+            WS=$(ls -d *.xcworkspace 2>/dev/null | head -1); SC="${WS%.xcworkspace}"
+            xcodebuild -workspace "$WS" -scheme "$SC" -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' build >/tmp/b.log 2>&1; BRC=$?; T5=$(date +%s)
+            E=$(cat /tmp/p.log /tmp/pi.log /tmp/b.log | grep -E 'error:' | head -1 | cut -c1-70)
+            R="$R npm=$NRC/$((T2-T1))s prebuild=$PBC/$((T3-T2))s pod=$PIC/$((T4-T3))s build=$BRC/$((T5-T4))s ws=${WS:-none} err=${E:-none}"
+          fi
+          echo "r=$R" | tr -d '`"' | head -1 | cut -c1-350 >> "$GITHUB_OUTPUT"
+  report:
+    needs: e
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "EX sum ${{ needs.e.outputs.r }} e=${{ needs.e.result }}"
