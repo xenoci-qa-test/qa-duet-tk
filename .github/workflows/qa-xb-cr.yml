@@ -1,0 +1,31 @@
+name: qa-xb-cr
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  long:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          echo "sum=attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            sleep 10
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+            sleep 120
+          fi
+          echo "XCR long finished attempt=$GITHUB_RUN_ATTEMPT"
+  report:
+    needs: long
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XCR sum long(${{ needs.long.outputs.sum }}) r=${{ needs.long.result }} attempt=${{ github.run_attempt }}"

@@ -1,0 +1,21 @@
+name: qa-xb-cr-go
+on:
+  workflow_run:
+    workflows: [qa-xb-cr]
+    types: [completed]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  go:
+    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt == 1
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          id=${{ github.event.workflow_run.id }}
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun-failed-jobs"
+          echo "XCRG sum rerun_rc=$? run=$id"
