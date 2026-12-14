@@ -1,0 +1,33 @@
+name: qa-flutter
+on:
+  workflow_dispatch:
+jobs:
+  f:
+    runs-on: xenoci
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: t
+        run: echo "t0=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - id: x
+        run: |
+          set +e +o pipefail
+          T1=$(date +%s)
+          V=$(flutter --version 2>/dev/null | head -1 | cut -d' ' -f2)
+          cd "$RUNNER_TEMP" && flutter create -q --platforms ios hi >/dev/null 2>&1 && cd hi
+          flutter build ios --simulator --debug >/tmp/fb.log 2>&1; RC=$?
+          T2=$(date +%s)
+          ERR=$(grep -m1 -iE 'error' /tmp/fb.log | cut -c1-80)
+          echo "r=flutter=$V install_s=$((T1-${{ steps.t.outputs.t0 }})) build_rc=$RC build_s=$((T2-T1)) err=${ERR:-none}" | tr -d '`' | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: f
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "FL sum ${{ needs.f.outputs.r }} f=${{ needs.f.result }}"
