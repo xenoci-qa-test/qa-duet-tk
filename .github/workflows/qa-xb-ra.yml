@@ -1,0 +1,17 @@
+name: qa-xb-ra
+on:
+  workflow_dispatch:
+jobs:
+  one:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: echo "sum=attempt=$GITHUB_RUN_ATTEMPT runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  report:
+    needs: one
+    runs-on: xenobox
+    steps:
+      - run: echo "XRA sum one(${{ needs.one.outputs.sum }}) report_attempt=${{ github.run_attempt }}"
