@@ -1,0 +1,15 @@
+name: qa-xb-clean2
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    runs-on: xenobox
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          tails=$(ls -a "$d" 2>/dev/null | grep "^.qa-x" | sed 's/^\.qa-\(x[a-z]*\)-.*-\([^-]*\)$/\1:\2/' | tr '\n' ',')
+          cnt=$(ls -a "$d" 2>/dev/null | grep -c "^.qa-x")
+          rm -f "$d"/.qa-x* 2>/dev/null
+          echo "XCL sum mnt=$m count=$cnt tails=$tails"
