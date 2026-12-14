@@ -1,0 +1,43 @@
+name: qa-xb-conc3
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          s=$(date +%s); sleep 45; e=$(date +%s)
+          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
+          echo "sum=start=$s end=$e mnt=$m runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          s=$(date +%s); sleep 45; e=$(date +%s)
+          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
+          echo "sum=start=$s end=$e mnt=$m runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          s=$(date +%s); sleep 45; e=$(date +%s)
+          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
+          echo "sum=start=$s end=$e mnt=$m runner=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XC sum a(${{ needs.a.outputs.sum }}) b(${{ needs.b.outputs.sum }}) c(${{ needs.c.outputs.sum }}) r=${{ needs.a.result }}/${{ needs.b.result }}/${{ needs.c.result }}"
