@@ -1,0 +1,41 @@
+name: qa-dmg
+on:
+  workflow_dispatch:
+jobs:
+  d:
+    runs-on: xenoci
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          brew install xcodegen >/dev/null 2>&1
+          mkdir -p DmgApp/Sources
+          printf 'import SwiftUI\n@main struct DmgApp: App { var body: some Scene { WindowGroup { Text("hi") } } }\n' > DmgApp/Sources/App.swift
+          printf 'name: DmgApp\noptions:\n  bundleIdPrefix: dev.qa\ntargets:\n  DmgApp:\n    type: application\n    platform: macOS\n    deploymentTarget: "14.0"\n    sources: [Sources]\n    info:\n      path: Sources/Info.plist\n' > DmgApp/project.yml
+          cd DmgApp && xcodegen generate >/dev/null 2>&1
+          xcodebuild -project DmgApp.xcodeproj -scheme DmgApp -configuration Release archive -archivePath "$RUNNER_TEMP/D.xcarchive" CODE_SIGNING_ALLOWED=NO >/tmp/a.log 2>&1; ARC=$?
+          APP="$RUNNER_TEMP/D.xcarchive/Products/Applications/DmgApp.app"
+          codesign --force --deep -s - "$APP" >/tmp/cs.log 2>&1; CS=$?
+          codesign --verify "$APP" >/dev/null 2>&1; CV=$?
+          T0=$(date +%s)
+          mkdir -p "$RUNNER_TEMP/dmgsrc" && cp -R "$APP" "$RUNNER_TEMP/dmgsrc/"
+          hdiutil create -volname DmgApp -srcfolder "$RUNNER_TEMP/dmgsrc" -ov -format UDZO "$RUNNER_TEMP/DmgApp.dmg" >/tmp/h.log 2>&1; HRC=$?
+          T1=$(date +%s)
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "$RUNNER_TEMP/DmgApp.dmg" >/tmp/at.log 2>&1; ATC=$?
+          SEEN=$(ls "$RUNNER_TEMP/mnt" 2>/dev/null | head -1)
+          hdiutil detach "$RUNNER_TEMP/mnt" >/dev/null 2>&1; DTC=$?
+          hdiutil verify "$RUNNER_TEMP/DmgApp.dmg" >/dev/null 2>&1; HV=$?
+          SZ=$(du -k "$RUNNER_TEMP/DmgApp.dmg" 2>/dev/null | cut -f1)
+          E=$(cat /tmp/h.log /tmp/at.log /tmp/cs.log | grep -iE 'error|fail|denied' | head -1 | cut -c1-80)
+          echo "r=archive=$ARC sign=$CS verify=$CV dmg=$HRC/$((T1-T0))s kb=${SZ:-0} attach=$ATC seen=${SEEN:-none} detach=$DTC hverify=$HV err=${E:-none}" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: d
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "DM sum ${{ needs.d.outputs.r }} d=${{ needs.d.result }}"
