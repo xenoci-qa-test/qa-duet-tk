@@ -1,0 +1,16 @@
+name: rna-concurrent-5
+on:
+  workflow_dispatch:
+jobs:
+  shard:
+    runs-on: xenoci-macos
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5]
+    steps:
+      - run: |
+          echo "RNA_CC n=${{ matrix.n }} queued=$(date -u +%Y-%m-%dT%H:%M:%SZ) runner=$RUNNER_NAME"
+          sleep 45
+          echo "RNA_CC n=${{ matrix.n }} done=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
