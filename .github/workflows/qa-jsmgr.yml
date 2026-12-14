@@ -1,0 +1,32 @@
+name: qa-jsmgr
+on:
+  workflow_dispatch:
+jobs:
+  j:
+    runs-on: xenoci
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          T0=$(date +%s)
+          corepack enable >/tmp/c.log 2>&1; CRC=$?
+          PV=$(corepack pnpm@latest -v 2>/dev/null | tail -1)
+          T1=$(date +%s)
+          YV=$(corepack yarn@stable -v 2>/dev/null | tail -1)
+          T2=$(date +%s)
+          curl -fsSL https://bun.sh/install | bash >/tmp/b.log 2>&1; BRC=$?
+          BV=$("$HOME/.bun/bin/bun" -v 2>/dev/null)
+          T3=$(date +%s)
+          BE=$(grep -iE 'error|fail' /tmp/b.log | head -1 | cut -c1-80)
+          echo "r=corepack=$CRC pnpm=${PV:-none}/$((T1-T0))s yarn=${YV:-none}/$((T2-T1))s bun=$BRC/${BV:-none}/$((T3-T2))s berr=${BE:-none}" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: j
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "JS sum ${{ needs.j.outputs.r }} j=${{ needs.j.result }}"
