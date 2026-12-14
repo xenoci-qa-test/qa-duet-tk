@@ -1,0 +1,39 @@
+name: rn-hunt D plant A
+on:
+  workflow_dispatch:
+jobs:
+  plant:
+    runs-on: xenoci-macos-latest
+    steps:
+      - name: plant leftovers
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "[xenoci-host] begin plant"
+          ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print "uuid="$4}'
+          hostname
+          ipconfig getifaddr en0 2>/dev/null || true
+          MARK=rn-hunt-d-leftover
+          echo mark=$MARK
+          nohup sleep 100000 >/tmp/$MARK-sleep.log 2>&1 &
+          echo $! >/tmp/$MARK-sleep.pid
+          PLIST=$HOME/Library/LaunchAgents/$MARK.plist
+          /usr/bin/plutil -create xml1 "$PLIST"
+          /usr/bin/plutil -replace Label -string "$MARK" "$PLIST"
+          /usr/bin/plutil -replace ProgramArguments -xml '<array><string>/usr/bin/sleep</string><string>3600</string></array>' "$PLIST"
+          /usr/bin/plutil -replace RunAtLoad -bool true "$PLIST"
+          launchctl load -w "$PLIST" || true
+          KC=$HOME/Library/Keychains/rn-hunt-d-leftover.keychain-db
+          security create-keychain -p hunttest "$KC" || true
+          security unlock-keychain -p hunttest "$KC" || true
+          security add-generic-password -a hunt -s rn-hunt-d-leftover -w secret "$KC" || true
+          (crontab -l 2>/dev/null; echo "* * * * * /usr/bin/touch /tmp/$MARK-cron") | crontab - || true
+          defaults write com.xenoci.rn-hunt rn-hunt-d-leftover planted -string yes || true
+          touch /tmp/$MARK $HOME/$MARK /Users/Shared/$MARK
+          if ! xcrun simctl list devices booted 2>/dev/null | grep -q Booted; then
+            RUNTIME=$(xcrun simctl list runtimes available 2>/dev/null | awk -F'[()]' '/iOS/{print $2; exit}')
+            UDID=$(xcrun simctl create rn-hunt-d-leftover-sim "iPhone 16" "$RUNTIME" 2>/dev/null || true)
+            if [ -n "$UDID" ]; then xcrun simctl boot "$UDID" || true; fi
+          fi
+          xcrun simctl list devices booted
+          echo "[xenoci-host] planted"

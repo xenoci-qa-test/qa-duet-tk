@@ -1,0 +1,8 @@
+name: rn-hunt D cancel
+on:
+  workflow_dispatch:
+jobs:
+  cancel:
+    runs-on: xenoci-macos-latest
+    steps:
+      - run: sleep 600

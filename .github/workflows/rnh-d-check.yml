@@ -1,0 +1,32 @@
+name: rn-hunt D check B
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: xenoci-macos-latest
+    steps:
+      - name: verify clean
+        shell: bash
+        run: |
+          set -euo pipefail
+          MARK=rn-hunt-d-leftover
+          echo "[xenoci-host] begin check"
+          ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print "uuid="$4}'
+          hostname
+          ipconfig getifaddr en0 2>/dev/null || true
+          fail=0
+          check_abs() { [ ! -e "$1" ] || { echo LEAK:$1; fail=1; }; }
+          check_abs /tmp/$MARK-sleep.pid
+          check_abs /tmp/$MARK
+          check_abs $HOME/$MARK
+          check_abs /Users/Shared/$MARK
+          check_abs $HOME/Library/LaunchAgents/$MARK.plist
+          check_abs $HOME/Library/Keychains/rn-hunt-d-leftover.keychain-db
+          pgrep -fl 'sleep 100000' && { echo LEAK:sleep100000; fail=1; } || true
+          launchctl list 2>/dev/null | grep -F $MARK && { echo LEAK:launchd; fail=1; } || true
+          crontab -l 2>/dev/null | grep -F $MARK && { echo LEAK:crontab; fail=1; } || true
+          defaults read com.xenoci.rn-hunt rn-hunt-d-leftover 2>/dev/null && { echo LEAK:defaults; fail=1; } || true
+          security find-generic-password -s rn-hunt-d-leftover 2>/dev/null && { echo LEAK:keychain; fail=1; } || true
+          xcrun simctl list devices 2>/dev/null | grep -F rn-hunt-d-leftover && { echo LEAK:simulator; fail=1; } || true
+          if [ "$fail" -ne 0 ]; then echo LEFTOVER_FOUND; exit 1; fi
+          echo CLEAN
