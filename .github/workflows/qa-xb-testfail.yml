@@ -1,0 +1,14 @@
+name: qa-xb-testfail
+on:
+  workflow_dispatch:
+jobs:
+  tf:
+    runs-on: xenobox
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          mkdir -p Tests/HelloTests
+          printf '%s\n' 'import XCTest' 'final class QAFailTests: XCTestCase {' '  func testQAFailsOnPurpose() { XCTAssertEqual(2 + 2, 5, "QA intentional failure") }' '}' > Tests/HelloTests/QAFailTests.swift
+          xcodebuild test -scheme Hello -destination 'platform=macOS' 2>&1 | grep -E "error:|Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)" | head -10
+          exit ${PIPESTATUS[0]}
