@@ -1,0 +1,55 @@
+name: qa-xb-fail
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          [ "$m" = 1 ] && touch "$d/.qa-xf-$GITHUB_RUN_ID-a"
+          sleep 20
+          n=$(ls -a "$d" 2>/dev/null | grep -c "^.qa-xf-$GITHUB_RUN_ID-")
+          echo "sum=mnt=$m markers_seen=$n dev=$(df "$d" 2>/dev/null | tail -1 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          [ "$m" = 1 ] && touch "$d/.qa-xf-$GITHUB_RUN_ID-b"
+          sleep 20
+          n=$(ls -a "$d" 2>/dev/null | grep -c "^.qa-xf-$GITHUB_RUN_ID-")
+          echo "sum=mnt=$m markers_seen=$n dev=$(df "$d" 2>/dev/null | tail -1 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; m=0; [ -d "$d" ] && m=1
+          [ "$m" = 1 ] && touch "$d/.qa-xf-$GITHUB_RUN_ID-c"
+          sleep 20
+          n=$(ls -a "$d" 2>/dev/null | grep -c "^.qa-xf-$GITHUB_RUN_ID-")
+          echo "sum=mnt=$m markers_seen=$n dev=$(df "$d" 2>/dev/null | tail -1 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          rm -f "$d"/.qa-xf-* 2>/dev/null
+          echo "XF failing on purpose"
+          exit 1
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox
+    steps:
+      - run: echo "XF sum a(${{ needs.a.outputs.sum }}) b(${{ needs.b.outputs.sum }}) c(${{ needs.c.outputs.sum }}) r=${{ needs.a.result }}/${{ needs.b.result }}/${{ needs.c.result }}"
