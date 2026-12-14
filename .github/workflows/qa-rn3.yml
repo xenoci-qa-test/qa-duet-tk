@@ -1,0 +1,26 @@
+name: qa-rn3
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenoci
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          npx --yes @react-native-community/cli@latest init RnApp --skip-install >/tmp/i.log 2>&1; IRC=$?
+          E=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/i.log | grep -iE 'error|fail|EACCES|ENOTFOUND|403|404' | grep -v '^\s*at ' | head -2 | tr '\n' ' ' | cut -c1-220)
+          N=$(curl -s -o /dev/null -w '%{http_code}' https://registry.npmjs.org/@react-native-community/template)
+          G=$(curl -s -o /dev/null -w '%{http_code}' https://codeload.github.com/)
+          echo "r=init=$IRC npm_tpl=$N gh_codeload=$G err=${E:-none}" | tr -d '`' | cut -c1-350 >> "$GITHUB_OUTPUT"
+  report:
+    needs: r
+    if: always()
+    runs-on: xenoci
+    timeout-minutes: 5
+    steps:
+      - run: echo "RN3 sum ${{ needs.r.outputs.r }} r=${{ needs.r.result }}"
