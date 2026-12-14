@@ -1,0 +1,66 @@
+name: rnh-hunt2
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        required: true
+        default: cache-save
+jobs:
+  pair:
+    if: inputs.mode == 'pair'
+    strategy:
+      matrix:
+        n: [1, 2]
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - run: |
+          echo "PAIR n=${{ matrix.n }} host=$(hostname) runner=$RUNNER_NAME start=$(date -u +%FT%TZ)"
+          sleep 60
+          echo "PAIR_END n=${{ matrix.n }} $(date -u +%FT%TZ)"
+  hold:
+    if: inputs.mode == 'cancel'
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - run: |
+          echo "HOLD start $RUNNER_NAME $(date -u +%FT%TZ)"
+          sleep 600
+  next:
+    if: inputs.mode == 'next'
+    runs-on: xenoci
+    timeout-minutes: 15
+    steps:
+      - run: echo "NEXT ran $RUNNER_NAME $(date -u +%FT%TZ)"
+  cache-save:
+    if: inputs.mode == 'cache-save'
+    runs-on: xenoci
+    timeout-minutes: 30
+    steps:
+      - run: |
+          mkdir -p big && for i in 1 2 3 4 5 6; do head -c 200000000 /dev/urandom > big/f$i; done
+          shasum -a 256 big/* | tee big.sha && du -sh big
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            big
+            big.sha
+          key: rnh-big-${{ github.run_id }}
+      - run: echo "SAVED key=rnh-big-${{ github.run_id }} $(date -u +%FT%TZ)"
+  cache-restore:
+    if: inputs.mode == 'cache-restore'
+    runs-on: xenoci
+    timeout-minutes: 30
+    steps:
+      - run: echo "T0 $(date -u +%s)"
+      - id: c
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            big
+            big.sha
+          key: rnh-big-never
+          restore-keys: rnh-big-
+      - run: |
+          echo "HIT=${{ steps.c.outputs.cache-hit }} MATCHED=${{ steps.c.outputs.cache-matched-key }} T1 $(date -u +%s)"
+          du -sh big; shasum -a 256 -c big.sha && echo RESTORE_SHA_OK || echo RESTORE_SHA_BAD
