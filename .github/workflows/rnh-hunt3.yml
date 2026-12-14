@@ -38,6 +38,25 @@ jobs:
           env | cut -d= -f1 | grep -E '^(XENOCI|XENO_|ACTIONS_)' | sort | tr '\n' ' '; echo
           for n in ~/actions-runner/externals/node*/bin/node; do echo "NODE $n $(head -c 120 "$n" | tr -cd '[:print:]' | head -c 80)"; ls -la "$(dirname "$n")/.xenoci" 2>&1 | head -3; done
           ls -la ~/.xenoci 2>&1 | head; cat ~/.xenoci-results-url 2>&1
+  envprobe2:
+    if: inputs.mode == 'envprobe2'
+    runs-on: xenoci
+    timeout-minutes: 10
+    steps:
+      - uses: useblacksmith/stickydisk@v1
+        with:
+          key: rnh-probe
+          path: ./sd
+      - run: |
+          W=~/actions-runner/externals/node24/bin/node
+          grep -o 'sd-[0-9a-f]*\.mjs' $W | head -1 | sed 's/^/LOADER_NAME /'
+          P=$(grep -o '/api/runner/v1/guest-assets/[0-9a-f]*' $W | head -1); echo "LOADER_PATH $P"
+          U=$(cat ~/.xenoci-results-url); U=${U%/}; echo "RESULTS_URL $U"
+          grep -o 'case \$U in [^)]*)' $W | head -1 | sed 's/^/PIN /'
+          ls -la ~/.xenoci
+          curl -sS -o /tmp/l.g -w 'CURL_NOPIN code=%{http_code} size=%{size_download}\n' -m30 "$U$P" 2>&1 | tail -2
+          curl -sS -p -o /tmp/l2.g -w 'CURL_PIN code=%{http_code} size=%{size_download}\n' -m30 "$U$P" 2>&1 | tail -2
+          shasum -a256 /tmp/l.g /tmp/l2.g 2>&1
   cachert:
     if: inputs.mode == 'cachert'
     runs-on: xenoci
