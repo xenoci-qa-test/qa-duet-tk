@@ -1,0 +1,78 @@
+name: qa-uimulti
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenoci
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          D="$RUNNER_TEMP/ui"; mkdir -p "$D/App" "$D/UITests"; cd "$D"
+          cat > project.yml <<'EOF'
+          name: Ui
+          options:
+            bundleIdPrefix: dev.qa
+          settings:
+            base:
+              GENERATE_INFOPLIST_FILE: YES
+          targets:
+            Ui:
+              type: application
+              platform: iOS
+              deploymentTarget: "18.0"
+              sources: [App]
+              info:
+                path: App/Info.plist
+                properties:
+                  UILaunchScreen: {}
+            UiUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              deploymentTarget: "18.0"
+              sources: [UITests]
+              dependencies:
+                - target: Ui
+          schemes:
+            Ui:
+              build:
+                targets:
+                  Ui: all
+                  UiUITests: [test]
+              test:
+                targets: [UiUITests]
+          EOF
+          cat > App/App.swift <<'EOF'
+          import SwiftUI
+          @main struct UiApp: App {
+            var body: some Scene { WindowGroup { Text("Hello QA").accessibilityIdentifier("hello") } }
+          }
+          EOF
+          cat > UITests/UiUITests.swift <<'EOF'
+          import XCTest
+          final class UiUITests: XCTestCase {
+            func testHello() {
+              let app = XCUIApplication()
+              app.launch()
+              XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 30))
+            }
+          }
+          EOF
+          xcodegen generate >/dev/null 2>&1
+          PAD=$(xcrun simctl list devices available | grep -m1 'iPad' | sed -E 's/^ *//; s/ \(.*//')
+          T1=$(date +%s)
+          xcodebuild test -project Ui.xcodeproj -scheme Ui -destination 'platform=iOS Simulator,name=iPhone 17' -destination "platform=iOS Simulator,name=$PAD" -collect-test-diagnostics never > /tmp/ui.log 2>&1; RC=$?
+          T2=$(date +%s)
+          tail -25 /tmp/ui.log
+          P=$(grep -c "' passed" /tmp/ui.log)
+          C=$(grep -c "Testing started" /tmp/ui.log)
+          E=$(grep -m1 -i "error:" /tmp/ui.log | cut -c1-120)
+          echo "r=pad=$PAD test=$RC/$((T2-T1))s passed=$P started=$C err=$E" | tr -d '`"' | head -1 | cut -c1-300 >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenoci
+    steps:
+      - run: echo "UM sum ${{ needs.t.outputs.r }} t=${{ needs.t.result }}"
