@@ -1,0 +1,23 @@
+name: qa-xbl-mem2
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          python3 -u -c '
+          import os, subprocess
+          b=[]
+          for i in range(1,25):
+              b.append(os.urandom(1<<30))
+              sw=subprocess.run(["sysctl","-n","vm.swapusage"],capture_output=True,text=True).stdout.split()[5]
+              print("ME2 step", i, sw, flush=True)
+          ' > /tmp/m.log 2>&1; rc=$?
+          last=$(grep 'ME2 step' /tmp/m.log | tail -1 | awk '{print $3"/"$4}')
+          err=$(grep -v 'ME2 step' /tmp/m.log | tail -1 | cut -c1-80)
+          echo "ME2 sum mem_gb=$mem rc=$rc last_gb_swap=${last:-0} err=${err:-none} disk_free_gb=$(df -g / | awk 'NR==2{print $4}')"
