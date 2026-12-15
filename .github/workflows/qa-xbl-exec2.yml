@@ -1,0 +1,25 @@
+name: qa-xbl-exec2
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; mnt=0; [ -d "$d" ] && mnt=1
+          opts=$(mount | grep -m1 'xenoci-disk' | sed 's/.*(//; s/).*//' | tr -d ' ' | tr ',' '+')
+          printf '#!/bin/sh\necho ran\n' > "$d/.qa-xl-x.sh" 2>/dev/null; chmod +x "$d/.qa-xl-x.sh" 2>/dev/null
+          out=$("$d/.qa-xl-x.sh" 2>/dev/null); rc=$?
+          rm -f "$d/.qa-xl-x.sh"
+          echo "sum=mnt=$mnt opts=$opts exec_rc=$rc out=$out" >> "$GITHUB_OUTPUT"
+  r:
+    needs: e
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XEX2 sum ${{ needs.e.outputs.sum }}"
