@@ -1,0 +1,25 @@
+name: qa-xbl-cgroup
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-cg-${{ github.run_id }}
+    steps:
+      - shell: bash
+        run: echo "CG a start=$(date +%s)"; sleep 30; echo "CG a end=$(date +%s)"
+  b:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-cg-${{ github.run_id }}
+    steps:
+      - shell: bash
+        run: echo "CG b start=$(date +%s)"; sleep 30; echo "CG b end=$(date +%s)"
+  c:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-cg-${{ github.run_id }}
+    steps:
+      - shell: bash
+        run: echo "CG c start=$(date +%s)"; sleep 30; echo "CG c end=$(date +%s)"
