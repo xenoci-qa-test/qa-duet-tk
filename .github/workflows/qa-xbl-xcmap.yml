@@ -1,0 +1,21 @@
+name: qa-xbl-xcmap
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          r=""
+          for maj in 26 27; do
+            for mi in 0 1 2 3 4 5 6; do
+              x=$maj.$mi; a=/Applications/Xcode_$x.app
+              [ -e "$a" ] || continue
+              lk=d; [ -L "$a" ] && lk=L
+              b=$(DEVELOPER_DIR=$a/Contents/Developer /usr/bin/xcodebuild -version 2>&1 | tail -1 | awk '{print $3}')
+              r="$r $x=$b$lk"
+            done
+          done
+          echo "XM sum$r"
