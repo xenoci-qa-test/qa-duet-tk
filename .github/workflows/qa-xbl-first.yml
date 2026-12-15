@@ -1,0 +1,17 @@
+name: qa-xbl-first
+on:
+  workflow_dispatch:
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mnt=0; [ -d "$HOME/.xenoci-disk/home" ] && mnt=1
+          xc=$(xcodebuild -version | head -1 | tr -d ' ')
+          os=$(sw_vers -productVersion)
+          t0=$(date +%s); swift build -q >/dev/null 2>&1; rb=$?; t1=$(date +%s)
+          swift test -q >/dev/null 2>&1; rt=$?; t2=$(date +%s)
+          echo "XL sum os=$os xc=$xc mnt=$mnt build(rc=$rb s=$((t1-t0))) test(rc=$rt s=$((t2-t1))) runner=$RUNNER_NAME"
