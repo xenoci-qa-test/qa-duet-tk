@@ -1,0 +1,24 @@
+name: qa-xbl-xc266
+on:
+  workflow_dispatch:
+jobs:
+  x:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/qk; rm -rf $p; mkdir -p $p/Sources/QK; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "QK", targets: [.executableTarget(name: "QK")])' > Package.swift
+          echo 'print("qk")' > Sources/QK/main.swift
+          r=""
+          for x in 26.6 27.2; do
+            dd=/Applications/Xcode_$x.app/Contents/Developer
+            [ -d "$dd" ] || { r="$r $x=missing"; continue; }
+            v=$(DEVELOPER_DIR=$dd xcodebuild -version 2>&1 | tail -1 | tr ' ' '_')
+            DEVELOPER_DIR=$dd xcodebuild build -scheme QK -destination 'platform=macOS' -derivedDataPath /tmp/dd-$x > /tmp/b$x.log 2>&1; rc=$?
+            cc=$(grep -c 'cache-compile-job' /tmp/b$x.log)
+            e=$(grep -m1 'error:' /tmp/b$x.log | cut -c1-80 | tr ' ' '_')
+            r="$r $x:ver=$v,rc=$rc,cc=$cc,err=$e"
+          done
+          echo "X6 sum$r"
