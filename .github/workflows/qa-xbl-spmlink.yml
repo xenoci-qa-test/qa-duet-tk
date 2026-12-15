@@ -1,0 +1,19 @@
+name: qa-xbl-spmlink
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/sl; rm -rf $p; mkdir -p $p/Sources/SL; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SL", targets: [.executableTarget(name: "SL")])' > Package.swift
+          echo 'print("sl")' > Sources/SL/main.swift
+          swift build > /tmp/sb.log 2>&1; rc=$?
+          lk=no; [ -L .build ] && lk=yes
+          tgt=$(readlink .build | sed "s#$HOME#~#")
+          sz=$(du -sk .build/ 2>/dev/null | cut -f1)
+          run=$(swift run -q 2>&1 | tail -1)
+          echo "SPL sum rc=$rc link=$lk target=$tgt kb=$sz run=$run"
