@@ -1,0 +1,33 @@
+name: qa-xbl-stickywrite
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    outputs:
+      m: ${{ steps.s.outputs.m }}
+    steps:
+      - id: s
+        shell: bash
+        run: |
+          set +e +o pipefail
+          m="qa-$(date +%s)-$RANDOM"
+          d=~/.xenoci-disk/home
+          echo "$m" > $d/qa-marker.txt; a=$?
+          mkdir -p $d/swiftpm-scratch/qa-plant && echo "$m" > $d/swiftpm-scratch/qa-plant/m.txt; b=$?
+          echo "m=$m" >> $GITHUB_OUTPUT
+          echo "SW w home_rc=$a scratch_rc=$b host=$(hostname -s)"
+  r:
+    needs: w
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        env:
+          M: ${{ needs.w.outputs.m }}
+        run: |
+          set +e +o pipefail
+          d=~/.xenoci-disk/home
+          h=$(cat $d/qa-marker.txt 2>/dev/null)
+          s=$(cat $d/swiftpm-scratch/qa-plant/m.txt 2>/dev/null)
+          echo "SW sum home=$([ "$h" = "$M" ] && echo same || echo "${h:-none}") scratch=$([ "$s" = "$M" ] && echo same || echo "${s:-none}") host=$(hostname -s)"
+          rm -rf $d/qa-marker.txt $d/swiftpm-scratch/qa-plant
