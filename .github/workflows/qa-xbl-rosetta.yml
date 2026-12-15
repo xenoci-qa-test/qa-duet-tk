@@ -1,0 +1,20 @@
+name: qa-xbl-rosetta
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          ro=$([ -f /Library/Apple/usr/share/rosetta/rosetta ] && echo yes || echo no)
+          a=$(arch -x86_64 /usr/bin/uname -m 2>&1 | tail -1 | cut -c1-40)
+          p=/tmp/rx; rm -rf $p; mkdir -p $p/Sources/RX; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "RX", targets: [.executableTarget(name: "RX")])' > Package.swift
+          echo 'print("rx")' > Sources/RX/main.swift
+          swift build --arch x86_64 > /tmp/b.log 2>&1; rc=$?
+          bp=$(swift build --arch x86_64 --show-bin-path 2>/dev/null)
+          ft=$(file -b $bp/RX 2>/dev/null | cut -c1-40)
+          out=$($bp/RX 2>&1 | tail -1 | cut -c1-40)
+          echo "RO sum rosetta=$ro arch_x86=$a build_rc=$rc file=$ft run=$out"
