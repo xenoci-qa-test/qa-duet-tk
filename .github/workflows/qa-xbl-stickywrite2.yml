@@ -1,0 +1,40 @@
+name: qa-xbl-stickywrite2
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    outputs:
+      m: ${{ steps.s.outputs.m }}
+    steps:
+      - id: s
+        shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/swp; rm -rf $p; mkdir -p $p/Sources/SW; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SW", targets: [.executableTarget(name: "SW")])' > Package.swift
+          echo 'print("sw")' > Sources/SW/main.swift
+          swift build > /tmp/b.log 2>&1; rc=$?
+          m="qa-$(date +%s)-$RANDOM"
+          echo "$m" > .build/qa-marker.txt; wr=$?
+          bp=$(swift build --show-bin-path 2>/dev/null)
+          echo "m=$m" >> $GITHUB_OUTPUT
+          echo "SW2 w rc=$rc wr=$wr link=$(readlink .build | sed 's#.*/##') mt=$(stat -f %m $bp/SW)"
+  r:
+    needs: w
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        env:
+          M: ${{ needs.w.outputs.m }}
+        run: |
+          set +e +o pipefail
+          p=/tmp/swp; rm -rf $p; mkdir -p $p/Sources/SW; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SW", targets: [.executableTarget(name: "SW")])' > Package.swift
+          echo 'print("sw")' > Sources/SW/main.swift
+          pre=$(cat .build/qa-marker.txt 2>/dev/null)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          post=$(cat .build/qa-marker.txt 2>/dev/null)
+          bp=$(swift build --show-bin-path 2>/dev/null)
+          echo "SW2 sum pre=$([ "$pre" = "$M" ] && echo same || echo "${pre:-none}") post=$([ "$post" = "$M" ] && echo same || echo "${post:-none}") rc=$rc link=$(readlink .build | sed 's#.*/##') mt=$(stat -f %m $bp/SW)"
+          rm -f .build/qa-marker.txt
