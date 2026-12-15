@@ -1,0 +1,24 @@
+name: qa-xbl-archive2
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
+          cd /tmp/src-qa
+          kinds=$(xcodebuild -list 2>/dev/null | tr -s ' \n' ',' | cut -c1-120)
+          xcodebuild archive -scheme Hello -destination 'generic/platform=iOS' -archivePath /tmp/qa.xcarchive CODE_SIGNING_ALLOWED=NO > /tmp/ar.log 2>&1; ra=$?
+          tree=$(cd /tmp/qa.xcarchive 2>/dev/null && find . -maxdepth 3 | tr '\n' ',' | cut -c1-160)
+          p=/tmp/qk; rm -rf $p; mkdir -p $p/Sources/QK; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "QK", targets: [.executableTarget(name: "QK")])' > Package.swift
+          echo 'print("qk")' > Sources/QK/main.swift
+          xcodebuild build -scheme QK -destination 'platform=macOS' -derivedDataPath /tmp/dd-qk > /tmp/qk.log 2>&1; rb=$?
+          bin=$(find /tmp/dd-qk/Build/Products -type f -name QK -perm -u+x | head -1)
+          codesign -f -s - "$bin" > /tmp/cs.log 2>&1; cs=$?
+          sig=$(codesign -dv "$bin" 2>&1 | grep -m1 '^Signature' | tr ' ' '_')
+          run=$("$bin" 2>&1 | head -1)
+          echo "AR2 sum list=$kinds archive=$ra tree=$tree qkbuild=$rb adhoc=$cs sig=$sig run=$run"
