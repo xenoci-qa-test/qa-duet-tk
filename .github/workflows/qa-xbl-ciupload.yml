@@ -1,0 +1,16 @@
+name: qa-xbl-ciupload
+on:
+  workflow_dispatch:
+jobs:
+  u:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          for h in api.appstoreconnect.apple.com codecov.io sentry.io api.appcenter.ms firebasecrashlyticssymbols.googleapis.com; do
+            c=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://$h/")
+            echo "CU $h=$c"
+            sleep 5
+          done
+          echo "CU sum done"
