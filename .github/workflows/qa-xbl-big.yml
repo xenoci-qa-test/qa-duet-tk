@@ -1,0 +1,54 @@
+name: qa-xbl-big
+on:
+  workflow_dispatch:
+jobs:
+  c1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: s
+        shell: bash
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: apple/swift
+          fetch-depth: 0
+          path: big
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          t1=$(date +%s); n=$(git -C big rev-list --count HEAD 2>/dev/null)
+          sz=$(du -sm big/.git 2>/dev/null | cut -f1)
+          echo "sum=s=$((t1-${{ steps.s.outputs.t }})) commits=$n gitMB=$sz" >> "$GITHUB_OUTPUT"
+  c2:
+    needs: c1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: s
+        shell: bash
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: apple/swift
+          fetch-depth: 0
+          path: big
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          t1=$(date +%s); n=$(git -C big rev-list --count HEAD 2>/dev/null)
+          sz=$(du -sm big/.git 2>/dev/null | cut -f1)
+          echo "sum=s=$((t1-${{ steps.s.outputs.t }})) commits=$n gitMB=$sz" >> "$GITHUB_OUTPUT"
+  r:
+    needs: [c1, c2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XB sum c1=${{ needs.c1.result }} ${{ needs.c1.outputs.sum }} c2=${{ needs.c2.result }} ${{ needs.c2.outputs.sum }}"
