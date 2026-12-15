@@ -1,0 +1,17 @@
+name: qa-xbl-junit2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/ju; rm -rf $p; mkdir -p $p/Sources/JU $p/Tests/JUTests; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "JU", targets: [.target(name: "JU"), .testTarget(name: "JUTests", dependencies: ["JU"])])' > Package.swift
+          echo 'public func two() -> Int { 2 }' > Sources/JU/JU.swift
+          printf '%s\n' 'import XCTest' '@testable import JU' 'final class JUTests: XCTestCase {' '  func testPass() { XCTAssertEqual(two(), 2) }' '  func testFail() { XCTAssertEqual(two(), 3) }' '}' > Tests/JUTests/JUTests.swift
+          swift test > /tmp/t.log 2>&1; rc=$?
+          echo "JU2 sum rc=$rc summary=$(grep -m1 'Executed' /tmp/t.log | cut -c1-70)"
+          exit $rc
