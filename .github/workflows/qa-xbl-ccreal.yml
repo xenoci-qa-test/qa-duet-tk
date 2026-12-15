@@ -1,0 +1,19 @@
+name: qa-xbl-ccreal
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
+          cd /tmp/src-qa
+          dev=$(xcode-select -p); real="$dev/usr/bin/xcodebuild"
+          rt=$(file -b "$real" | cut -c1-20 | tr ' ,' '__')
+          "$real" build -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-real COMPILATION_CACHE_ENABLE_CACHING=NO > /tmp/real.log 2>&1; rc1=$?
+          c1=$(grep -c 'cache-compile-job' /tmp/real.log)
+          xcodebuild build -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-wrap COMPILATION_CACHE_ENABLE_CACHING=NO > /tmp/wrap.log 2>&1; rc2=$?
+          c2=$(grep -c 'cache-compile-job' /tmp/wrap.log)
+          echo "CR sum realtype=$rt real_rc=$rc1 real_ccjob=$c1 wrap_rc=$rc2 wrap_ccjob=$c2"
