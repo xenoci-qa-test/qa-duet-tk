@@ -1,0 +1,20 @@
+name: qa-xbl-autorerun
+on:
+  workflow_run:
+    workflows: [qa-xbl-rerun3]
+    types: [completed]
+permissions:
+  actions: write
+jobs:
+  r:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RID: ${{ github.event.workflow_run.id }}
+        run: |
+          set +e +o pipefail
+          gh run rerun "$RID" --failed -R "$GITHUB_REPOSITORY"; rc=$?
+          echo "AR sum rerun_rc=$rc rid=$RID"

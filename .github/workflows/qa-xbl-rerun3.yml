@@ -1,0 +1,15 @@
+name: qa-xbl-rerun3
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          a=$GITHUB_RUN_ATTEMPT
+          m=$(mount | grep -c xenoci-disk)
+          f=$(df -g / | awk 'NR==2{print $4}')
+          echo "RR3 sum attempt=$a mnt=$m freeGB=$f runner=$RUNNER_NAME start=$(date -u +%H:%M:%S)"
+          [ "$a" -ge 2 ] || exit 1
