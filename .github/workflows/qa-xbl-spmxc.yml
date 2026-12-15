@@ -1,0 +1,25 @@
+name: qa-xbl-spmxc
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/sx; rm -rf $p; mkdir -p $p/Sources/SX; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SX", targets: [.executableTarget(name: "SX")])' > Package.swift
+          echo 'print("sx")' > Sources/SX/main.swift
+          r=""
+          for x in 26.6 27.2 26.6; do
+            dd=/Applications/Xcode_$x.app/Contents/Developer
+            t0=$(date +%s)
+            DEVELOPER_DIR=$dd swift build > /tmp/s.log 2>&1; rc=$?
+            t1=$(date +%s)
+            e=$(grep -c 'error:' /tmp/s.log)
+            c=$(grep -c 'Compiling' /tmp/s.log)
+            out=$(DEVELOPER_DIR=$dd swift run -q 2>&1 | tail -1)
+            r="$r $x:rc=$rc,s=$((t1-t0)),err=$e,comp=$c,run=$out"
+          done
+          echo "SX2 sum link=$([ -L .build ] && echo yes || echo no)$r"
