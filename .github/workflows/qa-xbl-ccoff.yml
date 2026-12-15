@@ -1,0 +1,20 @@
+name: qa-xbl-ccoff
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
+          cd /tmp/src-qa
+          xb=$(command -v xcodebuild); typ=$(file -b "$xb" | cut -c1-24 | tr ' ,' '__')
+          setv=$(xcodebuild -showBuildSettings -scheme Hello COMPILATION_CACHE_ENABLE_CACHING=NO 2>/dev/null | awk '/ COMPILATION_CACHE_ENABLE_CACHING =/{print $3; exit}')
+          envn=$(env | cut -d= -f1 | grep -i cache | tr '\n' ',' | cut -c1-120)
+          dfk=$(defaults read com.apple.dt.Xcode 2>/dev/null | grep -i cach | sed 's/=.*//' | tr -d ' "' | tr '\n' ',' | cut -c1-120)
+          xcodebuild build -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-off COMPILATION_CACHE_ENABLE_CACHING=NO > /tmp/b.log 2>&1; rc=$?
+          ccj=$(grep -c 'cache-compile-job' /tmp/b.log)
+          ccf=$(grep -c 'enable-compile-cache\|-cache-compile' /tmp/b.log)
+          echo "CF sum xb=$xb type=$typ set=$setv rc=$rc ccjob=$ccj ccflag=$ccf env=$envn defaults=$dfk"
