@@ -1,0 +1,22 @@
+name: qa-xbl-noproxy2
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          c=$(curl -s --noproxy '*' -o /dev/null -m 15 -w '%{http_code}' https://example.com/)
+          sleep 5
+          echo "NQ sum a direct-allowed=$c"
+  b:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          c=$(curl -s --noproxy '*' -o /dev/null -m 15 -w '%{http_code}' https://api.ipify.org/)
+          sleep 5
+          echo "NQ sum b direct-blocked=$c"
