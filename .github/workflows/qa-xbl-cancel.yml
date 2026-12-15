@@ -1,0 +1,27 @@
+name: qa-xbl-cancel
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; mnt=0; [ -d "$d" ] && mnt=1
+          w=0; touch "$d/.qa-xl-k$GITHUB_RUN_ID" 2>/dev/null && w=1
+          echo "XK pre mnt=$mnt wrote=$w t=$(date +%s)"
+          gh api -X POST repos/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID/cancel >/dev/null
+          echo "XK cancel rc=$?"
+          sleep 120
+          echo "XK not cancelled"
+  report:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XK sum w=${{ needs.w.result }} now=$(date +%s)"
