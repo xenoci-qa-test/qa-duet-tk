@@ -1,0 +1,23 @@
+name: qa-xbl-speed2
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    strategy:
+      matrix:
+        k: [a, b, c, d, e, f]
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
+          cd /tmp/src-qa
+          cpu=$(sysctl -n hw.ncpu); mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          chip=$(sysctl -n machdep.cpu.brand_string | tr -d ' ()')
+          t0=$(date +%s)
+          xcodebuild build-for-testing -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-qa COMPILATION_CACHE_ENABLE_CACHING=NO > /tmp/b.log 2>&1; rc=$?
+          t1=$(date +%s)
+          sc=$(grep -c '^SwiftCompile' /tmp/b.log)
+          cl=$(grep -ci 'compilation.cache\|cas' /tmp/b.log)
+          echo "XSP2 sum k=${{ matrix.k }} chip=$chip cpu=$cpu memGB=$mem rc=$rc s=$((t1-t0)) compiles=$sc cachelines=$cl"
