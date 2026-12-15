@@ -1,0 +1,20 @@
+name: qa-xbl-localhost
+on:
+  workflow_dispatch:
+jobs:
+  l:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p /tmp/www && echo qa-ok > /tmp/www/i.txt
+          (cd /tmp/www && python3 -m http.server 8765 > /tmp/srv.log 2>&1 &)
+          sleep 2
+          hn=$(hostname)
+          a=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://localhost:8765/i.txt)
+          b=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/i.txt)
+          c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://$hn:8765/i.txt)
+          np=$( [ -n "$NO_PROXY$no_proxy" ] && echo set || echo none )
+          pv=$( [ -n "$HTTP_PROXY$http_proxy$HTTPS_PROXY$https_proxy" ] && echo set || echo none )
+          echo "LH sum localhost=$a ip=$b host=$c proxyenv=$pv noproxy=$np"
