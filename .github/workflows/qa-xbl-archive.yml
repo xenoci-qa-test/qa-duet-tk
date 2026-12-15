@@ -1,0 +1,23 @@
+name: qa-xbl-archive
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
+          cd /tmp/src-qa
+          t0=$(date +%s)
+          xcodebuild archive -scheme Hello -destination 'generic/platform=iOS' -archivePath /tmp/qa.xcarchive CODE_SIGNING_ALLOWED=NO > /tmp/ar.log 2>&1; ra=$?
+          t1=$(date +%s)
+          asz=$(du -sk /tmp/qa.xcarchive 2>/dev/null | cut -f1)
+          app=$(find /tmp/qa.xcarchive/Products -name '*.app' -maxdepth 4 | head -1 | xargs basename 2>/dev/null)
+          err=$(grep -m1 'error:' /tmp/ar.log | cut -c1-120 | tr ' ' '_')
+          xcodebuild build -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-sig > /tmp/mb.log 2>&1; rm=$?
+          bin=$(find /tmp/dd-sig/Build/Products -type f -perm -u+x -name 'Hello*' | head -1)
+          codesign -f -s - "$bin" 2>/dev/null; cs=$?
+          cv=$(codesign -dv "$bin" 2>&1 | grep -m1 Signature | tr ' ' '_')
+          echo "AR sum archive=$ra s=$((t1-t0)) kb=$asz app=$app err=$err mac=$rm adhoc=$cs sig=$cv"
