@@ -1,0 +1,51 @@
+name: qa-xbl-chain
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          w=0; touch "$d/.qa-xl-h1" 2>/dev/null && w=1
+          echo "sum=w=$w" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          s1=0; [ -e "$d/.qa-xl-h1" ] && s1=1
+          w=0; touch "$d/.qa-xl-h2" 2>/dev/null && w=1
+          echo "sum=saw1=$s1 w=$w" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          s1=0; [ -e "$d/.qa-xl-h1" ] && s1=1
+          s2=0; [ -e "$d/.qa-xl-h2" ] && s2=1
+          rm -f "$d"/.qa-xl-h* 2>/dev/null
+          echo "sum=saw1=$s1 saw2=$s2" >> "$GITHUB_OUTPUT"
+  r:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XCH sum j1=${{ needs.j1.outputs.sum }} j2=${{ needs.j2.outputs.sum }} j3=${{ needs.j3.outputs.sum }}"
