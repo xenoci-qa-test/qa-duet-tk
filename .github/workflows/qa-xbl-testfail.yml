@@ -1,0 +1,19 @@
+name: qa-xbl-testfail
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          mkdir -p Tests/HelloTests
+          printf 'import XCTest\nfinal class QAXblFail: XCTestCase {\n  func testBroken() { XCTAssertEqual(1, 2, "qa-xbl deliberate") }\n}\n' > Tests/HelloTests/QAXblFail.swift
+          xcodebuild test -scheme Hello -destination 'platform=macOS'
+  r:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XTF sum t=${{ needs.t.result }}"
