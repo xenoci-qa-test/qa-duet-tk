@@ -1,0 +1,23 @@
+name: qa-xbl-failfast
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        k: [a, b, c]
+    steps:
+      - shell: bash
+        run: |
+          echo "FF start k=${{ matrix.k }} t=$(date +%s)"
+          if [ "${{ matrix.k }}" = "c" ]; then sleep 5; exit 1; fi
+          sleep 90
+          echo "FF done k=${{ matrix.k }}"
+  report:
+    needs: m
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XFF sum r=${{ needs.m.result }} now=$(date +%s)"
