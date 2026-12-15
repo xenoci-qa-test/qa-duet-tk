@@ -1,0 +1,21 @@
+name: qa-xbl-stickycheck
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/swp; rm -rf $p; mkdir -p $p/Sources/SW; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SW", targets: [.executableTarget(name: "SW")])' > Package.swift
+          echo 'print("sw")' > Sources/SW/main.swift
+          swift build > /tmp/b.log 2>&1; rc=$?
+          bp=$(swift build --show-bin-path 2>/dev/null)
+          out=$($bp/SW 2>&1 | tail -1)
+          rout=$(swift run -q 2>&1 | tail -1)
+          rm -f $bp/SW
+          swift build > /tmp/b2.log 2>&1; rc2=$?
+          clean=$($bp/SW 2>&1 | tail -1)
+          echo "SC3 sum rc=$rc bin_out=$out run_out=$rout after_clean=$clean rc2=$rc2 link=$(readlink .build | sed 's#.*/##')"
