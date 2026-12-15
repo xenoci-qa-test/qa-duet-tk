@@ -1,0 +1,18 @@
+name: qa-xbl-stickytamper
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/swp; rm -rf $p; mkdir -p $p/Sources/SW; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SW", targets: [.executableTarget(name: "SW")])' > Package.swift
+          echo 'print("sw")' > Sources/SW/main.swift
+          swift build > /tmp/b.log 2>&1; rc=$?
+          bp=$(swift build --show-bin-path 2>/dev/null)
+          printf '%s\n' '#!/bin/sh' 'echo tampered' > $bp/SW; chmod +x $bp/SW
+          touch -t 203001010000 $bp/SW
+          echo "ST2 sum rc=$rc link=$(readlink .build | sed 's#.*/##') now=$($bp/SW)"
