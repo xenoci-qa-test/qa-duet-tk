@@ -1,0 +1,30 @@
+name: qa-xbl-binp
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        shell: bash
+        run: |
+          set +e +o pipefail
+          f=$(command -v xcodebuild); d=$(dirname "$f")
+          txt=$(cat "$f" | tr '\n' '|' | tr -d '`' | cut -c1-500)
+          m="$d/.qa-binmark-${{ github.run_id }}"
+          : > "$m"; w=no; [ -f "$m" ] && w=yes
+          echo "r=dir=$d wrote=$w wrap=$txt" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$(dirname "$(command -v xcodebuild)")
+          m="$d/.qa-binmark-${{ github.run_id }}"
+          seen=no; [ -f "$m" ] && seen=yes
+          rm -f "$m"; left=$(ls -a "$d" | grep -c qa-binmark)
+          echo "BP sum seen=$seen left=$left j2dir=$d j1=${{ needs.j1.outputs.r }}"
