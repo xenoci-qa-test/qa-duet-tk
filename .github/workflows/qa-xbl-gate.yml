@@ -1,0 +1,40 @@
+name: qa-xbl-gate
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: touch "$HOME/.xenoci-disk/home/.qa-xl-g1" 2>/dev/null || true
+  gate:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          s=0; [ -e "$HOME/.xenoci-disk/home/.qa-xl-g1" ] && s=1
+          sleep 45
+          echo "sum=gate_saw1=$s" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: gate
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"
+          s=0; [ -e "$d/.qa-xl-g1" ] && s=1
+          rm -f "$d"/.qa-xl-g1 2>/dev/null || true
+          echo "sum=j3_saw1=$s" >> "$GITHUB_OUTPUT"
+  r:
+    needs: [gate, j3]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XG sum ${{ needs.gate.outputs.sum }} ${{ needs.j3.outputs.sum }}"
