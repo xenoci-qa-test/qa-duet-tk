@@ -1,0 +1,17 @@
+name: qa-xbl-stickyplant
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/swp; rm -rf $p; mkdir -p $p/Sources/SW; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SW", targets: [.executableTarget(name: "SW")])' > Package.swift
+          echo 'print("sw")' > Sources/SW/main.swift
+          swift build > /tmp/b.log 2>&1; rc=$?
+          echo "qa-plant-stickyplant" > .build/qa-marker.txt; wr=$?
+          bp=$(swift build --show-bin-path 2>/dev/null)
+          echo "SP2 sum rc=$rc wr=$wr link=$(readlink .build | sed 's#.*/##') mt=$(stat -f %m $bp/SW)"
