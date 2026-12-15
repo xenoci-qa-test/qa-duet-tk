@@ -1,0 +1,29 @@
+name: qa-xbl-spmxc2
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/sx2; rm -rf $p; mkdir -p $p/Sources/SX; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SX", targets: [.executableTarget(name: "SX")])' > Package.swift
+          echo 'print("sx")' > Sources/SX/main.swift
+          r=""
+          for x in 26.6 27.2 26.6; do
+            dd=/Applications/Xcode_$x.app/Contents/Developer
+            export DEVELOPER_DIR=$dd
+            sv=$(swift --version 2>&1 | grep -o 'Swift version [0-9.]*' | awk '{print $3}')
+            t0=$(date +%s)
+            swift build -v > /tmp/s.log 2>&1; rc=$?
+            t1=$(date +%s)
+            sc=$(grep -c 'swift-frontend' /tmp/s.log)
+            bin=$(swift build --show-bin-path 2>/dev/null)/SX
+            sdk=$(xcrun vtool -show-build "$bin" 2>/dev/null | awk '/sdk/{print $2; exit}')
+            m=$(stat -f %m "$bin" 2>/dev/null)
+            r="$r $x:sw=$sv,rc=$rc,s=$((t1-t0)),fe=$sc,sdk=$sdk,mt=$m"
+          done
+          unset DEVELOPER_DIR
+          echo "SX3 sum link=$([ -L .build ] && echo yes || echo no)$r"
