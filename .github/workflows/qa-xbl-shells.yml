@@ -1,0 +1,29 @@
+name: qa-xbl-shells
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    steps:
+      - id: b
+        shell: bash
+        run: echo "v=bash-$BASH_VERSION" >> "$GITHUB_OUTPUT"
+      - id: sh
+        shell: sh
+        run: echo "v=sh-ok" >> "$GITHUB_OUTPUT"
+      - id: z
+        shell: zsh {0}
+        run: echo "v=zsh-$ZSH_VERSION" >> "$GITHUB_OUTPUT"
+      - id: p
+        continue-on-error: true
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_OUTPUT -Value "v=pwsh-$($PSVersionTable.PSVersion)"
+      - id: py
+        shell: python
+        run: |
+          import os, sys
+          open(os.environ["GITHUB_OUTPUT"], "a").write("v=py-%d.%d\n" % sys.version_info[:2])
+      - shell: bash
+        env:
+          R: ${{ steps.b.outputs.v }} ${{ steps.sh.outputs.v }} ${{ steps.z.outputs.v }} ${{ steps.p.outputs.v }}/${{ steps.p.outcome }} ${{ steps.py.outputs.v }}
+        run: echo "SH2 sum $R"
