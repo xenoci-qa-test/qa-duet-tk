@@ -1,0 +1,14 @@
+name: qa-xbl-envscan2
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          rest=$(env | cut -d= -f1 | grep -E '^XENOCI_T|^XENOCI_[U-Z]' | sort -u | tr '\n' ',')
+          files=$(find ~/.xenoci-* -maxdepth 2 -type f -readable 2>/dev/null | sed "s#$HOME#~#" | tr '\n' ',' | cut -c1-500)
+          n=$(find ~/.xenoci-* -maxdepth 2 -type f -readable 2>/dev/null | wc -l | tr -d ' ')
+          echo "ES2 sum rest=$rest nfiles=$n files=$files"
