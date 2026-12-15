@@ -1,0 +1,17 @@
+name: qa-xbl-unicode
+on:
+  workflow_dispatch:
+jobs:
+  u:
+    name: 한글 잡 이름 ✅
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: 한글 단계
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "::notice title=알림::한글 알림입니다 🚀"
+          echo "::warning file=README.md,line=1::한글 경고입니다"
+          echo "### 한글 요약 ✅" >> $GITHUB_STEP_SUMMARY
+          s="가나다라마바사"
+          echo "UN sum lang=$LANG lc=$LC_ALL len=${#s} bytes=$(printf %s "$s" | wc -c | tr -d ' ') text=$s 🚀"
