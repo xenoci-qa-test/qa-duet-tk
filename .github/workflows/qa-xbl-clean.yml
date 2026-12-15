@@ -1,0 +1,24 @@
+name: qa-xbl-clean
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; mnt=0; [ -d "$d" ] && mnt=1
+          found=$(ls -a "$d" 2>/dev/null | grep '^\.qa-' | sed 's/^\.qa-//' | cut -c1-14 | tr '\n' ',' | tr -d '`"')
+          rm -f "$d"/.qa-* 2>/dev/null
+          left=$(ls -a "$d" 2>/dev/null | grep -c '^\.qa-')
+          echo "sum=mnt=$mnt found=$found left=$left" >> "$GITHUB_OUTPUT"
+  r:
+    needs: c
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XCL sum ${{ needs.c.outputs.sum }}"
