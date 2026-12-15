@@ -1,0 +1,21 @@
+name: qa-xbl-ccflag
+on:
+  workflow_dispatch:
+jobs:
+  k:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/qk; rm -rf $p; mkdir -p $p/Sources/QK; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "QK", targets: [.executableTarget(name: "QK")])' > Package.swift
+          printf '%s\n' '#if QA_A' 'print("got-A")' '#elseif QA_B' 'print("got-B")' '#else' 'print("got-none")' '#endif' > Sources/QK/main.swift
+          for f in A B; do
+            xcodebuild build -scheme QK -destination 'platform=macOS' -derivedDataPath /tmp/dd-$f OTHER_SWIFT_FLAGS="-DQA_$f" > /tmp/k$f.log 2>&1
+            eval "rc$f=$?"
+            eval "cc$f=$(grep -c 'cache-compile-job' /tmp/k$f.log)"
+            bin=$(find /tmp/dd-$f/Build/Products -type f -name QK -perm -u+x | head -1)
+            eval "out$f=$("$bin" 2>&1 | head -1)"
+          done
+          echo "CK sum rcA=$rcA ccA=$ccA outA=$outA rcB=$rcB ccB=$ccB outB=$outB"
