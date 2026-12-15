@@ -6,10 +6,10 @@ jobs:
     runs-on: xenobox-macos-latest
     steps:
       - shell: bash
+        env:
+          ATT: ${{ github.run_attempt }}
         run: |
           set +e +o pipefail
-          d="$HOME/.xenoci-disk/home"; mnt=0; [ -d "$d" ] && mnt=1
-          names=$(ls -a "$d" 2>/dev/null | grep '^\.qa-xl-' | sed 's/^\.qa-xl-//' | tr '\n' ',')
-          echo "XRR sum attempt=$GITHUB_RUN_ATTEMPT mnt=$mnt seen=$names"
-          [ "$GITHUB_RUN_ATTEMPT" = "1" ] && exit 1
-          exit 0
+          hops=${XENOCI_WRAP_HOPS:-unset}
+          echo "RR sum attempt=$ATT runner=$RUNNER_NAME hops=$hops"
+          if [ "$ATT" = "1" ]; then exit 1; fi
