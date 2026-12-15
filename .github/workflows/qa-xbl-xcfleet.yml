@@ -1,0 +1,24 @@
+name: qa-xbl-xcfleet
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    strategy:
+      matrix:
+        k: [a, b, c, d, e, f]
+    steps:
+      - shell: bash
+        env:
+          K: ${{ matrix.k }}
+        run: |
+          set +e +o pipefail
+          chip=$(sysctl -n machdep.cpu.brand_string | tr -d ' ()')
+          def=$(/usr/bin/xcodebuild -version 2>&1 | tail -1 | awk '{print $3}')
+          r=""
+          for maj in 26 27; do for mi in 0 3 4 5 6; do
+            a=/Applications/Xcode_$maj.$mi.app; [ -e "$a" ] || continue
+            b=$(DEVELOPER_DIR=$a/Contents/Developer /usr/bin/xcodebuild -version 2>&1 | tail -1 | awk '{print $3}')
+            r="$r $maj.$mi=$b"
+          done; done
+          echo "XF sum k=$K chip=$chip def=$def$r"
