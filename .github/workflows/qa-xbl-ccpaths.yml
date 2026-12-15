@@ -1,0 +1,17 @@
+name: qa-xbl-ccpaths
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
+          cd /tmp/src-qa
+          xcrun xcodebuild build -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-xr COMPILATION_CACHE_ENABLE_CACHING=NO > /tmp/xr.log 2>&1; r1=$?
+          c1=$(grep -c 'cache-compile-job' /tmp/xr.log)
+          /usr/bin/xcodebuild build -scheme Hello -destination 'platform=macOS' -derivedDataPath /tmp/dd-ub COMPILATION_CACHE_ENABLE_CACHING=NO > /tmp/ub.log 2>&1; r2=$?
+          c2=$(grep -c 'cache-compile-job' /tmp/ub.log)
+          echo "CP sum xcrun_rc=$r1 xcrun_ccjob=$c1 usrbin_rc=$r2 usrbin_ccjob=$c2"
