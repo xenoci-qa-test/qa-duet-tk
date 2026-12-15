@@ -7,17 +7,13 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        k: [a, b, c]
+        k: [bad, s1, s2, s3]
     steps:
       - shell: bash
+        env:
+          K: ${{ matrix.k }}
         run: |
-          echo "FF start k=${{ matrix.k }} t=$(date +%s)"
-          if [ "${{ matrix.k }}" = "c" ]; then sleep 5; exit 1; fi
+          echo "FF start k=$K t=$(date +%s) runner=$RUNNER_NAME"
+          if [ "$K" = "bad" ]; then sleep 5; echo "FF bad fails"; exit 1; fi
           sleep 90
-          echo "FF done k=${{ matrix.k }}"
-  report:
-    needs: m
-    if: always()
-    runs-on: xenobox-macos-latest
-    steps:
-      - run: echo "XFF sum r=${{ needs.m.result }} now=$(date +%s)"
+          echo "FF done k=$K t=$(date +%s)"
