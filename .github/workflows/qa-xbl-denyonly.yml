@@ -1,0 +1,13 @@
+name: qa-xbl-denyonly
+on:
+  workflow_dispatch:
+jobs:
+  d:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          a=$(curl -s -o /dev/null -m 15 -w '%{http_code}' https://api.ipify.org/)
+          sleep 10
+          echo "DO sum proxy_blocked=$a"
