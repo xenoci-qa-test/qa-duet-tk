@@ -1,0 +1,26 @@
+name: qa-xbl-selfcancel
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          sleep 20
+          echo "SC4 a cancel at $(date +%s)"
+          gh run cancel ${{ github.run_id }} -R ${{ github.repository }}; echo "SC4 a rc=$?"
+          sleep 60
+  b:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "SC4 b start $(date +%s)"
+          for i in $(seq 1 12); do sleep 10; echo "SC4 b tick $i $(date +%s)"; done
