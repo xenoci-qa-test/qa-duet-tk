@@ -1,0 +1,20 @@
+name: qa-xbl-stickyread
+on:
+  workflow_dispatch:
+jobs:
+  r:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/swp; rm -rf $p; mkdir -p $p/Sources/SW; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SW", targets: [.executableTarget(name: "SW")])' > Package.swift
+          echo 'print("sw")' > Sources/SW/main.swift
+          pre=$(cat .build/qa-marker.txt 2>/dev/null)
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          b0=$(stat -f %m .build/arm64-apple-macosx/debug/SW 2>/dev/null)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          bp=$(swift build --show-bin-path 2>/dev/null)
+          echo "SR2 sum pre=${pre:-none} before_mt=${b0:-none} rc=$rc after_mt=$(stat -f %m $bp/SW) link=$(readlink .build | sed 's#.*/##') scratch_dirs=$n"
+          rm -f .build/qa-marker.txt
