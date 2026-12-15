@@ -1,0 +1,23 @@
+name: qa-xbl-spmxc3
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/sx3; rm -rf $p; mkdir -p $p/Sources/SX; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "SX", targets: [.executableTarget(name: "SX")])' > Package.swift
+          echo 'print("sx")' > Sources/SX/main.swift
+          r=""
+          for x in 26.6 27.2; do
+            export DEVELOPER_DIR=/Applications/Xcode_$x.app/Contents/Developer
+            swift build > /tmp/s.log 2>&1; rc=$?
+            bp=$(swift build --show-bin-path 2>/dev/null)
+            vt=$(xcrun vtool -show-build "$bp/SX" 2>&1 | tr -s ' \n' ' ' | cut -c1-120)
+            r="$r | $x:rc=$rc,bp=${bp#$p/},vt=$vt"
+          done
+          unset DEVELOPER_DIR
+          echo "SX4 sum$r"
