@@ -1,0 +1,13 @@
+name: qa-xbl-http80
+on:
+  workflow_dispatch:
+jobs:
+  h:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          a=$(curl -s -o /dev/null -m 15 -w '%{http_code}' http://example.com/)
+          sleep 10
+          echo "H8 sum http_example=$a"
