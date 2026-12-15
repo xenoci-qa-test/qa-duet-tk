@@ -1,0 +1,19 @@
+name: qa-xbl-wrap
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          f=$(command -v xcodebuild)
+          sz=$(wc -l < "$f" | tr -d ' '); sha=$(shasum -a 256 "$f" | cut -c1-12)
+          own=$(stat -f '%Su:%Sp' "$f"); dw=no; [ -w "$f" ] && dw=yes; ddw=no; [ -w "$(dirname "$f")" ] && ddw=yes
+          vars=$(grep -o 'XENOCI_[A-Z0-9_]*' "$f" | sort -u | tr '\n' ',' | cut -c1-200)
+          opt=$(grep -ci 'disable\|opt.out\|ENABLE_CACHING' "$f")
+          real=$(grep -o '/Applications/Xcode[^ "]*/usr/bin/xcodebuild\|/usr/bin/xcrun[^ "]*' "$f" | head -1)
+          pos=$(echo "$PATH" | tr ':' '\n' | grep -n 'xenoci-repo-disk' | cut -d: -f1 | head -1)
+          others=$(ls "$(dirname "$f")" | tr '\n' ',' | cut -c1-120)
+          echo "WR sum lines=$sz sha=$sha own=$own fileW=$dw dirW=$ddw pathpos=$pos opt=$opt real=$real vars=$vars bin=$others"
