@@ -1,0 +1,34 @@
+name: qa-xbl-binp2
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d=$(dirname "$(command -v xcodebuild)")
+          old=$(ls -a "$d" | grep -c qa-binmark)
+          : > "$d/.qa-binmark-${{ github.run_id }}"
+          w=no; [ -f "$d/.qa-binmark-${{ github.run_id }}" ] && w=yes
+          echo "r=wrote=$w oldAtJ1=$old" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    env:
+      J1: ${{ needs.j1.outputs.r }}
+      RID: ${{ github.run_id }}
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$(dirname "$(command -v xcodebuild)")
+          seen=no; [ -f "$d/.qa-binmark-$RID" ] && seen=yes
+          all=$(ls -a "$d" | grep qa-binmark | tr '\n' ',')
+          rm -f "$d"/.qa-binmark-*
+          left=$(ls -a "$d" | grep -c qa-binmark)
+          echo "BP2 sum seen=$seen markers=$all left=$left j1=$J1"
