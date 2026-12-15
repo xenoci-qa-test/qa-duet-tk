@@ -1,0 +1,19 @@
+name: qa-xbl-timeout
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - shell: bash
+        run: |
+          echo "XT start t=$(date +%s)"
+          sleep 150
+          echo "XT not timed out"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XT sum t=${{ needs.t.result }} now=$(date +%s)"
