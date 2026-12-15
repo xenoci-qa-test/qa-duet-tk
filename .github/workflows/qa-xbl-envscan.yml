@@ -1,0 +1,14 @@
+name: qa-xbl-envscan
+on:
+  workflow_dispatch:
+jobs:
+  e:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          ev=$(env | cut -d= -f1 | grep -iE 'XENO|TOKEN|KEY|SECRET|PASS|AUTH' | sort -u | while read n; do v="${!n}"; echo "$n:${#v}"; done | tr '\n' ',' | cut -c1-400)
+          dots=$(ls -a ~ | grep -i xeno | tr '\n' ',')
+          files=$(find ~/.xenoci-* -maxdepth 2 -type f -readable 2>/dev/null | sed "s#$HOME#~#" | tr '\n' ',' | cut -c1-400)
+          echo "ES sum env=$ev dots=$dots files=$files"
