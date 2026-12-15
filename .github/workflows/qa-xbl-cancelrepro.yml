@@ -1,0 +1,21 @@
+name: qa-xbl-cancelrepro
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3]
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          r=""
+          for h in api.ipify.org ifconfig.me httpbin.org example.com github.com; do
+            a=$(curl -s -o /dev/null -m 15 -w '%{http_code}' "https://$h/")
+            b=$(curl -s --noproxy '*' -o /dev/null -m 15 -w '%{http_code}' "https://$h/")
+            r="$r $h:px=$a,np=$b"
+          done
+          echo "CR sum k=${{ matrix.k }}$r"
