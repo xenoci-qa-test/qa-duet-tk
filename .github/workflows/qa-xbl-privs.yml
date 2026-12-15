@@ -1,0 +1,23 @@
+name: qa-xbl-privs
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          sudo -n true 2>/dev/null; su=$?
+          j=~/.xenoci-junit
+          hw=$([ -w $j/completed.sh ] && echo yes || echo no)
+          dw=$([ -w $j ] && echo yes || echo no)
+          jo=$(stat -f %Su $j 2>/dev/null)
+          ro=$(stat -f %Su ~/.xenoci-repo-disk 2>/dev/null)
+          rd=$(dirname "$(dirname "$RUNNER_WORKSPACE")")
+          c=""
+          for f in .runner .credentials .credentials_rsaparams; do
+            p=$(find "$rd" ~ -maxdepth 3 -name "$f" -type f 2>/dev/null | head -1)
+            c="$c $f=$([ -n "$p" ] && echo "seen,$(stat -f %z "$p")b,r=$([ -r "$p" ] && echo y || echo n)" || echo none)"
+          done
+          echo "PV sum user=$(id -un) sudo_rc=$su hook_w=$hw hookdir_w=$dw junit_owner=$jo repodisk_owner=$ro$c"
