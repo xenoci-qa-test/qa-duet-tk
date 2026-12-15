@@ -1,0 +1,17 @@
+name: qa-xbl-hops
+on:
+  workflow_dispatch:
+jobs:
+  h:
+    runs-on: xenobox-macos-latest
+    env:
+      XENOCI_WRAP_HOPS: 8
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          xcodebuild -version > /tmp/h.log 2>&1; rc=$?
+          msg=$(grep -c '\[xenoci\]' /tmp/h.log)
+          ref=$(grep -c '돌려드립니다' /tmp/h.log)
+          ver=$(grep -m1 '^Xcode' /tmp/h.log | tr ' ' '_')
+          echo "HP sum rc=$rc xenocimsg=$msg refundmsg=$ref ver=$ver"
