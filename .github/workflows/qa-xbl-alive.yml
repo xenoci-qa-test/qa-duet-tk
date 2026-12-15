@@ -1,0 +1,16 @@
+name: qa-xbl-alive
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1; b=$?
+          swift test > /tmp/t.log 2>&1; t=$?
+          echo "AL sum build=$b test=$t secs=$(( $(date +%s) - s )) mnt=$(mount | grep -c xenoci-disk) runner=$RUNNER_NAME"
+          exit $t
