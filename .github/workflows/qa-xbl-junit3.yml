@@ -1,0 +1,22 @@
+name: qa-xbl-junit3
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/ju3; rm -rf $p; mkdir -p $p/Sources/JU $p/Tests/JUTests; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "JU", targets: [.target(name: "JU"), .testTarget(name: "JUTests", dependencies: ["JU"])])' > Package.swift
+          echo 'public func two() -> Int { 2 }' > Sources/JU/JU.swift
+          printf '%s\n' 'import XCTest' '@testable import JU' 'final class JUTests: XCTestCase {' '  func testPass() { XCTAssertEqual(two(), 2) }' '  func testFail() { XCTAssertEqual(two(), 3) }' '}' > Tests/JUTests/JUTests.swift
+          mkdir -p "$GITHUB_WORKSPACE/test-results"
+          swift test --xunit-output "$GITHUB_WORKSPACE/test-results/junit.xml" > /tmp/t3.log 2>&1; rc=$?
+          xml=$(ls "$GITHUB_WORKSPACE/test-results" 2>/dev/null | tr '\n' ',')
+          h=/Users/admin/.xenoci-junit/completed.sh
+          hl=$(wc -l < $h 2>/dev/null | tr -d ' ')
+          hp=$(grep -oE '[A-Za-z_./$-]*(xml|junit|xcresult)[A-Za-z_./-]*' $h 2>/dev/null | sort -u | head -6 | tr '\n' ',' | cut -c1-120)
+          echo "JU3 sum rc=$rc xml=$xml hooklines=$hl paths=$hp"
+          exit $rc
