@@ -1,0 +1,31 @@
+name: qa-xbl-setupxc
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    outputs:
+      a: ${{ steps.a.outputs.r }}
+    steps:
+      - id: sx1
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+      - id: a
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=sel=$(xcode-select -p | cut -d/ -f3) ver=$(xcodebuild -version | tail -1 | awk '{print $3}') o=${{ steps.sx1.outcome }}" >> "$GITHUB_OUTPUT"
+      - id: sx2
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - shell: bash
+        env:
+          A: ${{ steps.a.outputs.r }}
+          O2: ${{ steps.sx2.outcome }}
+        run: |
+          set +e +o pipefail
+          echo "SX sum first=[$A] latest=[sel=$(xcode-select -p | cut -d/ -f3) ver=$(xcodebuild -version | tail -1 | awk '{print $3}') o=$O2]"
