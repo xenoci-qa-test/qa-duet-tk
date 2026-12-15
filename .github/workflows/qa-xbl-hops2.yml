@@ -1,0 +1,13 @@
+name: qa-xbl-hops2
+on:
+  workflow_dispatch:
+jobs:
+  h:
+    runs-on: xenobox-macos-latest
+    env:
+      XENOCI_WRAP_HOPS: 8
+    steps:
+      - shell: bash
+        run: |
+          echo "HP2 start runner=$RUNNER_NAME"
+          xcodebuild -version
