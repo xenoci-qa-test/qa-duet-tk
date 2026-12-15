@@ -1,11 +1,12 @@
 name: qa-runner-pr
 on:
   pull_request:
+  workflow_dispatch:
 jobs:
   build:
     runs-on: xenoci
     steps:
       - uses: actions/checkout@v4
-      - name: Swift build
-        run: swift build 2>&1 | tail -20
+      - name: Build
         shell: bash -o pipefail {0}
+        run: swift build 2>&1 | tail -20
