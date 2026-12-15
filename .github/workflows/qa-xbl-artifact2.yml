@@ -1,0 +1,59 @@
+name: qa-xbl-artifact2
+on:
+  workflow_dispatch:
+jobs:
+  up:
+    runs-on: xenobox-macos-latest
+    outputs:
+      u1: ${{ steps.b.outputs.u1 }}
+      u50: ${{ steps.c.outputs.u50 }}
+    steps:
+      - shell: bash
+        run: |
+          mkdir -p /tmp/a1 /tmp/a50
+          head -c 1048576 /dev/urandom > /tmp/a1/s.bin
+          head -c 52428800 /dev/urandom > /tmp/a50/b.bin
+          echo "s0=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s1
+          path: /tmp/a1/s.bin
+      - id: b
+        shell: bash
+        run: |
+          echo "u1=$(( $(date +%s) - s0 ))" >> $GITHUB_OUTPUT
+          echo "s1=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b50
+          path: /tmp/a50/b.bin
+      - id: c
+        shell: bash
+        run: echo "u50=$(( $(date +%s) - s1 ))" >> $GITHUB_OUTPUT
+  down:
+    needs: up
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: echo "d0=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: s1
+          path: /tmp/d1
+      - shell: bash
+        run: |
+          echo "x1=$(( $(date +%s) - d0 ))" >> $GITHUB_ENV
+          echo "d1=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: b50
+          path: /tmp/d50
+      - shell: bash
+        env:
+          U1: ${{ needs.up.outputs.u1 }}
+          U50: ${{ needs.up.outputs.u50 }}
+        run: |
+          set +e +o pipefail
+          x50=$(( $(date +%s) - d1 ))
+          sz=$(stat -f %z /tmp/d50/b.bin 2>/dev/null)
+          echo "AR2 sum up1=${U1}s up50=${U50}s down1=${x1}s down50=${x50}s size50=$sz"
