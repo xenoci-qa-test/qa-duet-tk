@@ -1,0 +1,43 @@
+name: qa-xbl-artifact
+on:
+  workflow_dispatch:
+jobs:
+  up:
+    runs-on: xenobox-macos-latest
+    outputs:
+      h: ${{ steps.m.outputs.h }}
+      t: ${{ steps.m.outputs.t }}
+    steps:
+      - id: m
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p /tmp/ar; head -c 5242880 /dev/urandom > /tmp/ar/blob.bin
+          echo "h=$(shasum -a 256 /tmp/ar/blob.bin | cut -c1-16)" >> $GITHUB_OUTPUT
+          echo "t=$(date +%s)" >> $GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blob
+          path: /tmp/ar/blob.bin
+      - shell: bash
+        run: echo "AR up done $(date +%s)"
+  down:
+    needs: up
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: echo "t0=$(date +%s)" >> $GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: blob
+          path: /tmp/dl
+      - shell: bash
+        env:
+          H: ${{ needs.up.outputs.h }}
+          T: ${{ needs.up.outputs.t }}
+        run: |
+          set +e +o pipefail
+          t1=$(date +%s)
+          g=$(shasum -a 256 /tmp/dl/blob.bin 2>/dev/null | cut -c1-16)
+          sz=$(stat -f %z /tmp/dl/blob.bin 2>/dev/null)
+          echo "AR sum match=$([ "$g" = "$H" ] && echo yes || echo no) size=$sz dl_s=$((t1-t0)) since_up=$((t1-T))"
