@@ -1,0 +1,19 @@
+name: qa-xbl-conc
+on:
+  workflow_dispatch:
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    strategy:
+      matrix:
+        k: [a, b, c]
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; mnt=0; [ -d "$d" ] && mnt=1
+          n=$(ls -a "$d" 2>/dev/null | grep -c '^\.qa-xl-')
+          w=0; touch "$d/.qa-xl-c${{ matrix.k }}" 2>/dev/null && w=1
+          sleep 20
+          own=$(ls -a "$d" 2>/dev/null | grep '^\.qa-xl-c' | tr '\n' ',')
+          echo "XC sum k=${{ matrix.k }} mnt=$mnt before=$n wrote=$w conc_seen=$own t=$(date +%s)"
