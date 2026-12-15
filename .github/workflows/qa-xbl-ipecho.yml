@@ -1,0 +1,16 @@
+name: qa-xbl-ipecho
+on:
+  workflow_dispatch:
+jobs:
+  i:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          for h in checkip.amazonaws.com icanhazip.com ipinfo.io wtfismyip.com; do
+            c=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://$h/")
+            echo "IE $h=$c"
+            sleep 6
+          done
+          echo "IE sum done"
