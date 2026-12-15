@@ -1,0 +1,16 @@
+name: qa-xbl-clock
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          tz=$(readlink /etc/localtime | sed 's#.*zoneinfo/##')
+          d=$(curl -sI -m 10 https://api.github.com/ | grep -i '^date:' | cut -d' ' -f2- | tr -d '\r')
+          gs=$(date -j -u -f '%a, %d %b %Y %H:%M:%S GMT' "$d" +%s 2>/dev/null)
+          ls=$(date -u +%s)
+          so=$(sntp -t 3 time.apple.com 2>&1 | tail -1 | awk '{print $1}')
+          echo "CK sum tz=$tz TZ=${TZ:-unset} local=$(date '+%H:%M %Z') skew_vs_github=$((ls-gs))s sntp=${so:-none}"
