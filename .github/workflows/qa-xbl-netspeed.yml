@@ -1,0 +1,19 @@
+name: qa-xbl-netspeed
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          r=""
+          i=0
+          for u in https://registry.npmjs.org/typescript/-/typescript-5.6.3.tgz https://github.com/git-lfs/git-lfs/releases/download/v3.6.1/git-lfs-darwin-arm64-v3.6.1.zip "https://speed.cloudflare.com/__down?bytes=50000000"; do
+            i=$((i+1))
+            a=$(curl -sL -o /dev/null -m 90 -w '%{http_code}/%{size_download}/%{speed_download}' "$u")
+            b=$(curl -sL --noproxy '*' -o /dev/null -m 30 -w '%{http_code}/%{size_download}/%{speed_download}' "$u")
+            r="$r u$i:px=$a,np=$b"
+          done
+          echo "NS sum proxy=${HTTPS_PROXY:+set}$r"
