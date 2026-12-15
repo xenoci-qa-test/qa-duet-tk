@@ -1,0 +1,20 @@
+name: qa-xbl-pods2
+on:
+  workflow_dispatch:
+jobs:
+  d:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          rl=$(pod repo list 2>&1 | grep -c '^- Type')
+          pod spec cat Alamofire > /tmp/s1.txt 2>&1; r1=$?
+          e1=$(grep -v '^\s*$' /tmp/s1.txt | tail -1 | cut -c1-70)
+          t0=$(date +%s)
+          pod repo add-cdn trunk https://cdn.cocoapods.org/ > /tmp/a.txt 2>&1; ra=$?
+          ea=$(grep -v '^\s*$' /tmp/a.txt | tail -1 | cut -c1-70)
+          pod spec cat Alamofire > /tmp/s2.txt 2>&1; r2=$?
+          v=$(grep -m1 '"version"' /tmp/s2.txt | tr -dc '0-9.')
+          e2=$(grep -v '^\s*$' /tmp/s2.txt | tail -1 | cut -c1-70)
+          echo "PD2 sum repos=$rl first_rc=$r1 [$e1] addcdn_rc=$ra [$ea] second_rc=$r2 ver=${v:-none} [$e2] s=$(( $(date +%s) - t0 ))"
