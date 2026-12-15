@@ -1,0 +1,17 @@
+name: qa-xbl-dateskew
+on:
+  workflow_dispatch:
+jobs:
+  d:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          g() { d=$(curl -sI -m 10 $1 -H 'Cache-Control: no-cache' "https://api.github.com/zen" | grep -i '^date:' | cut -d' ' -f2- | tr -d '\r'); s=$(date -j -u -f '%a, %d %b %Y %H:%M:%S GMT' "$d" +%s 2>/dev/null); echo $(( $(date -u +%s) - s )); }
+          r=""
+          for i in 1 2 3; do
+            r="$r px=$(g "")s,np=$(g "--noproxy *")s"
+            sleep 2
+          done
+          echo "DS sum$r"
