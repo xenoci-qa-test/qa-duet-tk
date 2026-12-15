@@ -1,0 +1,15 @@
+name: qa-xbl-biglog
+on:
+  workflow_dispatch:
+jobs:
+  l:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          t0=$(date +%s)
+          for i in $(seq 1 200000); do echo "BL line $i padding-padding-padding-padding"; done
+          t1=$(date +%s)
+          head -c 200000 /dev/zero | tr '\0' 'x'; echo
+          echo "BL sum lines=200000 s=$((t1-t0)) longline=200000"
