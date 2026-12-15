@@ -1,0 +1,21 @@
+name: qa-xbl-gtar
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          b=$HOME/.xenoci-repo-disk/bin
+          gw=$(sed -n '4,9p' "$b/gtar" | tr '\n' '|' | tr -d '`' | cut -c1-260)
+          sw=$(sed -n '4,9p' "$b/swift" | tr '\n' '|' | tr -d '`' | cut -c1-260)
+          src=/tmp/gz-src; out=/tmp/gz-out; rm -rf $src $out; mkdir -p $src/sub $out
+          echo hi > "$src/a b.txt"; echo 한글 > "$src/한글.txt"; echo x > $src/sub/run.sh; chmod 755 $src/sub/run.sh; ln -s sub/run.sh $src/link
+          gtar -czf /tmp/gz.tgz -C $src . ; r1=$?
+          gtar -xzf /tmp/gz.tgz -C $out ; r2=$?
+          d=$(diff -r $src $out >/dev/null 2>&1 && echo same || echo diff)
+          lk=no; [ -L $out/link ] && lk=yes
+          px=no; [ -x $out/sub/run.sh ] && px=yes
+          echo "GZ sum c=$r1 x=$r2 tree=$d link=$lk exec=$px gtar=$gw swift=$sw"
