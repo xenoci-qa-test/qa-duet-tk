@@ -1,0 +1,20 @@
+name: qa-xbl-steptimeout
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: echo "t0=$(date +%s)" >> $GITHUB_ENV
+      - id: slow
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: sleep 90; echo never
+      - if: always()
+        shell: bash
+        env:
+          O: ${{ steps.slow.outcome }}
+          C: ${{ steps.slow.conclusion }}
+        run: echo "ST sum outcome=$O conclusion=$C after=$(( $(date +%s) - t0 ))s"
