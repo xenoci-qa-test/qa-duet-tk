@@ -1,0 +1,22 @@
+name: qa-xbl-keychain
+on:
+  workflow_dispatch:
+jobs:
+  kc:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          k=$RUNNER_TEMP/qa.keychain-db; pw=qa-dummy
+          def=$(security default-keychain 2>&1 | tr -d ' "' | sed "s#$HOME#~#")
+          nlist=$(security list-keychains -d user | wc -l | tr -d ' ')
+          security create-keychain -p "$pw" "$k"; c=$?
+          security set-keychain-settings -lut 600 "$k"; s=$?
+          security unlock-keychain -p "$pw" "$k"; u=$?
+          security list-keychains -d user -s "$k" $(security list-keychains -d user | tr -d '"'); l=$?
+          inl=$(security list-keychains -d user | grep -c qa.keychain)
+          ids=$(security find-identity -v -p codesigning "$k" | tail -1 | tr ' ' '_')
+          security delete-keychain "$k"; d=$?
+          after=$(security list-keychains -d user | grep -c qa.keychain)
+          echo "KC sum default=$def before=$nlist create=$c settings=$s unlock=$u setlist=$l inlist=$inl ids=$ids delete=$d after=$after"
