@@ -1,0 +1,16 @@
+name: qa-xbl-simtz
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          u=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$u" > /dev/null 2>&1; b=$?
+          sd=$(xcrun simctl spawn "$u" date '+%H:%M %Z' 2>&1 | tail -1)
+          sz=$(xcrun simctl spawn "$u" readlink /etc/localtime 2>&1 | sed 's#.*zoneinfo/##' | tail -1)
+          xcrun simctl shutdown "$u" > /dev/null 2>&1
+          echo "TZ sum job=$(date '+%H:%M %Z') sim_boot=$b sim_date=$sd sim_zone=$sz"
