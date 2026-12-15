@@ -1,0 +1,26 @@
+name: qa-xbl-xcb
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mnt=0; [ -d "$HOME/.xenoci-disk/home" ] && mnt=1
+          t0=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=macOS' > /tmp/xb.log 2>&1; rc=$?
+          t1=$(date +%s)
+          sc=$(grep -c '^SwiftCompile' /tmp/xb.log); ex=$(grep -o 'Executed [0-9]* test' /tmp/xb.log | tail -1 | tr -d ' ')
+          echo "sum=mnt=$mnt rc=$rc s=$((t1-t0)) compiles=$sc tests=$ex" >> "$GITHUB_OUTPUT"
+  r:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XCB sum t=${{ needs.t.result }} ${{ needs.t.outputs.sum }}"
