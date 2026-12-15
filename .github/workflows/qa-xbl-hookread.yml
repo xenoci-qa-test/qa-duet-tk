@@ -1,0 +1,17 @@
+name: qa-xbl-hookread
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=/Users/admin/.xenoci-junit
+          ls -la $d 2>&1 | awk '{print $5, $NF}' | head -10
+          sed -E 's/[A-Za-z0-9_=+\/-]{20,}/<LONG>/g' $d/completed.sh 2>&1 | cut -c1-60 | head -20
+          n=$(ls $d 2>/dev/null | wc -l | tr -d ' ')
+          ex=$(grep -cE '^[[:space:]]*exit' $d/completed.sh 2>/dev/null)
+          ec=$(grep -cE 'echo|printf' $d/completed.sh 2>/dev/null)
+          echo "HR sum files=$n exits=$ex echos=$ec"
