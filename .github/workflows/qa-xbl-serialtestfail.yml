@@ -1,0 +1,16 @@
+name: qa-xbl-serialtestfail
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cat > Tests/HelloTests/STFailTests.swift <<'EOF'
+          import XCTest
+          final class STFailTests: XCTestCase {
+              func testSTBad() { XCTAssertEqual(1, 2, "stfail on purpose") }
+          }
+          EOF
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled NO
