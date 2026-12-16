@@ -1,19 +1,32 @@
 name: qa-xbl-failfast
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
-  m:
-    runs-on: xenobox-macos-latest
+  t:
     strategy:
       fail-fast: true
       matrix:
-        k: [bad, s1, s2, s3]
+        n: [bad, slow1, slow2]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      bad: ${{ steps.s.outputs.bad }}
+      slow1: ${{ steps.s.outputs.slow1 }}
+      slow2: ${{ steps.s.outputs.slow2 }}
     steps:
-      - shell: bash
-        env:
-          K: ${{ matrix.k }}
+      - id: s
         run: |
-          echo "FF start k=$K t=$(date +%s) runner=$RUNNER_NAME"
-          if [ "$K" = "bad" ]; then sleep 5; echo "FF bad fails"; exit 1; fi
-          sleep 90
-          echo "FF done k=$K t=$(date +%s)"
+          set +e +o pipefail
+          st=$(date -u +%H:%M:%S)
+          echo "${{ matrix.n }}=start$st" >> "$GITHUB_OUTPUT"
+          if [ "${{ matrix.n }}" = "bad" ]; then
+            sleep 10
+            echo "failing on purpose"
+            exit 1
+          fi
+          for i in $(seq 1 90); do sleep 1; echo "alive $i"; done
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "FF sum result=${{ needs.t.result }} bad=${{ needs.t.outputs.bad }} slow1=${{ needs.t.outputs.slow1 }} slow2=${{ needs.t.outputs.slow2 }} end=$(date -u +%H:%M:%S)"
