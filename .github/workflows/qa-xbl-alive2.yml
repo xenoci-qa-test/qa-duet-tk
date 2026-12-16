@@ -1,0 +1,11 @@
+name: qa-xbl-alive2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          echo "AL2 sum ok mnt=$(mount | grep -c xenoci-disk) freeGB=$(df -g / | awk 'NR==2{print $4}') runner=$RUNNER_NAME"
