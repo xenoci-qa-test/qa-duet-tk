@@ -1,0 +1,36 @@
+name: qa-xbl-concwrite3
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    strategy:
+      matrix:
+        include:
+          - n: a
+            s: 10
+          - n: b
+            s: 40
+          - n: c
+            s: 25
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then mnt=1; touch "$d/.qa-cw3-${{ matrix.n }}-$GITHUB_RUN_ID"; else mnt=0; fi
+          sleep ${{ matrix.s }}
+          echo "CW3 sum ${{ matrix.n }} mnt=$mnt end=$(date -u +%H:%M:%S)"
+  check:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then mnt=1; else mnt=0; fi
+          kept=""
+          for n in a b c; do [ -e "$d/.qa-cw3-$n-$GITHUB_RUN_ID" ] && kept="$kept$n"; done
+          rm -f "$d"/.qa-cw3-* 2>/dev/null
+          echo "CW3 sum check mnt=$mnt kept=${kept:-none}"
