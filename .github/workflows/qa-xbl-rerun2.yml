@@ -1,15 +1,19 @@
 name: qa-xbl-rerun2
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
   t:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
     steps:
-      - shell: bash
+      - name: fail first attempt
         run: |
-          set +e +o pipefail
-          a=$GITHUB_RUN_ATTEMPT
-          m=$(mount | grep -c xenoci-disk)
-          f=$(df -g / | awk 'NR==2{print $4}')
-          echo "RR sum attempt=$a mnt=$m freeGB=$f runner=$RUNNER_NAME"
-          [ "$a" -ge 2 ] || exit 1
+          d="$HOME/.xenoci-disk/home"
+          seen=$(ls -a "$d" 2>/dev/null | grep -c '^\.qa-rr2-')
+          echo "RR2 attempt=${{ github.run_attempt }} runner=$RUNNER_NAME mnt=$([ -d "$d" ] && echo 1 || echo 0) seen_markers=$seen"
+          if [ "${{ github.run_attempt }}" = "1" ]; then
+            touch "$d/.qa-rr2-$GITHUB_RUN_ID" 2>/dev/null
+            echo "failing on purpose"
+            exit 1
+          fi
+          rm -f "$d"/.qa-rr2-*
+          echo "RR2 sum attempt=${{ github.run_attempt }} ok"
