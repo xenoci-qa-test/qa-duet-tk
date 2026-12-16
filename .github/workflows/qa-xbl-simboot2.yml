@@ -1,0 +1,18 @@
+name: qa-xbl-simboot2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          id=$(xcrun simctl list devices available | grep -m1 'iPhone 17 (' | grep -oE '[0-9A-F-]{36}')
+          a=$(date +%s); xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" >/dev/null 2>&1
+          b=$(date +%s); xcrun simctl io "$id" screenshot /tmp/sb.png >/dev/null 2>&1; rp=$?
+          c=$(date +%s); xcrun simctl shutdown "$id"
+          d=$(date +%s); xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" >/dev/null 2>&1
+          e=$(date +%s); xcrun simctl shutdown "$id"
+          f=$(date +%s)
+          echo "SB2 sum boot1=$((b-a)) shot=$((c-b)) shot_rc=$rp down1=$((d-c)) boot2=$((e-d)) down2=$((f-e))"
