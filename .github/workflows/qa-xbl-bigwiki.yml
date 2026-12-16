@@ -1,0 +1,49 @@
+name: qa-xbl-bigwiki
+on: workflow_dispatch
+jobs:
+  c1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/wk"
+          s=$(date +%s)
+          git clone --quiet https://github.com/wikimedia/wikipedia-ios.git "$d" >/tmp/c.log 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          n=$(git -C "$d" rev-list --count HEAD 2>/dev/null)
+          mb=$(du -sm "$d" 2>/dev/null | cut -f1)
+          gmb=$(du -sm "$d/.git" 2>/dev/null | cut -f1)
+          f=$(git -C "$d" ls-files 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=rc=$rc s=$t commits=$n mb=$mb git_mb=$gmb files=$f" >> "$GITHUB_OUTPUT"
+  c2:
+    needs: c1
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/wk"
+          s=$(date +%s)
+          git clone --quiet https://github.com/wikimedia/wikipedia-ios.git "$d" >/tmp/c.log 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          n=$(git -C "$d" rev-list --count HEAD 2>/dev/null)
+          mb=$(du -sm "$d/.git" 2>/dev/null | cut -f1)
+          s2=$(date +%s)
+          git clone --quiet --depth 1 https://github.com/wikimedia/wikipedia-ios.git "$RUNNER_TEMP/wk1" >/tmp/c2.log 2>&1; rc2=$?
+          t2=$(( $(date +%s) - s2 ))
+          echo "r=rc=$rc s=$t commits=$n git_mb=$mb shallow_rc=$rc2 shallow_s=$t2" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [c1, c2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "WK sum c1[${{ needs.c1.outputs.r }}] c2[${{ needs.c2.outputs.r }}]"
