@@ -1,0 +1,44 @@
+name: qa-xbl-concshare
+on: workflow_dispatch
+jobs:
+  s:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      one: ${{ steps.p.outputs.one }}
+      two: ${{ steps.p.outputs.two }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          st=$(date -u +%H:%M:%S)
+          touch "$h/.qa-cs-${GITHUB_RUN_ID}-${{ matrix.n }}" 2>/dev/null
+          seen=0
+          i=0
+          while [ $i -lt 20 ]; do
+            c=$(ls -a "$h" 2>/dev/null | grep -c "qa-cs-${GITHUB_RUN_ID}")
+            [ "$c" -gt "$seen" ] && seen=$c
+            sleep 2; i=$((i+1))
+          done
+          old=$(ls -a "$h" 2>/dev/null | grep -c 'qa-cs-' )
+          en=$(date -u +%H:%M:%S)
+          rm -f "$h/.qa-cs-${GITHUB_RUN_ID}-${{ matrix.n }}" 2>/dev/null
+          echo "${{ matrix.n }}=mnt${m}_st${st}_en${en}_maxseen${seen}_all${old}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: s
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          left=$(ls -a "$HOME/.xenoci-disk/home" 2>/dev/null | grep -c 'qa-cs-')
+          echo "CS sum s=${{ needs.s.result }} one=${{ needs.s.outputs.one }} two=${{ needs.s.outputs.two }} after_left=${left}"
