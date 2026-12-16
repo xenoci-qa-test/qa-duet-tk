@@ -1,19 +1,37 @@
 name: qa-xbl-rerun2
 on: workflow_dispatch
 jobs:
-  t:
+  ok:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - name: fail first attempt
+      - id: p
+        shell: bash
         run: |
-          d="$HOME/.xenoci-disk/home"
-          seen=$(ls -a "$d" 2>/dev/null | grep -c '^\.qa-rr2-')
-          echo "RR2 attempt=${{ github.run_attempt }} runner=$RUNNER_NAME mnt=$([ -d "$d" ] && echo 1 || echo 0) seen_markers=$seen"
-          if [ "${{ github.run_attempt }}" = "1" ]; then
-            touch "$d/.qa-rr2-$GITHUB_RUN_ID" 2>/dev/null
-            echo "failing on purpose"
-            exit 1
-          fi
-          rm -f "$d"/.qa-rr2-*
-          echo "RR2 sum attempt=${{ github.run_attempt }} ok"
+          set +e +o pipefail
+          echo "r=attempt${GITHUB_RUN_ATTEMPT}_ok_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  flaky:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          m=$(ls -a "$HOME/.xenoci-disk/home" 2>/dev/null | grep -c qa-rr2)
+          touch "$HOME/.xenoci-disk/home/.qa-rr2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 2>/dev/null
+          echo "r=attempt${GITHUB_RUN_ATTEMPT}_seen${m}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then echo "fail on purpose"; exit 3; fi
+          rm -f "$HOME/.xenoci-disk/home/.qa-rr2-"* 2>/dev/null
+  report:
+    needs: [ok, flaky]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "RR2 sum ok=${{ needs.ok.result }}/${{ needs.ok.outputs.r }} flaky=${{ needs.flaky.result }}/${{ needs.flaky.outputs.r }} att=${GITHUB_RUN_ATTEMPT}"
