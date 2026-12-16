@@ -1,0 +1,33 @@
+name: qa-xbl-wsclean
+on: workflow_dispatch
+jobs:
+  clean:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          H="$HOME/.xenoci-disk/home"
+          bd=$(ls -A "$H" 2>/dev/null | grep -c '^\.qa-bd-')
+          other=$(ls -A "$H" 2>/dev/null | grep -c '^\.qa-')
+          rm -f "$H"/.qa-bd-* "$H"/.qa-rr-* 2>/dev/null
+          left=$(ls -A "$H" 2>/dev/null | grep -c '^\.qa-')
+          ws="$GITHUB_WORKSPACE"
+          p1=$(dirname "$ws"); p2=$(dirname "$p1")
+          n1=$(ls -A "$p1" 2>/dev/null | wc -l | tr -d ' ')
+          n2=$(ls -A "$p2" 2>/dev/null | wc -l | tr -d ' ')
+          r2=$(cd "$p2" && pwd -P)
+          sd=n; case "$r2" in *xenoci-disk*) sd=y;; esac
+          names=$(ls -A "$p2" 2>/dev/null | head -6 | cut -c1-16 | tr '\n' ',')
+          echo "r=bd_markers=$bd qa_markers=$other left=$left repo_dir_n=$n1 work_dir_n=$n2 work_on_disk=$sd work_names=$names" >> "$GITHUB_OUTPUT"
+  report:
+    needs: clean
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "WC sum clean[${{ needs.clean.result }} ${{ needs.clean.outputs.r }}]"
