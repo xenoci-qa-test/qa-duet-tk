@@ -1,0 +1,16 @@
+name: qa-xbl-compileerr
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          p=/tmp/ce; rm -rf $p; mkdir -p $p/Sources/CE; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "CE", targets: [.executableTarget(name: "CE")])' > Package.swift
+          printf '%s\n' 'let x: Int = "not a number"' 'print(x)' > Sources/CE/main.swift
+          swift build > /tmp/ce.log 2>&1; rc=$?
+          echo "CE sum rc=$rc err=$(grep -m1 'error:' /tmp/ce.log | sed 's|.*/Sources/|Sources/|' | cut -c1-80)"
+          exit $rc
