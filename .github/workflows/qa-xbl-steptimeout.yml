@@ -6,15 +6,8 @@ jobs:
     runs-on: xenobox-macos-latest
     steps:
       - shell: bash
-        run: echo "t0=$(date +%s)" >> $GITHUB_ENV
-      - id: slow
-        continue-on-error: true
+        run: echo "STO sum step will time out at 1 minute"
+      - shell: bash
         timeout-minutes: 1
-        shell: bash
-        run: sleep 90; echo never
-      - if: always()
-        shell: bash
-        env:
-          O: ${{ steps.slow.outcome }}
-          C: ${{ steps.slow.conclusion }}
-        run: echo "ST sum outcome=$O conclusion=$C after=$(( $(date +%s) - t0 ))s"
+        run: |
+          for i in $(seq 1 12); do echo "alive $i"; sleep 10; done
