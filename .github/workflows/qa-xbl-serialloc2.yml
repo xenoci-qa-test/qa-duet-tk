@@ -1,0 +1,39 @@
+name: qa-xbl-serialloc2
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          rm -f "$d"/.qa-slc-* "$d"/.qa-sl2-*
+          touch "$d/.qa-sl2-j1-$GITHUB_RUN_ID"
+          echo "SL2 sum j1 seen=$(ls -a "$d" | grep qa-sl2 | sed 's/.qa-sl2-//;s/-.*//' | tr '\n' ,)"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          touch "$d/.qa-sl2-j2-$GITHUB_RUN_ID"
+          echo "SL2 sum j2 seen=$(ls -a "$d" | grep qa-sl2 | sed 's/.qa-sl2-//;s/-.*//' | tr '\n' ,)"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          touch "$d/.qa-sl2-j3-$GITHUB_RUN_ID"
+          echo "SL2 sum j3 seen=$(ls -a "$d" | grep qa-sl2 | sed 's/.qa-sl2-//;s/-.*//' | tr '\n' ,)"
+  j4:
+    needs: j3
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          echo "SL2 sum j4 seen=$(ls -a "$d" | grep qa-sl2 | sed 's/.qa-sl2-//;s/-.*//' | tr '\n' ,)"
+          rm -f "$d"/.qa-sl2-*
