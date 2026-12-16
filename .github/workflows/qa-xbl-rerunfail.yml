@@ -1,0 +1,38 @@
+name: qa-xbl-rerunfail
+on: workflow_dispatch
+jobs:
+  ok:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=attempt=$GITHUB_RUN_ATTEMPT runner=${RUNNER_NAME: -6}" >> "$GITHUB_OUTPUT"
+  flaky:
+    needs: ok
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mnt=0; [ -d "$HOME/.xenoci-disk/home" ] && mnt=1
+          seen=$(ls -A "$HOME/.xenoci-disk/home" 2>/dev/null | grep -c '^\.qa-rr-')
+          touch "$HOME/.xenoci-disk/home/.qa-rr-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" 2>/dev/null
+          echo "r=attempt=$GITHUB_RUN_ATTEMPT mnt=$mnt seen=$seen runner=${RUNNER_NAME: -6}" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then echo "fail on purpose"; exit 1; fi
+          rm -f "$HOME/.xenoci-disk/home"/.qa-rr-* 2>/dev/null
+          exit 0
+  report:
+    needs: [ok, flaky]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "RR sum ok[${{ needs.ok.outputs.r }}] flaky[${{ needs.flaky.result }} ${{ needs.flaky.outputs.r }}] report_attempt=$GITHUB_RUN_ATTEMPT"
