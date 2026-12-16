@@ -1,0 +1,31 @@
+name: qa-xbl-concwrite
+on:
+  workflow_dispatch:
+jobs:
+  w:
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then mnt=1; touch "$d/.qa-cw-${{ matrix.n }}-$GITHUB_RUN_ID"; else mnt=0; fi
+          sleep 20
+          echo "CW sum ${{ matrix.n }} mnt=$mnt"
+  check:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then mnt=1; else mnt=0; fi
+          one=0; two=0
+          [ -e "$d/.qa-cw-one-$GITHUB_RUN_ID" ] && one=1
+          [ -e "$d/.qa-cw-two-$GITHUB_RUN_ID" ] && two=1
+          rm -f "$d"/.qa-cw-* 2>/dev/null
+          echo "CW sum check mnt=$mnt one_kept=$one two_kept=$two"
