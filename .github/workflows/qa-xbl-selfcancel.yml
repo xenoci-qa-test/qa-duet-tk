@@ -1,26 +1,35 @@
 name: qa-xbl-selfcancel
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   actions: write
   contents: read
 jobs:
-  a:
+  work:
     runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - shell: bash
+      - id: p
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e +o pipefail
+          echo "r=started=y" >> "$GITHUB_OUTPUT"
           sleep 20
-          echo "SC4 a cancel at $(date +%s)"
-          gh run cancel ${{ github.run_id }} -R ${{ github.repository }}; echo "SC4 a rc=$?"
-          sleep 60
-  b:
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel")
+          echo "r=started=y cancel_http=$code" >> "$GITHUB_OUTPUT"
+          i=0
+          while [ $i -lt 24 ]; do i=$((i+1)); echo "alive $i"; sleep 5; done
+          echo "r=started=y cancel_http=$code survived=y" >> "$GITHUB_OUTPUT"
+  report:
+    needs: work
+    if: always()
     runs-on: xenobox-macos-latest
     steps:
       - shell: bash
         run: |
-          echo "SC4 b start $(date +%s)"
-          for i in $(seq 1 12); do sleep 10; echo "SC4 b tick $i $(date +%s)"; done
+          echo "SC sum work[${{ needs.work.result }} ${{ needs.work.outputs.r }}]"
