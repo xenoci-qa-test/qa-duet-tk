@@ -1,0 +1,32 @@
+name: qa-xbl-alamofire
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - name: clone and build
+        id: b
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          s=$(date +%s)
+          git clone -q https://github.com/Alamofire/Alamofire.git af; crc=$?
+          c=$(( $(date +%s) - s ))
+          cd af
+          commits=$(git rev-list --count HEAD 2>/dev/null)
+          size=$(du -sm . | cut -f1)
+          s=$(date +%s)
+          xcodebuild build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1; rc=$?
+          b=$(( $(date +%s) - s ))
+          sc=$(grep -c 'SwiftCompile' /tmp/b.log)
+          err=$(grep -m1 -E 'error:' /tmp/b.log | cut -c1-120)
+          echo "r=clone_rc=$crc clone_s=$c commits=$commits mb=$size build_rc=$rc build_s=$b swiftcompile=$sc err=${err:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "AF sum ${{ needs.t.outputs.r }}"
