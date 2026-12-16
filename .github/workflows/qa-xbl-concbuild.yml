@@ -1,0 +1,37 @@
+name: qa-xbl-concbuild
+on: workflow_dispatch
+jobs:
+  b:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      one: ${{ steps.p.outputs.one }}
+      two: ${{ steps.p.outputs.two }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          st=$(date -u +%H:%M:%S)
+          m=0; [ -d "$HOME/.xenoci-disk" ] && m=1
+          dd=$(ls -d "$HOME/Library/Developer/Xcode/DerivedData/Hello-"* 2>/dev/null | wc -l | tr -d ' ')
+          s=$(date +%s)
+          xcodebuild build -scheme Hello -destination 'generic/platform=macOS' > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c '^SwiftCompile' /tmp/b.log)
+          lk=$(grep -ci 'locked\|database is locked' /tmp/b.log)
+          echo "${{ matrix.n }}=st${st}_mnt${m}_dd${dd}_rc${rc}_t${t}_c${c}_lk${lk}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "CB2 sum b=${{ needs.b.result }} one=${{ needs.b.outputs.one }} two=${{ needs.b.outputs.two }}"
