@@ -1,0 +1,34 @@
+name: qa-xbl-partestfail2
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: partest
+        id: b
+        run: |
+          set +e +o pipefail
+          cat > Tests/HelloTests/PT2FailTests.swift <<'EOF'
+          import XCTest
+          final class PT2FailTests: XCTestCase {
+              func testPT2Bad() { XCTAssertEqual(1, 2, "pt2fail on purpose") }
+          }
+          EOF
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled YES -parallel-testing-worker-count 2 > /tmp/t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          ts=$(grep -n 'Testing started' /tmp/t.log | head -1 | cut -d: -f1)
+          lines=$(wc -l < /tmp/t.log | tr -d ' ')
+          obs=$(grep 'IDETestOperationsObserverDebug: [0-9.]* elapsed' /tmp/t.log | sed 's/.*Debug: //' | cut -c1-50 | tr '\n' ';')
+          gaps=$(grep -oE '^[0-9-]+ [0-9:.]+' /tmp/t.log | sed -n '1p;$p' | tr '\n' ' ')
+          echo "r=rc=$rc secs=$e lines=$lines testing_started_line=$ts obs=${obs:-none} first_last_ts=${gaps:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "PF2 sum ${{ needs.t.outputs.r }}"
