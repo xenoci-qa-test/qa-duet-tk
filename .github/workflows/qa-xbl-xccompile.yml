@@ -1,0 +1,14 @@
+name: qa-xbl-xccompile
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          p=/tmp/xc1; rm -rf $p; mkdir -p $p/Sources/XC; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "XC", products: [.library(name: "XC", targets: ["XC"])], targets: [.target(name: "XC")])' > Package.swift
+          printf '%s\n' 'public func bad() -> Int { return "not a number" }' > Sources/XC/XC.swift
+          echo "XC sum building"
+          xcodebuild build -scheme XC -destination 'platform=macOS'
