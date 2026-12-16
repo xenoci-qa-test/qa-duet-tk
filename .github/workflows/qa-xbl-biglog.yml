@@ -1,15 +1,24 @@
 name: qa-xbl-biglog
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
-  l:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: flood
+        run: |
+          s=$(date +%s)
+          python3 -c "
+          import sys
+          for i in range(500000):
+              sys.stdout.write('QA_BIGLOG line %07d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n' % i)
+          "
+          echo "QA_BIGLOG done in $(( $(date +%s) - s ))s"
+          echo "QA_BIGLOG_FINAL_ERROR this is the real failure"
+          exit 9
+  report:
+    needs: t
+    if: always()
     runs-on: xenobox-macos-latest
     steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          t0=$(date +%s)
-          for i in $(seq 1 200000); do echo "BL line $i padding-padding-padding-padding"; done
-          t1=$(date +%s)
-          head -c 200000 /dev/zero | tr '\0' 'x'; echo
-          echo "BL sum lines=200000 s=$((t1-t0)) longline=200000"
+      - run: echo "BL sum result=${{ needs.t.result }}"
