@@ -1,0 +1,36 @@
+name: qa-xbl-serialloc
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"; [ -d "$d" ] && touch "$d/.qa-slc-j1-$GITHUB_RUN_ID"
+          echo "SLC sum j1 seen=$(ls -a "$d" 2>/dev/null | grep -o "qa-slc-j[0-9]-$GITHUB_RUN_ID" | cut -c8-9 | tr '\n' ',')"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"; [ -d "$d" ] && touch "$d/.qa-slc-j2-$GITHUB_RUN_ID"
+          echo "SLC sum j2 seen=$(ls -a "$d" 2>/dev/null | grep -o "qa-slc-j[0-9]-$GITHUB_RUN_ID" | cut -c8-9 | tr '\n' ',')"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"; [ -d "$d" ] && touch "$d/.qa-slc-j3-$GITHUB_RUN_ID"
+          echo "SLC sum j3 seen=$(ls -a "$d" 2>/dev/null | grep -o "qa-slc-j[0-9]-$GITHUB_RUN_ID" | cut -c8-9 | tr '\n' ',')"
+  j4:
+    needs: j3
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          d="$HOME/.xenoci-disk/home"
+          echo "SLC sum j4 seen=$(ls -a "$d" 2>/dev/null | grep -o "qa-slc-j[0-9]-$GITHUB_RUN_ID" | cut -c8-9 | tr '\n' ',')"
+          rm -f "$d"/.qa-slc-* 2>/dev/null
