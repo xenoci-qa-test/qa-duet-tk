@@ -1,0 +1,27 @@
+name: qa-xbl-cancelclean
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    outputs:
+      clean: ${{ steps.c.outputs.clean }}
+      always: ${{ steps.a.outputs.always }}
+    steps:
+      - name: long work
+        run: |
+          for i in $(seq 1 150); do sleep 1; echo "alive $i"; done
+      - name: cleanup on cancel
+        id: c
+        if: cancelled()
+        run: echo "clean=ran_at_$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+      - name: always step
+        id: a
+        if: always()
+        run: echo "always=ran_at_$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "CC3 sum result=${{ needs.t.result }} clean=${{ needs.t.outputs.clean }} always=${{ needs.t.outputs.always }}"
