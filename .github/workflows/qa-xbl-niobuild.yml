@@ -1,0 +1,61 @@
+name: qa-xbl-niobuild
+on: workflow_dispatch
+jobs:
+  cold:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          rm -f "$h"/.qa-ro-* 2>/dev/null
+          d="$RUNNER_TEMP/qa-nio-only"
+          rm -rf "$d"
+          s=$(date +%s)
+          git clone -q --depth 1 https://github.com/apple/swift-nio.git "$d"
+          c=$(( $(date +%s) - s ))
+          cd "$d"
+          pre=n; [ -e .build ] && pre=y
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          b=$(( $(date +%s) - s ))
+          lk=n; [ -L .build ] && lk=y
+          sz=$(du -sh .build/ 2>/dev/null | awk '{print $1}')
+          echo "r=mnt${m}_clone${c}s_pre${pre}_link${lk}_rc${rc}_build${b}s_size${sz}" >> "$GITHUB_OUTPUT"
+          tail -n 3 /tmp/b.log
+  warm:
+    needs: cold
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          d="$RUNNER_TEMP/qa-nio-only"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-nio.git "$d"
+          cd "$d"
+          pre=n; [ -e .build ] && pre=y
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          b=$(( $(date +%s) - s ))
+          echo "r=mnt${m}_pre${pre}_rc${rc}_build${b}s" >> "$GITHUB_OUTPUT"
+          tail -n 3 /tmp/b.log
+  report:
+    needs: [cold, warm]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "NIO sum cold=${{ needs.cold.result }} ${{ needs.cold.outputs.r }} warm=${{ needs.warm.result }} ${{ needs.warm.outputs.r }}"
