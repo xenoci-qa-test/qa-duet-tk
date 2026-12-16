@@ -1,0 +1,40 @@
+name: qa-xbl-serialgap2
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          rm -f "$d"/.qa-sl2-* "$d"/.qa-sg-*
+          touch "$d/.qa-sg-j1-$GITHUB_RUN_ID"
+          echo "SG sum j1 seen=$(ls -a "$d" | grep qa-sg | sed 's/.qa-sg-//;s/-.*//' | tr '\n' ,)"
+  gap1:
+    needs: j1
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 90
+  j2:
+    needs: gap1
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          touch "$d/.qa-sg-j2-$GITHUB_RUN_ID"
+          echo "SG sum j2 seen=$(ls -a "$d" | grep qa-sg | sed 's/.qa-sg-//;s/-.*//' | tr '\n' ,)"
+  gap2:
+    needs: j2
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 90
+  j3:
+    needs: gap2
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          echo "SG sum j3 seen=$(ls -a "$d" | grep qa-sg | sed 's/.qa-sg-//;s/-.*//' | tr '\n' ,)"
+          rm -f "$d"/.qa-sg-*
