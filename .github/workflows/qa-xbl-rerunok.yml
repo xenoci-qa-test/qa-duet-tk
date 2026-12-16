@@ -1,19 +1,28 @@
 name: qa-xbl-rerunok
 on: workflow_dispatch
 jobs:
-  t:
+  ok:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - name: mark on success
+      - id: p
         run: |
           set +e +o pipefail
-          d="$HOME/.xenoci-disk/home"
-          mnt=0; [ -d "$d" ] && mnt=1
-          seen=$(ls -a "$d" 2>/dev/null | grep '^\.qa-rok-' | tr '\n' ',')
-          if [ "${{ github.run_attempt }}" = "1" ]; then
-            touch "$d/.qa-rok-$GITHUB_RUN_ID" 2>/dev/null
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          prev=$(ls "$h"/.qa-ro-${GITHUB_RUN_ID}-* 2>/dev/null | wc -l | tr -d ' ')
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+            rm -f "$h"/.qa-ro-* 2>/dev/null
           else
-            rm -f "$d"/.qa-rok-*
+            touch "$h/.qa-ro-${GITHUB_RUN_ID}-a1" 2>/dev/null
           fi
-          echo "ROK sum attempt=${{ github.run_attempt }} runner=$RUNNER_NAME mnt=$mnt seen=${seen:-none}"
+          echo "r=att${GITHUB_RUN_ATTEMPT}_mnt${m}_prev${prev}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: ok
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "RO sum ok=${{ needs.ok.result }} r=${{ needs.ok.outputs.r }} attempt=${{ github.run_attempt }}"
