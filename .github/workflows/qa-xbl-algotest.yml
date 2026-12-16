@@ -1,0 +1,34 @@
+name: qa-xbl-algotest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 25
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - name: sims and swift test
+        id: b
+        run: |
+          set +e +o pipefail
+          sims=$(xcrun simctl list devices available | grep -c '(')
+          p18=$(xcrun simctl list devices available | grep -c 'iPhone 18 Pro (')
+          i17=$(xcrun simctl list devices available | grep -c 'iPhone 17 (')
+          cd "$RUNNER_TEMP"
+          s=$(date +%s)
+          git clone -q https://github.com/apple/swift-algorithms.git sa; crc=$?
+          c=$(( $(date +%s) - s ))
+          cd sa
+          s=$(date +%s)
+          swift test --parallel > /tmp/t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          exe=$(grep -oE 'Executed [0-9]+ tests?, with [0-9]+ failures?' /tmp/t.log | tail -1)
+          pass=$(grep -ciE 'passed' /tmp/t.log)
+          fail=$(grep -ciE ' failed' /tmp/t.log)
+          echo "r=sims=$sims p18pro=$p18 i17=$i17 clone_rc=$crc clone_s=$c test_rc=$rc test_s=$e exe=${exe:-none} passlines=$pass faillines=$fail" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "AT sum ${{ needs.t.outputs.r }}"
