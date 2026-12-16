@@ -1,0 +1,29 @@
+name: qa-xbl-forkmark
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then mnt=1; touch "$d/.qa-fm-$GITHUB_RUN_ID"; else mnt=0; fi
+          n=0
+          for i in $(seq 1 950); do (sleep 30 &) 2>/dev/null && n=$((n+1)) || break; done
+          echo "FM sum a mnt=$mnt started=$n"
+  b:
+    needs: a
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then mnt=1; else mnt=0; fi
+          seen=0; [ -e "$d/.qa-fm-$GITHUB_RUN_ID" ] && seen=1
+          rm -f "$d"/.qa-fm-* 2>/dev/null
+          echo "FM sum b mnt=$mnt a_result=${{ needs.a.result }} marker_seen=$seen"
