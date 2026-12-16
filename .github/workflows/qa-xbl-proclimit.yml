@@ -1,0 +1,14 @@
+name: qa-xbl-proclimit
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          all=$(ps -A -o pid= | wc -l | tr -d ' ')
+          mine=$(ps -U "$(id -un)" -o pid= | wc -l | tr -d ' ')
+          top=$(ps -A -o comm= | awk -F/ '{print $NF}' | sort | uniq -c | sort -rn | head -5 | awk '{printf "%s:%s,", $2, $1}')
+          echo "PL sum ulimit_u=$(ulimit -u) maxproc=$(sysctl -n kern.maxproc) perUid=$(sysctl -n kern.maxprocperuid) procs_all=$all procs_mine=$mine top=$top"
