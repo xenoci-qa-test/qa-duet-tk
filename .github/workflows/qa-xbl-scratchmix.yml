@@ -1,0 +1,35 @@
+name: qa-xbl-scratchmix
+on: workflow_dispatch
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/apple/swift-argument-parser.git sc
+          cd sc
+          ln=0; [ -L .build ] && ln=1
+          pre=$(ls -R .build/ 2>/dev/null | grep -ci 'collections')
+          s=$(date +%s)
+          swift build -c debug > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          post=$(ls -R .build/ 2>/dev/null | grep -ci 'collections')
+          ap=$(ls -R .build/ 2>/dev/null | grep -ci 'argumentparser')
+          sz=$(du -sk .build/ 2>/dev/null | cut -f1)
+          tail -n 3 /tmp/b.log
+          echo "r=link${ln}_coll_before${pre}_rc${rc}_t${t}_coll_after${post}_ap${ap}_kb${sz}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "SM2 sum b=${{ needs.b.result }}/${{ needs.b.outputs.r }}"
