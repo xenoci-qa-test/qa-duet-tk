@@ -1,0 +1,15 @@
+name: qa-xbl-testcrash
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          p=/tmp/tc1; rm -rf $p; mkdir -p $p/Sources/TC $p/Tests/TCTests; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "TC", targets: [.target(name: "TC"), .testTarget(name: "TCTests", dependencies: ["TC"])])' > Package.swift
+          printf '%s\n' 'public func pick(_ s: String) -> Int { Int(s)! }' > Sources/TC/TC.swift
+          printf '%s\n' 'import XCTest' '@testable import TC' 'final class TCTests: XCTestCase {' '  func testCrash() { XCTAssertEqual(pick("abc"), 1) }' '}' > Tests/TCTests/TCTests.swift
+          echo "TC sum testing"
+          swift test
