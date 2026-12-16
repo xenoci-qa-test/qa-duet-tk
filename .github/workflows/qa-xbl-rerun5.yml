@@ -1,0 +1,18 @@
+name: qa-xbl-rerun5
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          a=$GITHUB_RUN_ATTEMPT; d=$HOME/.xenoci-disk/home
+          m=$(mount | grep -c xenoci-disk)
+          seen=$(ls -a $d 2>/dev/null | grep -c "^.qa-rr-$GITHUB_RUN_ID-")
+          [ "$m" -ge 1 ] && touch "$d/.qa-rr-$GITHUB_RUN_ID-$a"
+          if [ "$a" -ge 2 ]; then rm -f $d/.qa-rr-* ; fi
+          left=$(ls -a $d 2>/dev/null | grep -c '^.qa-rr-')
+          echo "RR5 sum attempt=$a mnt=$m seen_prev=$seen left=$left runner=$RUNNER_NAME"
+          [ "$a" -ge 2 ] || exit 1
