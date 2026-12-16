@@ -1,0 +1,33 @@
+name: qa-xbl-alamofire3
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - name: two cached builds
+        id: b
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/Alamofire/Alamofire.git af
+          cd af
+          out=""
+          for i in 1 2; do
+            rm -rf "$RUNNER_TEMP/dd$i"
+            s=$(date +%s)
+            xcodebuild build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd$i" CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES > /tmp/b$i.log 2>&1; rc=$?
+            e=$(( $(date +%s) - s ))
+            sc=$(grep -c 'SwiftCompile' /tmp/b$i.log)
+            hit=$(grep -ciE 'cache hit|replay' /tmp/b$i.log)
+            out="$out b$i:rc=$rc,s=$e,sc=$sc,hitlines=$hit"
+          done
+          echo "r=$out" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "AF3 sum ${{ needs.t.outputs.r }}"
