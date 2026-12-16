@@ -1,0 +1,34 @@
+name: qa-xbl-maxpar1
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  t:
+    strategy:
+      max-parallel: 1
+      matrix:
+        leg: [one, two, three]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: sleep 20
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const r = await github.rest.actions.listJobsForWorkflowRun({owner: context.repo.owner, repo: context.repo.repo, run_id: context.runId});
+            const legs = r.data.jobs.filter(j => j.name.startsWith('t ')).sort((a, b) => a.started_at.localeCompare(b.started_at));
+            const out = [];
+            let prevEnd = null;
+            for (const j of legs) {
+              const st = new Date(j.started_at), en = new Date(j.completed_at), cr = new Date(j.created_at);
+              const gap = prevEnd ? Math.round((st - prevEnd) / 1000) : 'na';
+              out.push(`${j.name.replace('t ', '')}:wait=${Math.round((st - cr) / 1000)} run=${Math.round((en - st) / 1000)} gap=${gap}`);
+              prevEnd = en;
+            }
+            console.log('MP1 sum ' + out.join(' | '));
