@@ -1,0 +1,12 @@
+name: qa-xbl-badref
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: echo "BR sum checking out a missing ref"
+      - uses: actions/checkout@v4
+        with:
+          ref: no-such-branch-qa-br
