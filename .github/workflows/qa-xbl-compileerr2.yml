@@ -1,0 +1,14 @@
+name: qa-xbl-compileerr2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          p=/tmp/ce2; rm -rf $p; mkdir -p $p/Sources/CE; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "CE", targets: [.executableTarget(name: "CE")])' > Package.swift
+          printf '%s\n' 'let x: Int = "not a number"' 'print(x)' > Sources/CE/main.swift
+          echo "CE2 sum building"
+          swift build
