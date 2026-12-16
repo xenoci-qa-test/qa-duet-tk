@@ -1,0 +1,43 @@
+name: qa-xbl-niosplit
+on: workflow_dispatch
+jobs:
+  split:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          sc="$HOME/Library/Caches/org.swift.swiftpm"
+          c0=$(du -sm "$sc/" 2>/dev/null | awk '{print $1}')
+          sl=n; [ -L "$sc" ] && sl=y
+          d="$RUNNER_TEMP/qa-nio-only"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-nio.git "$d"
+          cd "$d"
+          s=$(date +%s)
+          swift package resolve > /tmp/r.log 2>&1
+          rr=$?
+          rs=$(( $(date +%s) - s ))
+          fetch=$(grep -ci "fetching" /tmp/r.log)
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          br=$?
+          bs=$(( $(date +%s) - s ))
+          c1=$(du -sm "$sc/" 2>/dev/null | awk '{print $1}')
+          tgt=$(readlink .build)
+          rm -rf "$tgt" .build 2>/dev/null
+          gone=n; [ -e "$tgt" ] || gone=y
+          echo "r=mnt${m}_spmlink${sl}_cache${c0}to${c1}MB_resolve${rs}s_rc${rr}_fetch${fetch}_build${bs}s_rc${br}_wiped${gone}" >> "$GITHUB_OUTPUT"
+          head -n 5 /tmp/r.log
+  report:
+    needs: split
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "NS sum split=${{ needs.split.result }} ${{ needs.split.outputs.r }}"
