@@ -1,0 +1,51 @@
+name: qa-xbl-concwin
+on: workflow_dispatch
+jobs:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      one: ${{ steps.p.outputs.one }}
+      two: ${{ steps.p.outputs.two }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          touch "$h/.qa-cw-${GITHUB_RUN_ID}-${{ matrix.n }}" 2>/dev/null
+          if [ "${{ matrix.n }}" = "one" ]; then sleep 20; else sleep 35; fi
+          en=$(date -u +%H:%M:%S)
+          echo "${{ matrix.n }}=mnt${m}_en${en}" >> "$GITHUB_OUTPUT"
+  after:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          o=0; t=0
+          [ -e "$h/.qa-cw-${GITHUB_RUN_ID}-one" ] && o=1
+          [ -e "$h/.qa-cw-${GITHUB_RUN_ID}-two" ] && t=1
+          rm -f "$h/.qa-cw-"* 2>/dev/null
+          echo "r=mnt${m}_seeone${o}_seetwo${t}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [w, after]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "CW sum one=${{ needs.w.outputs.one }} two=${{ needs.w.outputs.two }} after=${{ needs.after.outputs.r }}"
