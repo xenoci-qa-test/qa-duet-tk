@@ -1,0 +1,51 @@
+name: qa-xbl-cxlbuild
+on: workflow_dispatch
+jobs:
+  cut:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          sd="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          n0=$(ls "$sd" 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=before${n0}" >> "$GITHUB_OUTPUT"
+          d="$RUNNER_TEMP/qa-nio-cxl"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-nio.git "$d"
+          cd "$d"
+          echo "building slowly"
+          swift build -j 1 > /tmp/b.log 2>&1
+          echo "build ended rc=$?"
+  after:
+    needs: cut
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          sd="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
+          n1=$(ls "$sd" 2>/dev/null | wc -l | tr -d ' ')
+          fresh=0; big=0
+          for x in $(find "$sd" -mindepth 1 -maxdepth 1 -type d -mmin -10 2>/dev/null); do
+            fresh=$((fresh+1))
+            if ls "$x" 2>/dev/null | grep -q . && find "$x" -name 'NIOCore*' 2>/dev/null | grep -q .; then
+              big=$((big+1)); rm -rf "$x"
+            fi
+          done
+          echo "r=mnt${m}_now${n1}_fresh${fresh}_nio${big}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [cut, after]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "CX sum cut=${{ needs.cut.result }} ${{ needs.cut.outputs.r }} after=${{ needs.after.outputs.r }}"
