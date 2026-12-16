@@ -1,0 +1,33 @@
+name: qa-xbl-xc66dest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          out=""
+          for x in 26.6 27.2; do
+            export DEVELOPER_DIR=/Applications/Xcode_$x.app/Contents/Developer
+            rt=$(xcrun simctl list runtimes 2>&1 | grep -c '^iOS')
+            rtu=$(xcrun simctl list runtimes 2>&1 | grep '^iOS' | grep -ci 'unavailable')
+            s=$(date +%s)
+            perl -e 'alarm 120; exec @ARGV' xcodebuild -showdestinations -scheme Hello > /tmp/d$x.log 2>&1; drc=$?
+            ds=$(( $(date +%s) - s ))
+            sim=$(grep -c 'platform:iOS Simulator, id:[0-9A-F]' /tmp/d$x.log)
+            i17=$(grep 'platform:iOS Simulator, id:[0-9A-F]' /tmp/d$x.log | grep -c 'name:iPhone 17 }')
+            inel=$(grep -ci 'ineligible' /tmp/d$x.log)
+            out="$out x$x[rt=$rt unavail=$rtu drc=$drc ds=$ds sims=$sim iphone17=$i17 ineligible=$inel]"
+          done
+          echo "r=$out" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XD6 sum ${{ needs.t.outputs.r }}"
