@@ -1,0 +1,60 @@
+name: qa-xbl-ssconc
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          rm -rf /tmp/qa-ss
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax.git /tmp/qa-ss
+          cd /tmp/qa-ss
+          st=$(date -u +%H:%M:%S)
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) comp=$(grep -c 'Compiling' /tmp/b.log) st=$st end=$(date -u +%H:%M:%S) err=$(grep -m1 'error:' /tmp/b.log | cut -c1-80 | tr -d '"')" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          rm -rf /tmp/qa-ss
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax.git /tmp/qa-ss
+          cd /tmp/qa-ss
+          f=$(find Sources/SwiftSyntax -name '*.swift' | head -1)
+          printf '\npublic func qaConc%s() -> Int { 7 }\n' "$GITHUB_RUN_ID" >> "$f"
+          st=$(date -u +%H:%M:%S)
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) comp=$(grep -c 'Compiling' /tmp/b.log) st=$st end=$(date -u +%H:%M:%S) err=$(grep -m1 'error:' /tmp/b.log | cut -c1-80 | tr -d '"')" >> "$GITHUB_OUTPUT"
+  c:
+    needs: [a, b]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          rm -rf /tmp/qa-ss
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax.git /tmp/qa-ss
+          cd /tmp/qa-ss
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) comp=$(grep -c 'Compiling' /tmp/b.log) err=$(grep -m1 'error:' /tmp/b.log | cut -c1-80 | tr -d '"')" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "SSX sum a[${{ needs.a.outputs.r }}] b[${{ needs.b.outputs.r }}] c[${{ needs.c.outputs.r }}]"
