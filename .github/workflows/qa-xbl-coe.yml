@@ -1,0 +1,27 @@
+name: qa-xbl-coe
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      o: ${{ steps.soft.outcome }}
+      c: ${{ steps.soft.conclusion }}
+    steps:
+      - id: soft
+        continue-on-error: true
+        run: |
+          echo "soft step fails on purpose"
+          exit 3
+      - id: mid
+        run: echo "mid ran"
+      - id: hard
+        run: |
+          echo "QA_HARD_FAIL marker line"
+          exit 7
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "COE sum result=${{ needs.t.result }} soft_outcome=${{ needs.t.outputs.o }} soft_conclusion=${{ needs.t.outputs.c }}"
