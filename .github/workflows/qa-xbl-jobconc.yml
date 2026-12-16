@@ -1,0 +1,38 @@
+name: qa-xbl-jobconc
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-jobconc-${{ github.run_id }}
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          st=$(date -u +%H:%M:%S)
+          sleep 60
+          echo "r=start=$st end=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-jobconc-${{ github.run_id }}
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          st=$(date -u +%H:%M:%S)
+          i16=$(xcrun simctl list devices available | grep -c 'iPhone 16')
+          sleep 20
+          echo "r=start=$st end=$(date -u +%H:%M:%S) iphone16=$i16" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "JC sum a[${{ needs.a.result }} ${{ needs.a.outputs.r }}] b[${{ needs.b.result }} ${{ needs.b.outputs.r }}]"
