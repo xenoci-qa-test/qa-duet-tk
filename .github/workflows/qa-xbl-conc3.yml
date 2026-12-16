@@ -1,0 +1,29 @@
+name: qa-xbl-conc3
+on: workflow_dispatch
+jobs:
+  w:
+    strategy:
+      matrix:
+        n: [a, b, c]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
+          st=$(date -u +%H%M%S)
+          sleep 40
+          en=$(date -u +%H%M%S)
+          echo "${{ matrix.n }}=mnt${m}_s${st}_e${en}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "C3 sum w=${{ needs.w.result }} a=${{ needs.w.outputs.a }} b=${{ needs.w.outputs.b }} c=${{ needs.w.outputs.c }}"
