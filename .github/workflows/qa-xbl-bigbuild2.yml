@@ -1,0 +1,21 @@
+name: qa-xbl-bigbuild2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          pre=$(ls -d $HOME/.xenoci-disk/home/swiftpm-scratch/f89ad4a2* 2>/dev/null | wc -l | tr -d ' ')
+          cd /tmp; rm -rf sc
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc; cd sc
+          s=$(date +%s)
+          swift build -c release > /tmp/bb.log 2>&1; rc=$?
+          bt=$(( $(date +%s) - s ))
+          cmp=$(grep -c 'Compiling' /tmp/bb.log)
+          lk=$(readlink .build | sed 's|.*/swiftpm-scratch/||')
+          echo "BB2 sum pre=$pre build_rc=$rc ${bt}s compiling=$cmp link=$lk mnt=$(mount | grep -c xenoci-disk)"
+          exit $rc
