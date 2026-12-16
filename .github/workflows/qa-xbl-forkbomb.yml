@@ -1,0 +1,17 @@
+name: qa-xbl-forkbomb
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          n=0
+          for i in $(seq 1 950); do
+            (sleep 30 &) 2>/dev/null && n=$((n+1)) || break
+          done
+          mine=$(ps -U "$(id -un)" -o pid= 2>/dev/null | wc -l | tr -d ' ')
+          echo "FB sum started=$n procs_mine=$mine"
