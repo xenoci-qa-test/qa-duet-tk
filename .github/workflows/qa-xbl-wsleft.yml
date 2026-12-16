@@ -1,0 +1,53 @@
+name: qa-xbl-wsleft
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: pre
+        shell: bash
+        run: |
+          set +e +o pipefail
+          n=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
+          m=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | grep -c '^qa-ws-')
+          echo "pre=n=$n mk=$m" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo hi > "$GITHUB_WORKSPACE/qa-ws-$GITHUB_RUN_ID"
+          real=$(cd "$GITHUB_WORKSPACE" && pwd -P)
+          sd=n; case "$real" in *xenoci-disk*) sd=y;; esac
+          echo "r=${{ steps.pre.outputs.pre }} ws_disk=$sd wrote=y" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: pre
+        shell: bash
+        run: |
+          set +e +o pipefail
+          b=n; [ -e "$GITHUB_WORKSPACE/qa-ws-$GITHUB_RUN_ID" ] && b=y
+          m=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | grep -c '^qa-ws-')
+          echo "pre=before_checkout=$b mk=$m" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          a=n; [ -e "$GITHUB_WORKSPACE/qa-ws-$GITHUB_RUN_ID" ] && a=y
+          rm -f "$GITHUB_WORKSPACE"/qa-ws-* 2>/dev/null
+          echo "r=${{ steps.pre.outputs.pre }} after_checkout=$a" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "WS sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}]"
