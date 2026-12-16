@@ -1,0 +1,14 @@
+name: qa-xbl-simleft
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          id=$(xcrun simctl list devices available | grep -m1 'iPhone 17 (' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" >/dev/null 2>&1
+          mine=$(ps -U "$(id -un)" -o pid= | wc -l | tr -d ' ')
+          echo "SL2 sum booted=${id:0:8} procs_mine=$mine left_running=1 end=$(date -u +%H:%M:%S)"
