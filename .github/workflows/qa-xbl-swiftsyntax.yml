@@ -1,0 +1,34 @@
+name: qa-xbl-swiftsyntax
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          s=$(date +%s)
+          git clone -q https://github.com/swiftlang/swift-syntax.git ss; crc=$?
+          c=$(( $(date +%s) - s ))
+          sz=$(du -sm ss | cut -f1)
+          n=$(git -C ss rev-list --count HEAD)
+          cd ss
+          s=$(date +%s)
+          swift build > /tmp/b1.log 2>&1; b1rc=$?
+          b1=$(( $(date +%s) - s ))
+          s=$(date +%s)
+          swift build > /tmp/b2.log 2>&1; b2rc=$?
+          b2=$(( $(date +%s) - s ))
+          lnk=$(test -L .build && echo link || echo dir)
+          cpu=$(sysctl -n hw.ncpu)
+          echo "r=clone_rc=$crc clone_s=$c mb=$sz commits=$n build1_rc=$b1rc build1_s=$b1 build2_rc=$b2rc build2_s=$b2 build=$lnk cpu=$cpu" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "SX sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
