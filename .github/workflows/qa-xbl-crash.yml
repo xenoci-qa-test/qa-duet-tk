@@ -1,0 +1,13 @@
+name: qa-xbl-crash
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          p=/tmp/cr1; rm -rf $p; mkdir -p $p/Sources/CR; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "CR", targets: [.executableTarget(name: "CR")])' > Package.swift
+          printf '%s\n' 'func pick(_ s: String) -> Int { Int(s)! }' 'print("CR sum about to crash")' 'print(pick("abc"))' > Sources/CR/main.swift
+          swift run CR
