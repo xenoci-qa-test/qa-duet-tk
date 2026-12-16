@@ -1,0 +1,38 @@
+name: qa-xbl-jobcancel
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-jobcancel-${{ github.run_id }}
+      cancel-in-progress: true
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          echo "r=start=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+          sleep 90
+  b:
+    runs-on: xenobox-macos-latest
+    concurrency:
+      group: qa-jobcancel-${{ github.run_id }}
+      cancel-in-progress: true
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          st=$(date -u +%H:%M:%S)
+          sleep 10
+          echo "r=start=$st end=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "JX sum a[${{ needs.a.result }} ${{ needs.a.outputs.r }}] b[${{ needs.b.result }} ${{ needs.b.outputs.r }}] now=$(date -u +%H:%M:%S)"
