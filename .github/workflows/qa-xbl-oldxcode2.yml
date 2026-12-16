@@ -1,0 +1,36 @@
+name: qa-xbl-oldxcode2
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        x: ["26.6", "default"]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      x266: ${{ steps.b.outputs.x266 }}
+      xdefault: ${{ steps.b.outputs.xdefault }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          if [ "${{ matrix.x }}" = "26.6" ]; then export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer; fi
+          v=$(xcodebuild -version | head -1)
+          udid=$(xcrun simctl list devices available | grep -A20 -- '-- iOS 26.5 --' | grep 'iPhone 17 (' | head -1 | grep -oE '[0-9A-F-]{36}')
+          s=$(date +%s)
+          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b > /dev/null 2>&1; brc=$?
+          b=$(( $(date +%s) - s ))
+          s=$(date +%s)
+          perl -e 'alarm 240; exec @ARGV' xcodebuild test -scheme Hello -destination "id=$udid" > /tmp/i.log 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          hung=$(grep -c 'hung before establishing' /tmp/i.log)
+          ok=$(grep -c 'TEST SUCCEEDED' /tmp/i.log)
+          echo "x${{ matrix.x == '26.6' && '266' || 'default' }}=ver=$v udid=${udid:0:8} boot_rc=$brc boot_s=$b test_rc=$rc test_s=$t hung=$hung ok=$ok" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "OX2 sum a[${{ needs.t.outputs.x266 }}] b[${{ needs.t.outputs.xdefault }}]"
