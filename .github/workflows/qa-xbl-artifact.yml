@@ -1,43 +1,38 @@
 name: qa-xbl-artifact
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
   up:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
     outputs:
-      h: ${{ steps.m.outputs.h }}
-      t: ${{ steps.m.outputs.t }}
+      r: ${{ steps.m.outputs.r }}
     steps:
       - id: m
-        shell: bash
         run: |
           set +e +o pipefail
-          mkdir -p /tmp/ar; head -c 5242880 /dev/urandom > /tmp/ar/blob.bin
-          echo "h=$(shasum -a 256 /tmp/ar/blob.bin | cut -c1-16)" >> $GITHUB_OUTPUT
-          echo "t=$(date +%s)" >> $GITHUB_OUTPUT
+          mkdir -p "$RUNNER_TEMP/art"
+          head -c 104857600 /dev/urandom > "$RUNNER_TEMP/art/blob.bin"
+          echo "r=sha=$(shasum -a 256 "$RUNNER_TEMP/art/blob.bin" | cut -c1-16) t=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: blob
-          path: /tmp/ar/blob.bin
-      - shell: bash
-        run: echo "AR up done $(date +%s)"
+          name: qa-blob
+          path: ${{ runner.temp }}/art/blob.bin
+          retention-days: 1
+      - id: u
+        run: echo "done=$(date +%s)"
   down:
     needs: up
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
     steps:
-      - shell: bash
-        run: echo "t0=$(date +%s)" >> $GITHUB_ENV
+      - id: s
+        run: echo "t0=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: blob
-          path: /tmp/dl
-      - shell: bash
-        env:
-          H: ${{ needs.up.outputs.h }}
-          T: ${{ needs.up.outputs.t }}
-        run: |
+          name: qa-blob
+          path: ${{ runner.temp }}/got
+      - run: |
           set +e +o pipefail
-          t1=$(date +%s)
-          g=$(shasum -a 256 /tmp/dl/blob.bin 2>/dev/null | cut -c1-16)
-          sz=$(stat -f %z /tmp/dl/blob.bin 2>/dev/null)
-          echo "AR sum match=$([ "$g" = "$H" ] && echo yes || echo no) size=$sz dl_s=$((t1-t0)) since_up=$((t1-T))"
+          e=$(( $(date +%s) - ${{ steps.s.outputs.t0 }} ))
+          got=$(shasum -a 256 "$RUNNER_TEMP/got/blob.bin" | cut -c1-16)
+          echo "AR2 sum up[${{ needs.up.outputs.r }}] down_s=$e got_sha=$got size=$(stat -f %z "$RUNNER_TEMP/got/blob.bin")"
