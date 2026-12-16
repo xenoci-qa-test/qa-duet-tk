@@ -1,0 +1,38 @@
+name: qa-xbl-cancelkeep
+on: workflow_dispatch
+jobs:
+  cut:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          touch "$HOME/.xenoci-disk/home/.qa-ck-${GITHUB_RUN_ID}" 2>/dev/null
+          echo "marker written"
+          sleep 120
+  after:
+    needs: cut
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          k=0; [ -e "$h/.qa-ck-${GITHUB_RUN_ID}" ] && k=1
+          rm -f "$h/.qa-ck-"* 2>/dev/null
+          echo "r=mnt${m}_kept${k}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [cut, after]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "CK sum cut=${{ needs.cut.result }} after=${{ needs.after.outputs.r }}"
