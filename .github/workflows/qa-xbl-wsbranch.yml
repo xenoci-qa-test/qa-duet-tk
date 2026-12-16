@@ -1,0 +1,33 @@
+name: qa-xbl-wsbranch
+on:
+  push:
+    branches: [qa-bd]
+    paths: ['.github/workflows/qa-xbl-wsbranch.yml']
+jobs:
+  look:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: pre
+        shell: bash
+        run: |
+          set +e +o pipefail
+          n=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
+          m=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | grep -c '^qa-wsb-main-')
+          rm -f "$GITHUB_WORKSPACE"/qa-wsb-* "$GITHUB_WORKSPACE"/qa-ws-* 2>/dev/null
+          echo "pre=pre_n=$n main_marker=$m" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=${{ steps.pre.outputs.pre }} ref=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+  report:
+    needs: look
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "WB sum look[${{ needs.look.result }} ${{ needs.look.outputs.r }}]"
