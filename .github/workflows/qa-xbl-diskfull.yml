@@ -2,22 +2,14 @@ name: qa-xbl-diskfull
 on:
   workflow_dispatch:
 jobs:
-  d:
+  t:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - shell: bash
         run: |
-          set +e +o pipefail
-          f0=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')
-          t0=$(date +%s); n=0; e=""
-          while [ $n -lt 40 ]; do
-            dd if=/dev/zero of="$RUNNER_TEMP/fill_$n" bs=1m count=5120 2>/tmp/dd.err; rc=$?
-            if [ $rc -ne 0 ]; then e=$(tail -1 /tmp/dd.err | cut -c1-80); break; fi
-            n=$((n+1))
-          done
-          f1=$(df -m "$RUNNER_TEMP" | awk 'NR==2{print $4}')
-          echo ok > /tmp/after.txt; w=$?
-          rm -f "$RUNNER_TEMP"/fill_*
-          f2=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')
-          echo "DF sum free_gb_start=$f0 chunks=$n err=${e:-none} free_mb_full=$f1 write_after=$w free_gb_end=$f2 s=$(( $(date +%s) - t0 ))"
+          echo "DF sum free_before_gb=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')"
+          d="$RUNNER_TEMP/fill"; mkdir -p "$d"; i=0
+          while dd if=/dev/zero of="$d/f$i" bs=1m count=1024 2>/dev/null; do i=$((i+1)); done
+          echo "DF sum wrote_gb=$i free_after_gb=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')"
+          dd if=/dev/zero of="$d/last" bs=1m count=1024
