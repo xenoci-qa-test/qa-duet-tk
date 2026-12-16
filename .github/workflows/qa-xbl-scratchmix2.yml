@@ -1,0 +1,33 @@
+name: qa-xbl-scratchmix2
+on: workflow_dispatch
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/apple/swift-argument-parser.git sc
+          cd sc
+          swift build -c debug > /tmp/b.log 2>&1
+          rc=$?
+          ln=0; [ -L .build ] && ln=1
+          oc=$(find -L .build -maxdepth 6 -iname '*OrderedCollections*' 2>/dev/null | wc -l | tr -d ' ')
+          dq=$(find -L .build -maxdepth 6 -iname '*DequeModule*' 2>/dev/null | wc -l | tr -d ' ')
+          dep=$(grep -ci 'swift-collections' Package.resolved Package.swift 2>/dev/null | paste -sd+ - | bc 2>/dev/null)
+          rm -rf .build/* 2>/dev/null
+          left=$(ls -A .build 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=rc${rc}_link${ln}_ordered${oc}_deque${dq}_depref${dep}_left${left}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "SM3 sum b=${{ needs.b.result }}/${{ needs.b.outputs.r }}"
