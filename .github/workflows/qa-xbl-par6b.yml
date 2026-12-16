@@ -1,0 +1,28 @@
+name: qa-xbl-par6b
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      matrix:
+        n: [a, b, c, d, e, f]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      a: ${{ steps.s.outputs.a }}
+      b: ${{ steps.s.outputs.b }}
+      c: ${{ steps.s.outputs.c }}
+      d: ${{ steps.s.outputs.d }}
+      e: ${{ steps.s.outputs.e }}
+      f: ${{ steps.s.outputs.f }}
+    steps:
+      - id: s
+        run: |
+          st=$(date -u +%H:%M:%S)
+          sleep 60
+          echo "${{ matrix.n }}=$st-$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "P6B sum a=${{ needs.t.outputs.a }} b=${{ needs.t.outputs.b }} c=${{ needs.t.outputs.c }} d=${{ needs.t.outputs.d }} e=${{ needs.t.outputs.e }} f=${{ needs.t.outputs.f }}"
