@@ -1,0 +1,16 @@
+name: qa-xbl-cancelmark
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk/home
+          m=$(mount | grep -c xenoci-disk)
+          [ "$m" -ge 1 ] && touch "$d/.qa-cm-$GITHUB_RUN_ID" && sync
+          echo "CM sum mnt=$m wrote=$(ls -a $d | grep -c '^.qa-cm-') runner=$RUNNER_NAME"
+          sleep 150
