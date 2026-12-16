@@ -1,0 +1,22 @@
+name: qa-xbl-memhog2
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          python3 -u -c '
+          import os, subprocess
+          chunks = []
+          for i in range(1, 25):
+              chunks.append(os.urandom(1024 * 1024 * 1024))
+              sw = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout.strip()
+              print(f"MH2 held {i} GB swap {sw}", flush=True)
+          print("MH2 done all 24 GB", flush=True)
+          '
+          rc=$?
+          echo "MH2 sum rc=$rc mem_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
