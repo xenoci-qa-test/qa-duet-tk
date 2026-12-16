@@ -1,0 +1,35 @@
+name: qa-xbl-alamofire2
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - name: two builds
+        id: b
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/Alamofire/Alamofire.git af
+          cd af
+          cc=$(xcodebuild -project Alamofire.xcodeproj -scheme "Alamofire iOS" -showBuildSettings 2>/dev/null | grep -iE 'COMPILATION_CACHE' | sed 's/^ *//' | tr '\n' ';' | cut -c1-200)
+          envcc=$(env | grep -ciE 'COMPILATION_CACHE|CAS_')
+          out=""
+          for i in 1 2; do
+            rm -rf "$RUNNER_TEMP/dd$i"
+            s=$(date +%s)
+            xcodebuild build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd$i" CODE_SIGNING_ALLOWED=NO > /tmp/b$i.log 2>&1; rc=$?
+            e=$(( $(date +%s) - s ))
+            sc=$(grep -c 'SwiftCompile' /tmp/b$i.log)
+            hit=$(grep -ciE 'cache hit|replay' /tmp/b$i.log)
+            out="$out b$i:rc=$rc,s=$e,sc=$sc,hitlines=$hit"
+          done
+          echo "r=settings=${cc:-none} env_cc=$envcc$out" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "AF2 sum ${{ needs.t.outputs.r }}"
