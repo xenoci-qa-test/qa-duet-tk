@@ -1,0 +1,16 @@
+name: qa-xbl-okmark
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk/home
+          m=$(mount | grep -c xenoci-disk)
+          sc=$(ls $d/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          hs=$(du -sh $d 2>/dev/null | cut -f1)
+          [ "$m" -ge 1 ] && touch "$d/.qa-om-$GITHUB_RUN_ID" && sync
+          echo "OM sum mnt=$m scratch=$sc home=$hs wrote=$(ls -a $d | grep -c '^.qa-om-') runner=$RUNNER_NAME"
