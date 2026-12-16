@@ -1,0 +1,31 @@
+name: qa-xbl-mtimecount
+on: workflow_dispatch
+jobs:
+  count:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          ws=$(find "$GITHUB_WORKSPACE" -type f -not -path '*/.git/*' 2>/dev/null | wc -l | tr -d ' ')
+          d="$RUNNER_TEMP/qa-sap-only"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-argument-parser.git "$d"
+          cd "$d"
+          n=$(git ls-files | wc -l | tr -d ' ')
+          a=$(find . -type f -not -path './.git/*' -not -path './.build/*' | wc -l | tr -d ' ')
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          tgt=$(readlink .build)
+          rm -rf "$tgt" .build 2>/dev/null
+          echo "r=ws${ws}_tracked${n}_files${a}_rc${rc}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: count
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "MC sum count=${{ needs.count.result }} ${{ needs.count.outputs.r }}"
