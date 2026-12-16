@@ -1,0 +1,31 @@
+name: qa-xbl-simrt
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - name: sims per runtime
+        id: b
+        run: |
+          set +e +o pipefail
+          xcrun simctl list devices available > /tmp/s.txt
+          out=""
+          rt=""
+          while IFS= read -r line; do
+            case "$line" in
+              "-- "*) rt=$(echo "$line" | sed 's/-- //; s/ --//; s/ //g') ;;
+              *"("*) n=$(echo "$out" | grep -c x); out="$out $rt" ;;
+            esac
+          done < /tmp/s.txt
+          summ=$(echo $out | tr ' ' '\n' | sort | uniq -c | awk '{printf "%s:%s,", $2, $1}')
+          dup=$(grep '(' /tmp/s.txt | sed 's/ (.*//; s/^ *//' | sort | uniq -d | tr '\n' ',' | cut -c1-200)
+          echo "r=per_runtime=$summ dup_names=${dup:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "SR2 sum ${{ needs.t.outputs.r }}"
