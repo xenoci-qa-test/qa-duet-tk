@@ -1,0 +1,22 @@
+name: qa-xbl-pathclash
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          cd /tmp; rm -rf sc
+          git clone -q --depth 1 https://github.com/apple/swift-argument-parser.git sc; cd sc
+          lk=$(readlink .build | sed 's|.*/swiftpm-scratch/||')
+          old=$(ls .build/release 2>/dev/null | grep -ci collections)
+          s=$(date +%s)
+          swift build -c release > /tmp/pc.log 2>&1; rc=$?
+          bt=$(( $(date +%s) - s ))
+          cmp=$(grep -c 'Compiling' /tmp/pc.log)
+          ap=$(ls .build/release 2>/dev/null | grep -ci argumentparser)
+          echo "PC sum link=$lk old_collections_files=$old build_rc=$rc ${bt}s compiling=$cmp ap_files=$ap err=$(grep -m1 'error:' /tmp/pc.log | cut -c1-60)"
+          exit $rc
