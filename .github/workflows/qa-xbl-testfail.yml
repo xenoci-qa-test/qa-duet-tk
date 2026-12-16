@@ -5,15 +5,11 @@ jobs:
   t:
     runs-on: xenobox-macos-latest
     steps:
-      - uses: actions/checkout@v4
       - shell: bash
         run: |
-          mkdir -p Tests/HelloTests
-          printf 'import XCTest\nfinal class QAXblFail: XCTestCase {\n  func testBroken() { XCTAssertEqual(1, 2, "qa-xbl deliberate") }\n}\n' > Tests/HelloTests/QAXblFail.swift
-          xcodebuild test -scheme Hello -destination 'platform=macOS'
-  r:
-    needs: t
-    if: always()
-    runs-on: xenobox-macos-latest
-    steps:
-      - run: echo "XTF sum t=${{ needs.t.result }}"
+          p=/tmp/tf1; rm -rf $p; mkdir -p $p/Sources/TF $p/Tests/TFTests; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "TF", targets: [.target(name: "TF"), .testTarget(name: "TFTests", dependencies: ["TF"])])' > Package.swift
+          printf '%s\n' 'public func twice(_ n: Int) -> Int { n * 2 }' > Sources/TF/TF.swift
+          printf '%s\n' 'import XCTest' '@testable import TF' 'final class TFTests: XCTestCase {' '  func testGood() { XCTAssertEqual(twice(2), 4) }' '  func testBad() { XCTAssertEqual(twice(2), 5, "planned failure") }' '}' > Tests/TFTests/TFTests.swift
+          echo "TF sum testing"
+          swift test
