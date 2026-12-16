@@ -1,0 +1,50 @@
+name: qa-xbl-stickybuild
+on: workflow_dispatch
+jobs:
+  cold:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/Hello-"* 2>/dev/null
+          s=$(date +%s)
+          xcodebuild build -scheme Hello -destination 'generic/platform=macOS' > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c '^SwiftCompile' /tmp/b.log)
+          m=0; [ -d "$HOME/.xenoci-disk" ] && m=1
+          echo "r=rc${rc}_t${t}_c${c}_mnt${m}" >> "$GITHUB_OUTPUT"
+  warm:
+    needs: cold
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          dd=$(ls -d "$HOME/Library/Developer/Xcode/DerivedData/Hello-"* 2>/dev/null | wc -l | tr -d ' ')
+          s=$(date +%s)
+          xcodebuild build -scheme Hello -destination 'generic/platform=macOS' > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c '^SwiftCompile' /tmp/b.log)
+          m=0; [ -d "$HOME/.xenoci-disk" ] && m=1
+          echo "r=rc${rc}_t${t}_c${c}_mnt${m}_dd${dd}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [cold, warm]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "SB sum cold=${{ needs.cold.result }}/${{ needs.cold.outputs.r }} warm=${{ needs.warm.result }}/${{ needs.warm.outputs.r }}"
