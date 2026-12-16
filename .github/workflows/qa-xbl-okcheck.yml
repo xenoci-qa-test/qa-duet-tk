@@ -1,0 +1,15 @@
+name: qa-xbl-okcheck
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk/home
+          m=$(mount | grep -c xenoci-disk)
+          om=$(ls -a $d 2>/dev/null | grep '^.qa-om-' | tr '\n' ',')
+          rm -f $d/.qa-om-*
+          echo "OC sum mnt=$m om=$om runner=$RUNNER_NAME"
