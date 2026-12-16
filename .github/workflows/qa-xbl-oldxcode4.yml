@@ -1,0 +1,32 @@
+name: qa-xbl-oldxcode4
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          v=$(xcodebuild -version | head -1)
+          s=$(date +%s)
+          perl -e 'alarm 180; exec @ARGV' xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.4' > /tmp/a.log 2>&1; arc=$?
+          a=$(( $(date +%s) - s ))
+          s=$(date +%s)
+          perl -e 'alarm 180; exec @ARGV' xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' > /tmp/b.log 2>&1; brc=$?
+          b=$(( $(date +%s) - s ))
+          aok=$(grep -c 'TEST SUCCEEDED' /tmp/a.log)
+          bok=$(grep -c 'TEST SUCCEEDED' /tmp/b.log)
+          al=$(grep -v '^[[:space:]]*$' /tmp/a.log | tail -1 | cut -c1-100 | tr -d '"')
+          bl=$(grep -v '^[[:space:]]*$' /tmp/b.log | tail -1 | cut -c1-100 | tr -d '"')
+          echo "r=v=$v a_rc=$arc a_s=$a a_ok=$aok a_last=$al | b_rc=$brc b_s=$b b_ok=$bok b_last=$bl" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "OX4 sum ${{ needs.t.outputs.r }}"
