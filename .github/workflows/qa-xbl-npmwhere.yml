@@ -1,0 +1,62 @@
+name: qa-xbl-npmwhere
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          c=$(npm config get cache 2>/dev/null)
+          cr=$(cd "$c" 2>/dev/null && pwd -P)
+          cd_=n; case "$cr" in *xenoci-disk*) cd_=y;; esac
+          cl=n; [ -L "$c" ] && cl=y
+          pre=$(du -sm "$c" 2>/dev/null | cut -f1)
+          reg=$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/]+).*#\1#')
+          envn=$(env | grep -ci '^npm_config_')
+          mkdir -p "$RUNNER_TEMP/nw" && cd "$RUNNER_TEMP/nw" && npm init -y >/dev/null 2>&1
+          s=$(date +%s)
+          npm install express@4 --no-audit --no-fund >/tmp/ni.log 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          pk=$(ls node_modules 2>/dev/null | wc -l | tr -d ' ')
+          post=$(du -sm "$c" 2>/dev/null | cut -f1)
+          home_c=n; [ "$c" = "$HOME/.npm" ] && home_c=y
+          echo "r=rc=$rc s=$t pkgs=$pk cache_home=$home_c link=$cl on_disk=$cd_ pre_mb=$pre post_mb=$post reg=$reg npm_env=$envn" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          c=$(npm config get cache 2>/dev/null)
+          cr=$(cd "$c" 2>/dev/null && pwd -P)
+          cd_=n; case "$cr" in *xenoci-disk*) cd_=y;; esac
+          cl=n; [ -L "$c" ] && cl=y
+          pre=$(du -sm "$c" 2>/dev/null | cut -f1)
+          reg=$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/]+).*#\1#')
+          mkdir -p "$RUNNER_TEMP/nw" && cd "$RUNNER_TEMP/nw" && npm init -y >/dev/null 2>&1
+          s=$(date +%s)
+          npm install express@4 --no-audit --no-fund >/tmp/ni.log 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          pk=$(ls node_modules 2>/dev/null | wc -l | tr -d ' ')
+          s2=$(date +%s)
+          rm -rf node_modules package-lock.json
+          npm install express@4 --no-audit --no-fund --prefer-offline >/tmp/ni2.log 2>&1; rc2=$?
+          t2=$(( $(date +%s) - s2 ))
+          post=$(du -sm "$c" 2>/dev/null | cut -f1)
+          echo "r=rc=$rc s=$t pkgs=$pk link=$cl on_disk=$cd_ pre_mb=$pre post_mb=$post reg=$reg again_rc=$rc2 again_s=$t2" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "NW sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}]"
