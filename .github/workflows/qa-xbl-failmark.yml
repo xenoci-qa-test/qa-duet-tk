@@ -1,0 +1,16 @@
+name: qa-xbl-failmark
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk/home
+          m=$(mount | grep -c xenoci-disk)
+          [ "$m" -ge 1 ] && touch "$d/.qa-fm-$GITHUB_RUN_ID" && sync
+          w=$(ls -a $d 2>/dev/null | grep -c '^.qa-fm-')
+          echo "FM sum mnt=$m wrote=$w run=$GITHUB_RUN_ID runner=$RUNNER_NAME"
+          exit 1
