@@ -1,0 +1,26 @@
+name: qa-xbl-memhog
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          echo "MH sum start mem_bytes=$(sysctl -n hw.memsize)"
+          python3 -u -c '
+          import time
+          chunks = []
+          for i in range(1, 17):
+              b = bytearray(1024 * 1024 * 1024)
+              for j in range(0, len(b), 4096):
+                  b[j] = 1
+              chunks.append(b)
+              print(f"MH held {i} GB", flush=True)
+              time.sleep(1)
+          print("MH done all 16 GB", flush=True)
+          '
+          rc=$?
+          echo "MH sum rc=$rc"
