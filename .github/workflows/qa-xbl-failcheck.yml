@@ -1,0 +1,16 @@
+name: qa-xbl-failcheck
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk/home
+          m=$(mount | grep -c xenoci-disk)
+          fm=$(ls -a $d 2>/dev/null | grep '^.qa-fm-' | tr '\n' ',')
+          rr=$(ls -a $d 2>/dev/null | grep -c '^.qa-rr-')
+          rm -f $d/.qa-fm-* $d/.qa-rr-*
+          echo "FC sum mnt=$m fm=$fm rr=$rr runner=$RUNNER_NAME"
