@@ -1,0 +1,15 @@
+name: qa-xbl-concgen
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          if [ -d "$HOME/.xenoci-disk/home" ]; then mnt=1; else mnt=0; fi
+          sleep 30
+          echo "CG sum ${{ matrix.n }} mnt=$mnt end=$(date -u +%H:%M:%S)"
