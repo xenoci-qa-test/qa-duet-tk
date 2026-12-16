@@ -1,0 +1,15 @@
+name: qa-xbl-swifttesting
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          p=/tmp/st1; rm -rf $p; mkdir -p $p/Sources/ST $p/Tests/STTests; cd $p
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "ST", targets: [.target(name: "ST"), .testTarget(name: "STTests", dependencies: ["ST"])])' > Package.swift
+          printf '%s\n' 'public func triple(_ n: Int) -> Int { n * 3 }' > Sources/ST/ST.swift
+          printf '%s\n' 'import Testing' '@testable import ST' '@Test func good() { #expect(triple(2) == 6) }' '@Test func bad() { #expect(triple(2) == 7, "planned failure") }' > Tests/STTests/STTests.swift
+          echo "ST sum testing"
+          swift test
