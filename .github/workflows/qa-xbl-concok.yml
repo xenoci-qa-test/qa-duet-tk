@@ -1,0 +1,53 @@
+name: qa-xbl-concok
+on: workflow_dispatch
+jobs:
+  ap:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/qa-co-ap"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-argument-parser.git "$d"
+          cd "$d"
+          swift build > /tmp/b.log 2>&1
+          echo "ap build rc=$?"
+  sc:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/qa-co-sc"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git "$d"
+          cd "$d"
+          swift build > /tmp/b.log 2>&1
+          echo "sc build rc=$?"
+  check:
+    needs: [ap, sc]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          sd="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
+          a=0; c=0
+          for x in $(find "$sd" -mindepth 1 -maxdepth 1 -type d -mmin -15 2>/dev/null); do
+            if find "$x" -maxdepth 4 -name 'ArgumentParser*' 2>/dev/null | grep -q .; then a=$((a+1)); rm -rf "$x"; continue; fi
+            if find "$x" -maxdepth 4 -name 'OrderedCollections*' 2>/dev/null | grep -q .; then c=$((c+1)); rm -rf "$x"; fi
+          done
+          echo "r=mnt${m}_apkept${a}_sckept${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [ap, sc, check]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "CO sum ap=${{ needs.ap.result }} sc=${{ needs.sc.result }} check=${{ needs.check.outputs.r }}"
