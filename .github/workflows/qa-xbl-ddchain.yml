@@ -1,0 +1,30 @@
+name: qa-xbl-ddchain
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          before=$(ls "$dd" 2>/dev/null | grep -c Hello)
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          sc=$(grep -c '^SwiftCompile' /tmp/b.log)
+          echo "DDC sum j1 rc=$rc secs=$e swiftcompile=$sc hello_dd_before=$before end=$(date -u +%H:%M:%S)"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          before=$(ls "$dd" 2>/dev/null | grep -c Hello)
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          sc=$(grep -c '^SwiftCompile' /tmp/b.log)
+          echo "DDC sum j2 rc=$rc secs=$e swiftcompile=$sc hello_dd_before=$before start=$(date -u +%H:%M:%S)"
