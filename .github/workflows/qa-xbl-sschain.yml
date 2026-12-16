@@ -1,0 +1,42 @@
+name: qa-xbl-sschain
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          rm -rf /tmp/qa-ss
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax.git /tmp/qa-ss
+          cd /tmp/qa-ss
+          tgt=$(readlink .build 2>/dev/null | xargs basename 2>/dev/null)
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) scratch=$(readlink .build | xargs basename) pre=${tgt:-none} at=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          rm -rf /tmp/qa-ss
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax.git /tmp/qa-ss
+          cd /tmp/qa-ss
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1; rc=$?
+          comp=$(grep -c 'Compiling' /tmp/b.log)
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) compiling=$comp scratch=$(readlink .build | xargs basename) at=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "SSC sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}]"
