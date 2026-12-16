@@ -1,0 +1,44 @@
+name: qa-xbl-npmchain
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.n.outputs.r }}
+    steps:
+      - id: n
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/np" && cd "$RUNNER_TEMP/np"
+          echo '{"name":"qa-np","version":"1.0.0","private":true,"dependencies":{"react":"*","react-dom":"*","express":"*","typescript":"*","eslint":"*"}}' > package.json
+          cdir=$(npm config get cache)
+          pre=$(du -sm "$cdir" 2>/dev/null | cut -f1)
+          lnk=$(test -L "$cdir" && echo link || echo dir)
+          s=$(date +%s)
+          npm install --no-audit --no-fund > /tmp/n.log 2>&1; rc=$?
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) pkgs=$(ls node_modules | wc -l | tr -d ' ') cache_pre_mb=${pre:-0} cache=$lnk post_mb=$(du -sm "$cdir" | cut -f1)" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.n.outputs.r }}
+    steps:
+      - id: n
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/np" && cd "$RUNNER_TEMP/np"
+          echo '{"name":"qa-np","version":"1.0.0","private":true,"dependencies":{"react":"*","react-dom":"*","express":"*","typescript":"*","eslint":"*"}}' > package.json
+          cdir=$(npm config get cache)
+          pre=$(du -sm "$cdir" 2>/dev/null | cut -f1)
+          lnk=$(test -L "$cdir" && echo link || echo dir)
+          s=$(date +%s)
+          npm install --no-audit --no-fund > /tmp/n.log 2>&1; rc=$?
+          echo "r=rc=$rc s=$(( $(date +%s) - s )) pkgs=$(ls node_modules | wc -l | tr -d ' ') cache_pre_mb=${pre:-0} cache=$lnk post_mb=$(du -sm "$cdir" | cut -f1)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "NP sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}]"
