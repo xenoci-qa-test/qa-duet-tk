@@ -2,17 +2,15 @@ name: qa-xbl-bigclone
 on:
   workflow_dispatch:
 jobs:
-  b:
+  t:
     runs-on: xenobox-macos-latest
     steps:
       - shell: bash
         run: |
           set +e +o pipefail
-          u=https://github.com/firebase/firebase-ios-sdk.git
-          f0=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')
-          t0=$(date +%s); git clone -q --depth 1 $u /tmp/fs1; r1=$?; t1=$(date +%s)
-          s1=$(du -sm /tmp/fs1 | cut -f1)
-          t2=$(date +%s); git clone -q $u /tmp/fs2; r2=$?; t3=$(date +%s)
-          s2=$(du -sm /tmp/fs2 | cut -f1); n=$(git -C /tmp/fs2 rev-list --count HEAD 2>/dev/null)
-          f1=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')
-          echo "BC sum shallow:rc=$r1,s=$((t1-t0)),mb=$s1 full:rc=$r2,s=$((t3-t2)),mb=$s2,commits=$n free_gb:$f0->$f1"
+          p=/tmp/nio; rm -rf $p
+          a=$(date +%s); git clone -q https://github.com/apple/swift-nio.git $p; rc=$?; b=$(date +%s)
+          n=$(git -C $p rev-list --count HEAD 2>/dev/null)
+          sz=$(du -sm $p 2>/dev/null | cut -f1)
+          gs=$(du -sm $p/.git 2>/dev/null | cut -f1)
+          echo "BC2 sum rc=$rc clone_s=$((b-a)) commits=$n total_mb=$sz git_mb=$gs"
