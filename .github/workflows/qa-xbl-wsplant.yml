@@ -1,0 +1,29 @@
+name: qa-xbl-wsplant
+on: workflow_dispatch
+jobs:
+  plant:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: pre
+        shell: bash
+        run: |
+          set +e +o pipefail
+          n=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
+          echo "pre=pre_n=$n" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo main > "$GITHUB_WORKSPACE/qa-wsb-main-$GITHUB_RUN_ID"
+          echo "r=${{ steps.pre.outputs.pre }} planted=y ws=$(basename "$GITHUB_WORKSPACE")" >> "$GITHUB_OUTPUT"
+  report:
+    needs: plant
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "WP sum plant[${{ needs.plant.result }} ${{ needs.plant.outputs.r }}]"
