@@ -1,0 +1,15 @@
+name: qa-xbl-partestfail
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cat > Tests/HelloTests/PTFailTests.swift <<'EOF'
+          import XCTest
+          final class PTFailTests: XCTestCase {
+              func testPTBad() { XCTAssertEqual(1, 2, "ptfail on purpose") }
+          }
+          EOF
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled YES -parallel-testing-worker-count 2
