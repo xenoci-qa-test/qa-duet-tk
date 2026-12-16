@@ -1,21 +1,35 @@
 name: qa-xbl-bigbuild2
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
-  t:
+  b:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - shell: bash
+      - id: p
+        shell: bash
         run: |
           set +e +o pipefail
-          pre=$(ls -d $HOME/.xenoci-disk/home/swiftpm-scratch/f89ad4a2* 2>/dev/null | wc -l | tr -d ' ')
-          cd /tmp; rm -rf sc
-          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc; cd sc
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc
+          cd sc
           s=$(date +%s)
-          swift build -c release > /tmp/bb.log 2>&1; rc=$?
-          bt=$(( $(date +%s) - s ))
-          cmp=$(grep -c 'Compiling' /tmp/bb.log)
-          lk=$(readlink .build | sed 's|.*/swiftpm-scratch/||')
-          echo "BB2 sum pre=$pre build_rc=$rc ${bt}s compiling=$cmp link=$lk mnt=$(mount | grep -c xenoci-disk)"
-          exit $rc
+          swift build -c debug -v > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          lines=$(wc -l < /tmp/b.log | tr -d ' ')
+          sw=$(grep -c 'swift-frontend\|swiftc ' /tmp/b.log)
+          ci=$(grep -ci 'compil' /tmp/b.log)
+          ln=0; [ -L .build ] && ln=1
+          sz=$(du -sk .build/ 2>/dev/null | cut -f1)
+          tail -n 8 /tmp/b.log
+          echo "r=rc${rc}_t${t}_lines${lines}_swiftc${sw}_compil${ci}_link${ln}_kb${sz}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "BB2 sum b=${{ needs.b.result }}/${{ needs.b.outputs.r }}"
