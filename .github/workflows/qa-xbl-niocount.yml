@@ -1,0 +1,32 @@
+name: qa-xbl-niocount
+on: workflow_dispatch
+jobs:
+  count:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/qa-nio-cnt"
+          rm -rf "$d"
+          git clone -q --depth 1 https://github.com/apple/swift-nio.git "$d"
+          cd "$d"
+          n=$(git ls-files | wc -l | tr -d ' ')
+          sw=$(git ls-files '*.swift' | wc -l | tr -d ' ')
+          echo "before build"
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          echo "after build"
+          tgt=$(readlink .build)
+          rm -rf "$tgt" .build 2>/dev/null
+          echo "r=tracked${n}_swift${sw}_rc${rc}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: count
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "NC sum count=${{ needs.count.result }} ${{ needs.count.outputs.r }}"
