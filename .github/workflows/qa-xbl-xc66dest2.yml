@@ -1,0 +1,30 @@
+name: qa-xbl-xc66dest2
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          out=""
+          for x in 26.6 27.2; do
+            export DEVELOPER_DIR=/Applications/Xcode_$x.app/Contents/Developer
+            perl -e 'alarm 120; exec @ARGV' xcodebuild -showdestinations -scheme Hello > /tmp/d.log 2>&1
+            sim=$(grep -c 'platform:iOS Simulator' /tmp/d.log)
+            i17=$(grep 'platform:iOS Simulator' /tmp/d.log | grep -c 'iPhone 17')
+            mac=$(grep -c 'platform:macOS' /tmp/d.log)
+            inl=$(grep -i -A2 'ineligible' /tmp/d.log | tr -s ' \t\n' ' ' | cut -c1-160 | tr -d '"[]')
+            out="$out x$x[sim=$sim iphone17=$i17 mac=$mac inel=$inl]"
+          done
+          echo "r=$out" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XD7 sum ${{ needs.t.outputs.r }}"
