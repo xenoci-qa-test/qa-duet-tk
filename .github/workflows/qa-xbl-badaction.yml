@@ -1,0 +1,15 @@
+name: qa-xbl-badaction
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "before bad action"
+      - uses: xenoci-qa-test/no-such-action-qa@v1
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "BA sum result=${{ needs.t.result }}"
