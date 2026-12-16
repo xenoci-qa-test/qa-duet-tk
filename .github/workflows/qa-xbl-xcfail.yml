@@ -1,0 +1,15 @@
+name: qa-xbl-xcfail
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          p=/tmp/xt1; rm -rf $p; mkdir -p $p/Sources/XT $p/Tests/XTTests; cd $p
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "XT", products: [.library(name: "XT", targets: ["XT"])], targets: [.target(name: "XT"), .testTarget(name: "XTTests", dependencies: ["XT"])])' > Package.swift
+          printf '%s\n' 'public func half(_ n: Int) -> Int { n / 2 }' > Sources/XT/XT.swift
+          printf '%s\n' 'import XCTest' '@testable import XT' 'final class XTTests: XCTestCase {' '  func testGood() { XCTAssertEqual(half(8), 4) }' '  func testBad() { XCTAssertEqual(half(8), 3, "planned failure") }' '}' > Tests/XTTests/XTTests.swift
+          echo "XF sum testing"
+          xcodebuild test -scheme XT -destination 'platform=macOS'
