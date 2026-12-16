@@ -1,21 +1,55 @@
 name: qa-xbl-bigbuild
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
-  t:
+  first:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - shell: bash
+      - id: p
+        shell: bash
         run: |
           set +e +o pipefail
-          cd /tmp; rm -rf sc
+          cd "$RUNNER_TEMP"
           s=$(date +%s)
-          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc; c=$?
-          cl=$(( $(date +%s) - s )); cd sc
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc
+          cl=$(( $(date +%s) - s ))
+          cd sc
           s=$(date +%s)
-          swift build -c release > /tmp/bb.log 2>&1; rc=$?
-          bt=$(( $(date +%s) - s ))
-          lk=$(readlink .build | sed 's|.*/swiftpm-scratch/||')
-          echo "BB sum clone=$c ${cl}s build_rc=$rc ${bt}s link=$lk mnt=$(mount | grep -c xenoci-disk) err=$(grep -m1 'error:' /tmp/bb.log | cut -c1-60)"
-          exit $rc
+          swift build -c debug > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'Compiling' /tmp/b.log)
+          echo "r=clone${cl}_rc${rc}_t${t}_c${c}" >> "$GITHUB_OUTPUT"
+  second:
+    needs: first
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          s=$(date +%s)
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc
+          cl=$(( $(date +%s) - s ))
+          cd sc
+          s=$(date +%s)
+          swift build -c debug > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'Compiling' /tmp/b.log)
+          echo "r=clone${cl}_rc${rc}_t${t}_c${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [first, second]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: echo "BB sum first=${{ needs.first.result }}/${{ needs.first.outputs.r }} second=${{ needs.second.result }}/${{ needs.second.outputs.r }}"
