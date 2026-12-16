@@ -1,0 +1,24 @@
+name: qa-xbl-iosfail2
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/iof2"
+          mkdir -p "$d/Sources/IOF" "$d/Tests/IOFTests"
+          cd "$d"
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "IOF", platforms: [.iOS(.v17)], products: [.library(name: "IOF", targets: ["IOF"])], targets: [.target(name: "IOF"), .testTarget(name: "IOFTests", dependencies: ["IOF"])])' > Package.swift
+          printf '%s\n' 'public func twice(_ v: Int) -> Int { v * 2 }' > Sources/IOF/IOF.swift
+          printf '%s\n' 'import XCTest' '@testable import IOF' 'final class IOFTests: XCTestCase {' '  func testGood() { XCTAssertEqual(twice(2), 4) }' '  func testBad() { XCTAssertEqual(twice(2), 5, "twice is wrong on purpose") }' '}' > Tests/IOFTests/IOFTests.swift
+          s=$(date +%s)
+          xcodebuild test -scheme IOF -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' -collect-test-diagnostics never > /tmp/x.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          diag=$(grep -c 'Failure collecting diagnostics' /tmp/x.log)
+          tail -n 15 /tmp/x.log
+          echo "IOF2 sum rc=$rc s=$t diag_wait_lines=$diag"
+          exit $rc
