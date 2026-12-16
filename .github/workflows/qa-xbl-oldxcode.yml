@@ -1,0 +1,29 @@
+name: qa-xbl-oldxcode
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          v=$(xcodebuild -version | tr '\n' ' ' | cut -c1-40)
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=macOS' > /tmp/m.log 2>&1; mrc=$?
+          m=$(( $(date +%s) - s ))
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' > /tmp/i.log 2>&1; irc=$?
+          i=$(( $(date +%s) - s ))
+          ierr=$(grep -m1 -E 'error:' /tmp/i.log | cut -c1-120)
+          echo "r=ver=$v mac_rc=$mrc mac_s=$m ios_rc=$irc ios_s=$i ios_err=${ierr:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "OX sum ${{ needs.t.outputs.r }}"
