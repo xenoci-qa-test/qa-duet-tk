@@ -1,0 +1,30 @@
+name: qa-xbl-par3build
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      matrix:
+        n: [a, b, c]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      a: ${{ steps.b.outputs.a }}
+      b: ${{ steps.b.outputs.b }}
+      c: ${{ steps.b.outputs.c }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and test
+        id: b
+        run: |
+          set +e +o pipefail
+          st=$(date -u +%H:%M:%S)
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=macOS' > /tmp/t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "${{ matrix.n }}=start=$st rc=$rc secs=$e end=$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "P3 sum a[${{ needs.t.outputs.a }}] b[${{ needs.t.outputs.b }}] c[${{ needs.t.outputs.c }}]"
