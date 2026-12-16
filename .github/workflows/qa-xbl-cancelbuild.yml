@@ -1,0 +1,36 @@
+name: qa-xbl-cancelbuild
+on: workflow_dispatch
+jobs:
+  cut:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - name: build then get cut
+        run: |
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/Alamofire/Alamofire.git af
+          cd af
+          touch "$HOME/.xenoci-disk/home/.qa-cb-$GITHUB_RUN_ID" 2>/dev/null
+          for i in 1 2 3 4 5 6; do
+            xcodebuild clean build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /dev/null 2>&1
+          done
+  after:
+    needs: cut
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: build again
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          seen=0; [ -e "$d/.qa-cb-$GITHUB_RUN_ID" ] && seen=1
+          rm -f "$d"/.qa-cb-*
+          cd "$RUNNER_TEMP"
+          git clone -q --depth 1 https://github.com/Alamofire/Alamofire.git af
+          cd af
+          s=$(date +%s)
+          xcodebuild build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          err=$(grep -m1 'error:' /tmp/b.log | cut -c1-120)
+          echo "CB sum cut_result=${{ needs.cut.result }} marker_seen=$seen build_rc=$rc secs=$e err=${err:-none}"
