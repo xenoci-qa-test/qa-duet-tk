@@ -1,0 +1,54 @@
+name: qa-xbl-templeft
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          T="$RUNNER_TEMP"
+          n=$(ls -A "$T" 2>/dev/null | wc -l | tr -d ' ')
+          np=n; [ -d "$T/np/node_modules" ] && np=y
+          mk=$(ls -A "$T" 2>/dev/null | grep -c '^qa-tl-')
+          names=$(ls -A "$T" 2>/dev/null | head -5 | cut -c1-20 | tr '\n' ',')
+          real=$(cd "$T" && pwd -P)
+          sd=n; case "$real" in *xenoci-disk*) sd=y;; esac
+          ws=$(cd "$GITHUB_WORKSPACE" 2>/dev/null && pwd -P)
+          wsd=n; case "$ws" in *xenoci-disk*) wsd=y;; esac
+          wsn=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
+          touch "$T/qa-tl-j1-$GITHUB_RUN_ID"
+          echo "r=n=$n np=$np mk=$mk tmp_disk=$sd ws_disk=$wsd ws_n=$wsn names=$names" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        shell: bash
+        run: |
+          set +e +o pipefail
+          T="$RUNNER_TEMP"
+          n=$(ls -A "$T" 2>/dev/null | wc -l | tr -d ' ')
+          np=n; [ -d "$T/np/node_modules" ] && np=y
+          mk=$(ls -A "$T" 2>/dev/null | grep -c '^qa-tl-')
+          j1m=n; [ -e "$T/qa-tl-j1-$GITHUB_RUN_ID" ] && j1m=y
+          names=$(ls -A "$T" 2>/dev/null | head -5 | cut -c1-20 | tr '\n' ',')
+          real=$(cd "$T" && pwd -P)
+          sd=n; case "$real" in *xenoci-disk*) sd=y;; esac
+          wsn=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
+          rm -f "$T"/qa-tl-* 2>/dev/null
+          rm -rf "$T/np" 2>/dev/null
+          echo "r=n=$n np=$np mk=$mk j1_marker=$j1m tmp_disk=$sd ws_n=$wsn names=$names" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - shell: bash
+        run: |
+          echo "TL sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}]"
