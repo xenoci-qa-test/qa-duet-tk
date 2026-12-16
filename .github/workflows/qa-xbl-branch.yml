@@ -1,0 +1,24 @@
+name: qa-xbl-branch
+on:
+  push:
+    branches: [qa-bd]
+    paths: ['.github/workflows/qa-xbl-branch.yml']
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    outputs:
+      sum: ${{ steps.r.outputs.sum }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"; mnt=0; [ -d "$d" ] && mnt=1
+          seen=$(ls -a "$d" 2>/dev/null | grep '^\.qa-xl-[0-9]' | sed 's/^\.qa-xl-//' | tr '\n' ',')
+          echo "sum=ref=$GITHUB_REF_NAME mnt=$mnt main_seen=$seen" >> "$GITHUB_OUTPUT"
+  r:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "XBR sum ${{ needs.b.outputs.sum }}"
