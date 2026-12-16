@@ -1,0 +1,54 @@
+name: qa-xbl-serialgap1
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          rm -f "$d"/.qa-g20-* "$d"/.qa-g1-*
+          touch "$d/.qa-g1-j1-$GITHUB_RUN_ID"
+          echo "G1 sum j1 seen=$(ls -a "$d" | grep qa-g1- | sed 's/.qa-g1-//;s/-.*//' | tr '\n' ,) end=$(date -u +%H:%M:%S)"
+  gap1:
+    needs: j1
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 1
+  j2:
+    needs: gap1
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          touch "$d/.qa-g1-j2-$GITHUB_RUN_ID"
+          echo "G1 sum j2 seen=$(ls -a "$d" | grep qa-g1- | sed 's/.qa-g1-//;s/-.*//' | tr '\n' ,) start=$(date -u +%H:%M:%S)"
+  gap2:
+    needs: j2
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 1
+  j3:
+    needs: gap2
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          touch "$d/.qa-g1-j3-$GITHUB_RUN_ID"
+          echo "G1 sum j3 seen=$(ls -a "$d" | grep qa-g1- | sed 's/.qa-g1-//;s/-.*//' | tr '\n' ,)"
+  gap3:
+    needs: j3
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 1
+  j4:
+    needs: gap3
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          echo "G1 sum j4 seen=$(ls -a "$d" | grep qa-g1- | sed 's/.qa-g1-//;s/-.*//' | tr '\n' ,)"
+          rm -f "$d"/.qa-g1-*
