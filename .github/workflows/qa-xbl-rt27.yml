@@ -1,0 +1,43 @@
+name: qa-xbl-rt27
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          n=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          s=$(date +%s)
+          out=$(xcrun simctl create qa-rt27 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-0 2>&1)
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          if [ $rc -eq 0 ]; then
+            xcrun simctl delete "$out" >/dev/null 2>&1
+            msg=ok
+          else
+            msg=$(echo "$out" | head -1 | cut -c1-50 | tr -c 'A-Za-z0-9' '_')
+          fi
+          echo "${{ matrix.r }}=n${n}-rc${rc}-t${t}-${msg}" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: g
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "RT27 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
