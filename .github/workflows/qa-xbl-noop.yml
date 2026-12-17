@@ -1,0 +1,23 @@
+name: qa-xbl-noop
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-noop
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          u=$(df -m "$HOME/.xenoci-disk/home" | tail -1 | awk '{print $3}')
+          echo "NO1 used=$u"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          u=$(df -m "$HOME/.xenoci-disk/home" | tail -1 | awk '{print $3}')
+          echo "NO2 sum used=$u"
