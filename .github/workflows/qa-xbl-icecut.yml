@@ -1,0 +1,49 @@
+name: qa-xbl-icecut
+on: workflow_dispatch
+jobs:
+  cut:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "s=started_$(date +%H%M%S)" >> "$GITHUB_OUTPUT"
+          d="$RUNNER_TEMP/ice"
+          git clone --depth 1 https://github.com/Dimillian/IceCubesApp.git "$d" > /dev/null 2>&1
+          cd "$d"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation -jobs 1 > /tmp/b.log 2>&1
+          rc=$?
+          echo "s=finished_rc${rc}_c$(grep -c 'SwiftCompile normal' /tmp/b.log)_$(date +%H%M%S)" >> "$GITHUB_OUTPUT"
+  full:
+    needs: cut
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/ice"
+          git clone --depth 1 https://github.com/Dimillian/IceCubesApp.git "$d" > /dev/null 2>&1
+          cd "$d"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          s=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          er=$(grep -m1 'error:' /tmp/b.log | sed 's/.*error: //' | cut -c1-120 | tr -cd '[:alnum:] ._:-')
+          echo "s=rc${rc}_${e}s_c${c}_err[${er}]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [cut, full]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "ICC sum cut=${{ needs.cut.outputs.s }} cutres=${{ needs.cut.result }} full=${{ needs.full.outputs.s }} fullres=${{ needs.full.result }}"
