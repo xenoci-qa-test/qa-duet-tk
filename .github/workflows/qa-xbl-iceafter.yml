@@ -1,0 +1,32 @@
+name: qa-xbl-iceafter
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          dd=$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          s=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c '^SwiftCompile normal' "$RUNNER_TEMP/b.log")
+          echo "r=dd${dd}_rc${rc}_${t}s_c${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: a
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: echo "ICA sum ${{ needs.a.outputs.r }} res=${{ needs.a.result }}"
