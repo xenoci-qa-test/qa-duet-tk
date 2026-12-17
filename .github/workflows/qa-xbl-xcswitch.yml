@@ -1,0 +1,77 @@
+name: qa-xbl-xcswitch
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-xcswitch
+env:
+  PROBE: |
+    set +e +o pipefail
+    export DEVELOPER_DIR=/Applications/Xcode_${XC}.app/Contents/Developer
+    v=$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $3}')
+    s=$(date +%s)
+    xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/x.log 2>&1
+    rc=$?
+    t=$(( $(date +%s) - s ))
+    c=$(grep -c 'SwiftCompile' /tmp/x.log)
+    e=$(grep -c 'error:' /tmp/x.log)
+    echo "r=${XC}as${v}_rc${rc}_t${t}s_comp${c}_err${e}" >> "$GITHUB_OUTPUT"
+    echo "X xc=$XC v=$v rc=$rc t=$t comp=$c err=$e"
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    env:
+      XC: "26.6"
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: bash -c "$PROBE"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    env:
+      XC: "26.4"
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: bash -c "$PROBE"
+  j3:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    env:
+      XC: "26.6"
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: bash -c "$PROBE"
+  j4:
+    needs: j3
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    env:
+      XC: "27.2"
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: bash -c "$PROBE"
+  report:
+    needs: [j1, j2, j3, j4]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "XW sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }} j3=${{ needs.j3.outputs.r }} j4=${{ needs.j4.outputs.r }}"
