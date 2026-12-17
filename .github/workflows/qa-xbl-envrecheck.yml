@@ -1,0 +1,49 @@
+name: qa-xbl-envrecheck
+on:
+  workflow_dispatch:
+jobs:
+  e1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          out=""
+          for n in $(env | cut -d= -f1 | grep '^XENOCI_' | sort); do
+            v="${!n}"
+            short=$(echo "$n" | sed 's/^XENOCI_//' | tr 'A-Z' 'a-z' | tr '_' '-')
+            out="${out}${short}-${#v}."
+          done
+          cnt=$(env | grep -c '^XENOCI_')
+          echo "r=count_${cnt}_${out}${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  e2:
+    needs: e1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          out=""
+          for n in $(env | cut -d= -f1 | grep '^XENOCI_' | sort); do
+            v="${!n}"
+            short=$(echo "$n" | sed 's/^XENOCI_//' | tr 'A-Z' 'a-z' | tr '_' '-')
+            out="${out}${short}-${#v}."
+          done
+          cnt=$(env | grep -c '^XENOCI_')
+          echo "r=count_${cnt}_${out}${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [e1, e2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "ER sum e1=${{ needs.e1.outputs.r }}"
+          echo "ER sum e2=${{ needs.e2.outputs.r }}"
