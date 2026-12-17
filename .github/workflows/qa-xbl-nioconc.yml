@@ -1,0 +1,76 @@
+name: qa-xbl-nioconc
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-nioconc
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d=/tmp/qa-nio
+          rm -rf "$d"
+          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
+          cd "$d"
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          st=$(grep -o '\[[0-9]* / [0-9]*\]' /tmp/b.log | tail -1 | tr -d '[] ')
+          echo "r=rc${rc}_t${t}s_steps${st}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+          echo "A rc=$rc t=$t steps=$st"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d=/tmp/qa-nio
+          rm -rf "$d"
+          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
+          cd "$d"
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          st=$(grep -o '\[[0-9]* / [0-9]*\]' /tmp/b.log | tail -1 | tr -d '[] ')
+          echo "r=rc${rc}_t${t}s_steps${st}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+          echo "B rc=$rc t=$t steps=$st"
+  c:
+    needs: [a, b]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d=/tmp/qa-nio
+          rm -rf "$d"
+          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
+          cd "$d"
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          st=$(grep -o '\[[0-9]* / [0-9]*\]' /tmp/b.log | tail -1 | tr -d '[] ')
+          echo "r=rc${rc}_t${t}s_steps${st}" >> "$GITHUB_OUTPUT"
+          echo "C rc=$rc t=$t steps=$st"
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "NCC sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }}"
