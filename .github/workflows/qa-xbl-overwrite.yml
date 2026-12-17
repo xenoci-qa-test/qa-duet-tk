@@ -1,0 +1,58 @@
+name: qa-xbl-overwrite
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-overwrite
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.a.outputs.r }}
+    steps:
+      - id: a
+        run: |
+          set +e +o pipefail
+          f="$HOME/.xenoci-disk/home/.qa-ow-$GITHUB_RUN_ID"
+          dd if=/dev/urandom of="$f" bs=1m count=500 2>/dev/null; rc=$?; sync
+          u=$(df -m "$HOME/.xenoci-disk/home" | tail -1 | awk '{print $3}')
+          echo "r=rc${rc}_used${u}_$(shasum "$f" | cut -c1-8)" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          f="$HOME/.xenoci-disk/home/.qa-ow-$GITHUB_RUN_ID"
+          k=0; [ -f "$f" ] && k=1
+          dd if=/dev/urandom of="$f" bs=1m count=500 2>/dev/null; rc=$?; sync
+          u=$(df -m "$HOME/.xenoci-disk/home" | tail -1 | awk '{print $3}')
+          echo "r=had${k}_rc${rc}_used${u}_$(shasum "$f" | cut -c1-8)" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          f="$h/.qa-ow-$GITHUB_RUN_ID"
+          s=none; [ -f "$f" ] && s=$(shasum "$f" | cut -c1-8)
+          rm -f "$h"/.qa-ow-* "$h"/.qa-sh-* "$h"/.qa-ol-*; sync
+          u=$(df -m "$h" | tail -1 | awk '{print $3}')
+          echo "r=sha${s}_used${u}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "OW sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }} j3=${{ needs.j3.outputs.r }}"
