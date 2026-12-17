@@ -1,0 +1,71 @@
+name: qa-xbl-serial4
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          touch "$h/.qa-s4-j1-$GITHUB_RUN_ID" 2>/dev/null
+          echo "r=mnt${m}" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=""
+          for k in j1; do [ -e "$h/.qa-s4-$k-$GITHUB_RUN_ID" ] && s="${s}${k}."; done
+          touch "$h/.qa-s4-j2-$GITHUB_RUN_ID" 2>/dev/null
+          echo "r=mnt${m}_seen${s:-none}" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=""
+          for k in j1 j2; do [ -e "$h/.qa-s4-$k-$GITHUB_RUN_ID" ] && s="${s}${k}."; done
+          touch "$h/.qa-s4-j3-$GITHUB_RUN_ID" 2>/dev/null
+          echo "r=mnt${m}_seen${s:-none}" >> "$GITHUB_OUTPUT"
+  j4:
+    needs: j3
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=""
+          for k in j1 j2 j3; do [ -e "$h/.qa-s4-$k-$GITHUB_RUN_ID" ] && s="${s}${k}."; done
+          rm -f "$h"/.qa-s4-* 2>/dev/null
+          echo "r=mnt${m}_seen${s:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3, j4]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "S4 sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }} j3=${{ needs.j3.outputs.r }} j4=${{ needs.j4.outputs.r }}"
