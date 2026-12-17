@@ -1,0 +1,66 @@
+name: qa-xbl-readspeed
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          f="$h/.qa-rs-$GITHUB_RUN_ID"
+          t0=$(date +%s)
+          dd if=/dev/urandom of="$f" bs=1m count=2048 2>/dev/null
+          sync
+          t1=$(date +%s)
+          echo "r=mnt${m}_w$((t1-t0))s" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          f="$h/.qa-rs-$GITHUB_RUN_ID"
+          e=0; [ -e "$f" ] && e=1
+          t0=$(date +%s)
+          cat "$f" > /dev/null 2>&1
+          t1=$(date +%s)
+          cat "$f" > /dev/null 2>&1
+          t2=$(date +%s)
+          echo "r=mnt${m}_exists${e}_read1_$((t1-t0))s_read2_$((t2-t1))s" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          f="$h/.qa-rs-$GITHUB_RUN_ID"
+          e=0; [ -e "$f" ] && e=1
+          t0=$(date +%s)
+          cat "$f" > /dev/null 2>&1
+          t1=$(date +%s)
+          rm -f "$h"/.qa-rs-* 2>/dev/null
+          echo "r=mnt${m}_exists${e}_read_$((t1-t0))s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "RS sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }} j3=${{ needs.j3.outputs.r }}"
