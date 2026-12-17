@@ -1,0 +1,55 @@
+name: qa-xbl-smallfiles2
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          d="$h/.qa-sm2-$GITHUB_RUN_ID"
+          mkdir -p "$d"
+          t0=$(date +%s)
+          for i in $(seq 1 200); do
+            mkdir -p "$d/d$i"
+            for j in $(seq 1 100); do head -c 2000 /dev/urandom > "$d/d$i/f$j"; done
+          done
+          sync
+          t1=$(date +%s)
+          n=$(find "$d" -type f | wc -l | tr -d ' ')
+          echo "r=mnt${m}_n${n}_w$((t1-t0))s" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          d="$h/.qa-sm2-$GITHUB_RUN_ID"
+          t0=$(date +%s)
+          n=$(find "$d" -type f 2>/dev/null | wc -l | tr -d ' ')
+          t1=$(date +%s)
+          find "$d" -type f -exec cat {} + > /dev/null 2>&1
+          t2=$(date +%s)
+          find "$d" -type f -exec cat {} + > /dev/null 2>&1
+          t3=$(date +%s)
+          rm -rf "$h"/.qa-sm2-* 2>/dev/null
+          t4=$(date +%s)
+          echo "r=mnt${m}_n${n}_list$((t1-t0))s_read1_$((t2-t1))s_read2_$((t3-t2))s_rm$((t4-t3))s_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "SM2 sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
