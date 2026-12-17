@@ -1,0 +1,46 @@
+name: qa-xbl-xcset
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-xcset
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two, three, four]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      one: ${{ steps.p.outputs.one }}
+      two: ${{ steps.p.outputs.two }}
+      three: ${{ steps.p.outputs.three }}
+      four: ${{ steps.p.outputs.four }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          xs=""
+          for a in /Applications/Xcode_*.app; do
+            [ -d "$a" ] || continue
+            n=$(basename "$a" .app | sed 's/Xcode_//')
+            b=$(DEVELOPER_DIR="$a/Contents/Developer" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $3}')
+            xs="${xs}${n}:${b},"
+          done
+          cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null | tr ' ' '-')
+          nc=$(sysctl -n hw.ncpu)
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          v="cpu${cpu}_${nc}c_${mem}g_xc=${xs}"
+          echo "${{ matrix.n }}=$v" >> "$GITHUB_OUTPUT"
+          echo "P ${{ matrix.n }} $v"
+  report:
+    needs: probe
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "XS3 one ${{ needs.probe.outputs.one }}"
+          echo "XS3 two ${{ needs.probe.outputs.two }}"
+          echo "XS3 three ${{ needs.probe.outputs.three }}"
+          echo "XS3 four ${{ needs.probe.outputs.four }}"
