@@ -1,0 +1,54 @@
+name: qa-xbl-icewarm
+on:
+  workflow_dispatch:
+jobs:
+  w1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mnt=0; [ -d "$HOME/.xenoci-disk/home" ] && mnt=1
+          dd=$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          s=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c "^SwiftCompile normal" "$RUNNER_TEMP/b.log")
+          echo "r=mnt${mnt}_dd${dd}_rc${rc}_${t}s_c${c}" >> "$GITHUB_OUTPUT"
+  w2:
+    needs: w1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mnt=0; [ -d "$HOME/.xenoci-disk/home" ] && mnt=1
+          dd=$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          s=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c "^SwiftCompile normal" "$RUNNER_TEMP/b.log")
+          echo "r=mnt${mnt}_dd${dd}_rc${rc}_${t}s_c${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [w1, w2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "ICW sum w1=${{ needs.w1.outputs.r }} w2=${{ needs.w2.outputs.r }} res=${{ needs.w1.result }}/${{ needs.w2.result }}"
