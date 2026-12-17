@@ -1,0 +1,23 @@
+name: qa-xbl-appfail
+on: workflow_dispatch
+jobs:
+  f:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          y=$(find . -path ./.git -prune -o -name project.yml -print | head -1)
+          cd "$(dirname "$y")"
+          sf=$(find . -name '*.swift' -not -path './.build/*' | head -1)
+          echo "broken file: $sf"
+          printf '\nlet qaBroken: Int = "x"\n' >> "$sf"
+          xcodegen generate >/dev/null 2>&1
+          p=$(ls -d *.xcodeproj | head -1)
+          xcodebuild build -project "$p" -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?
+          grep -m3 'error:' /tmp/b.log
+          echo "AF2 sum rc=$rc"
+          exit $rc
