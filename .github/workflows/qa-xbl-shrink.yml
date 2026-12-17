@@ -1,0 +1,22 @@
+name: qa-xbl-shrink
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-shrink
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          f="$h/.qa-sh-$GITHUB_RUN_ID"
+          mnt=0; mount | grep -q xenoci-disk && mnt=1
+          u0=$(df -m "$h" | tail -1 | awk '{print $3}')
+          dd if=/dev/urandom of="$f" bs=1m count=1024 2>/dev/null; rc=$?
+          sync
+          u1=$(df -m "$h" | tail -1 | awk '{print $3}')
+          rm -f "$f"; sync
+          u2=$(df -m "$h" | tail -1 | awk '{print $3}')
+          sz=$(df -m "$h" | tail -1 | awk '{print $2}')
+          echo "SH sum mnt=$mnt rc=$rc usedMB before=$u0 written=$u1 deleted=$u2 sizeMB=$sz"
