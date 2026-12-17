@@ -1,0 +1,45 @@
+name: qa-xbl-rtdl
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          n1=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          f1=$(df -g / | awk 'NR==2{print $4}')
+          rc=skip
+          t=0
+          if [ "$n1" -lt 5 ]; then
+            s=$(date +%s)
+            xcodebuild -downloadPlatform iOS -buildVersion 27.0 > "$RUNNER_TEMP/dl.log" 2>&1
+            rc=$?
+            t=$(( $(date +%s) - s ))
+            tail -3 "$RUNNER_TEMP/dl.log"
+          fi
+          n2=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          f2=$(df -g / | awk 'NR==2{print $4}')
+          xcrun simctl create qa-dl com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-0 > "$RUNNER_TEMP/id.txt" 2>/dev/null
+          cr=$?
+          [ $cr -eq 0 ] && xcrun simctl delete "$(cat "$RUNNER_TEMP/id.txt")" >/dev/null 2>&1
+          echo "${{ matrix.r }}=n${n1}to${n2}-free${f1}to${f2}-dl${rc}-t${t}-create${cr}" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: g
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "RDL sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }}"
