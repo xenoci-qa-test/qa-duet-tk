@@ -1,0 +1,41 @@
+name: qa-xbl-img6
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          nc=$(sysctl -n hw.ncpu)
+          os=$(sw_vers -buildVersion)
+          xc=$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+          nx=$(ls -d /Applications/Xcode*.app 2>/dev/null | wc -l | tr -d ' ')
+          tz=$(date +%Z)
+          lg="${LANG:-none}"
+          um=$(umask)
+          py=$(python3 -c 'import platform;print(platform.python_version())')
+          nd=$(node -v 2>/dev/null)
+          rt=$(df -g / | tail -1 | awk '{print $2}')
+          echo "${{ matrix.r }}=c${nc}m${mem}-os${os}-xc${xc}-nx${nx}-${tz}-${lg}-um${um}-py${py}-nd${nd}-root${rt}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "IMG6 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
