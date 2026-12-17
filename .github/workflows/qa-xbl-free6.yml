@@ -1,0 +1,41 @@
+name: qa-xbl-free6
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          rt=$(df -g / | tail -1 | awk '{print $2}')
+          rf=$(df -g / | tail -1 | awk '{print $4}')
+          tf=$(df -g "$RUNNER_TEMP" | tail -1 | awk '{print $4}')
+          df=$(df -g "$HOME/.xenoci-disk" | tail -1 | awk '{print $4}')
+          nx=$(ls -d /Applications/Xcode*.app 2>/dev/null | wc -l | tr -d ' ')
+          miss=""
+          for x in /Applications/Xcode*.app; do :; done
+          for v in 26.4.1 26.6 27.0 27.1 27.2; do
+            [ -d "/Applications/Xcode_$v.app" ] || miss="$miss+$v"
+          done
+          echo "${{ matrix.r }}=m${mem}-root${rt}free${rf}-tmp${tf}-disk${df}-nx${nx}-miss${miss:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "FR6 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
