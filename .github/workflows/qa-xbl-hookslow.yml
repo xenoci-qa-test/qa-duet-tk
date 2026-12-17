@@ -1,0 +1,62 @@
+name: qa-xbl-hookslow
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/qa-hs"
+          mkdir -p "$d"
+          for i in $(seq 1 200); do
+            mkdir -p "$d/d$i"
+            for j in $(seq 1 100); do echo "$i $j" > "$d/d$i/f$j"; done
+          done
+          n=$(find "$d" -type f | wc -l | tr -d ' ')
+          echo "r=temp_n${n}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          d="$h/.qa-hs-$GITHUB_RUN_ID"
+          mkdir -p "$d"
+          for i in $(seq 1 200); do
+            mkdir -p "$d/d$i"
+            for j in $(seq 1 100); do echo "$i $j" > "$d/d$i/f$j"; done
+          done
+          n=$(find "$d" -type f | wc -l | tr -d ' ')
+          echo "r=mnt${m}_n${n}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          n=$(find "$h"/.qa-hs-* -type f 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$h"/.qa-hs-* 2>/dev/null
+          echo "r=mnt${m}_found${n}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "HS sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }}"
