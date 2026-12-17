@@ -1,0 +1,24 @@
+name: qa-xbl-diskinv
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-diskinv
+jobs:
+  inv:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk"
+          h="$d/home"
+          m=0; [ -d "$h" ] && m=1
+          tot=$(du -sm "$d" 2>/dev/null | cut -f1)
+          dd=$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | wc -l | tr -d ' ')
+          sc=$(ls "$h/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          scm=$(du -sm "$h/swiftpm-scratch" 2>/dev/null | cut -f1)
+          spm=$(du -sm "$HOME/Library/Caches/org.swift.swiftpm" 2>/dev/null | cut -f1)
+          pod=$(du -sm "$HOME/Library/Caches/CocoaPods" 2>/dev/null | cut -f1)
+          qa=$(ls -a "$h" 2>/dev/null | grep -c '^\.qa-')
+          old=$(find "$h" -maxdepth 2 -mtime +1 2>/dev/null | wc -l | tr -d ' ')
+          top=$(ls -a "$h" 2>/dev/null | grep -v '^\.\.\?$' | head -15 | tr '\n' ',')
+          echo "INV sum mnt${m} totMB${tot:-0} dd${dd} scratch${sc}_${scm:-0}MB spmMB${spm:-0} podMB${pod:-0} qa${qa} olderThan1d${old} top=${top}"
