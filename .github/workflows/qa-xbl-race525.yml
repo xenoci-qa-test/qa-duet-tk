@@ -1,0 +1,75 @@
+name: qa-xbl-race525
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-race525
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          sc=$(ls "$h/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          d="$h/.qa-r5-$GITHUB_RUN_ID"
+          mkdir -p "$d"
+          for i in $(seq 1 200); do
+            mkdir -p "$d/d$i"
+            for j in $(seq 1 100); do head -c 2000 /dev/urandom > "$d/d$i/f$j"; done
+          done
+          sync
+          echo "r=mnt${m}_sc${sc}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          sc=$(ls "$h/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=mnt${m}_sc${sc}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          sc=$(ls "$h/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=mnt${m}_sc${sc}_st$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  d:
+    needs: a
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          sc=$(ls "$h/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          n=$(find "$h"/.qa-r5-* -type f 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$h"/.qa-r5-* 2>/dev/null
+          echo "r=mnt${m}_sc${sc}_n${n}_st$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c, d]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "R5 sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }} d=${{ needs.d.outputs.r }}"
