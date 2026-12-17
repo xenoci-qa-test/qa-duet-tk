@@ -1,0 +1,35 @@
+name: qa-xbl-icetest
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          s=$(date +%s)
+          xcodebuild test -project IceCubesApp.xcodeproj -scheme AccountTests -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation -collect-test-diagnostics never > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c '^SwiftCompile normal' "$RUNNER_TEMP/t.log")
+          pass=$(grep -Eic "(Test case .* passed|Test .* passed)" "$RUNNER_TEMP/t.log")
+          fail=$(grep -Eic "(Test case .* failed|Test .* failed)" "$RUNNER_TEMP/t.log")
+          res=$(grep -E '\*\* TEST (SUCCEEDED|FAILED) \*\*' "$RUNNER_TEMP/t.log" | tail -1 | tr -cd '[:alnum:]_ ' | tr ' ' '_')
+          e=$(grep -m1 'error:' "$RUNNER_TEMP/t.log" | sed 's/.*error: //' | cut -c1-120 | tr -cd '[:alnum:] ._:-' | tr ' ' '_')
+          echo "r=rc${rc}_${t}s_c${c}_pass${pass}_fail${fail}_res${res}_err${e}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: echo "ICT sum ${{ needs.t.outputs.r }} res=${{ needs.t.result }}"
