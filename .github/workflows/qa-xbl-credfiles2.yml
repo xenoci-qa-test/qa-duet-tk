@@ -1,0 +1,39 @@
+name: qa-xbl-credfiles2
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          out=""
+          for f in .runner .credentials .credentials_rsaparams .env; do
+            p=$(find "$HOME" /opt /usr/local -maxdepth 4 -name "$f" -type f 2>/dev/null | head -1)
+            short=$(echo "$f" | tr -d '.' | tr '_' '-')
+            if [ -z "$p" ]; then out="${out}${short}-none."; continue; fi
+            mode=$(stat -f %Lp "$p" 2>/dev/null)
+            own=$(stat -f %Su "$p" 2>/dev/null)
+            if [ -r "$p" ]; then rd=1; else rd=0; fi
+            dir=$(dirname "$p" | sed "s#$HOME#home#" | tr '/' '-')
+            out="${out}${short}-m${mode}-${own}-read${rd}-in-${dir}."
+          done
+          me=$(id -un)
+          j=$(pgrep -f -i jitconfig 2>/dev/null | wc -l | tr -d ' ')
+          g=$(pgrep -f 'ghs_' 2>/dev/null | wc -l | tr -d ' ')
+          rp=$(pgrep -f 'Runner.Listener' 2>/dev/null | head -1)
+          rown=$(ps -o user= -p "$rp" 2>/dev/null | tr -d ' ')
+          echo "r=${out}me-${me}.listener-owner-${rown:-none}.pgrep-jitconfig-${j}.pgrep-ghs-${g}.${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: probe
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "CRF2 sum ${{ needs.probe.outputs.r }}"
