@@ -1,0 +1,39 @@
+name: qa-xbl-du6
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          rt=$(df -g / | tail -1 | awk '{print $2}')
+          rf=$(df -g / | tail -1 | awk '{print $4}')
+          ap=$(du -sg /Applications 2>/dev/null | awk '{print $1}')
+          dv=$(sudo -n du -sg /Library/Developer 2>/dev/null | awk '{print $1}')
+          hl=$(du -sg "$HOME/Library" 2>/dev/null | awk '{print $1}')
+          vm=$(sudo -n du -sg /private/var/vm 2>/dev/null | awk '{print $1}')
+          rtn=$(xcrun simctl runtime list 2>/dev/null | grep -c Ready)
+          t=$(( $(date +%s) - s ))
+          echo "${{ matrix.r }}=root${rt}free${rf}-app${ap}-dev${dv}-hlib${hl}-vm${vm}-rt${rtn}-t${t}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "DU6 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
