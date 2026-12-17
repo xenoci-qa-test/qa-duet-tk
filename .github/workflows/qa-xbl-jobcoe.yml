@@ -1,0 +1,49 @@
+name: qa-xbl-jobcoe
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-jobcoe
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    outputs:
+      r: ${{ steps.w.outputs.r }}
+    steps:
+      - id: w
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          if [ -d "$h" ]; then m=1; else m=0; fi
+          old=$(ls -a "$h" 2>/dev/null | grep -c '^\.qa-jc-')
+          echo "x" > "$h/.qa-jc-$GITHUB_RUN_ID" 2>/dev/null && w=1 || w=0
+          echo "r=mnt${m}_old${old}_wrote${w}" >> "$GITHUB_OUTPUT"
+          echo "J1 mnt=$m old=$old wrote=$w"
+          exit 1
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          if [ -d "$h" ]; then m=1; else m=0; fi
+          if [ -f "$h/.qa-jc-$GITHUB_RUN_ID" ]; then s=1; else s=0; fi
+          rm -f "$h"/.qa-jc-* 2>/dev/null
+          left=$(ls -a "$h" 2>/dev/null | grep -c '^\.qa-jc-')
+          echo "r=mnt${m}_seen${s}_left${left}" >> "$GITHUB_OUTPUT"
+          echo "J2 mnt=$m seen=$s left=$left"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "JC sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.r }}"
