@@ -1,0 +1,77 @@
+name: qa-xbl-failcost
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-failcost
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      t: ${{ steps.b.outputs.t }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d="$GITHUB_WORKSPACE/fc-$GITHUB_RUN_ID"
+          mkdir -p "$d/Sources/FC"
+          cat > "$d/Package.swift" <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "FC",
+            dependencies: [.package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0")],
+            targets: [.executableTarget(name: "FC", dependencies: [.product(name: "NIOPosix", package: "swift-nio")])]
+          )
+          EOF
+          echo 'import NIOPosix; print("fc")' > "$d/Sources/FC/main.swift"
+          s=$(date +%s); (cd "$d" && swift build > /tmp/b.log 2>&1); rc=$?; e=$(date +%s)
+          echo "t=rc${rc}_${$((e-s))}s" | sed 's/\$//' >> "$GITHUB_OUTPUT"
+          echo "J1 build rc=$rc $((e-s))s, now failing"
+          exit 1
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      t: ${{ steps.b.outputs.t }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d="$GITHUB_WORKSPACE/fc-$GITHUB_RUN_ID"
+          if [ ! -f "$d/Package.swift" ]; then
+            mkdir -p "$d/Sources/FC"
+            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(' '  name: "FC",' '  dependencies: [.package(url: "https://github.com/apple/swift-nio.git", from: "2.60.0")],' '  targets: [.executableTarget(name: "FC", dependencies: [.product(name: "NIOPosix", package: "swift-nio")])]' ')' > "$d/Package.swift"
+            echo 'import NIOPosix; print("fc")' > "$d/Sources/FC/main.swift"
+            pk=new
+          else
+            pk=kept
+          fi
+          s=$(date +%s); (cd "$d" && swift build > /tmp/b.log 2>&1); rc=$?; e=$(date +%s)
+          echo "t=pkg${pk}_rc${rc}_$((e-s))s" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      t: ${{ steps.b.outputs.t }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d="$GITHUB_WORKSPACE/fc-$GITHUB_RUN_ID"
+          pk=kept; [ -f "$d/Package.swift" ] || pk=missing
+          s=$(date +%s); (cd "$d" && swift build > /tmp/b.log 2>&1); rc=$?; e=$(date +%s)
+          rm -rf "$d"
+          echo "t=pkg${pk}_rc${rc}_$((e-s))s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "FC sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.t }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.t }} j3=${{ needs.j3.result }}_${{ needs.j3.outputs.t }}"
