@@ -1,0 +1,54 @@
+name: qa-xbl-iosapp
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-iosapp
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          p=$(find IOSApp -maxdepth 2 -name '*.xcodeproj' | head -1)
+          sc=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes[0]')
+          u0=$(df -m "$h" | tail -1 | awk '{print $3}')
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme "$sc" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/x.log 2>&1; rc=$?
+          e=$(date +%s)
+          c=$(grep -c '^SwiftCompile' /tmp/x.log)
+          u1=$(df -m "$h" | tail -1 | awk '{print $3}')
+          echo "r=p$(basename "$p")_s${sc}_rc${rc}_$((e-s))s_sc${c}_used${u0}to${u1}" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          p=$(find IOSApp -maxdepth 2 -name '*.xcodeproj' | head -1)
+          sc=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes[0]')
+          u0=$(df -m "$h" | tail -1 | awk '{print $3}')
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme "$sc" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/x.log 2>&1; rc=$?
+          e=$(date +%s)
+          c=$(grep -c '^SwiftCompile' /tmp/x.log)
+          u1=$(df -m "$h" | tail -1 | awk '{print $3}')
+          echo "r=rc${rc}_$((e-s))s_sc${c}_used${u0}to${u1}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "IA sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
