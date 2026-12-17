@@ -1,0 +1,35 @@
+name: qa-xbl-icediag
+on: workflow_dispatch
+jobs:
+  d:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/ice"
+          git clone --depth 1 https://github.com/Dimillian/IceCubesApp.git "$d" > /dev/null 2>&1
+          cd "$d"
+          p=$(ls -d *.xcodeproj | head -1)
+          sch=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes | join(",")' | tr -cd '[:alnum:],._-' | cut -c1-120)
+          xcodebuild build -project "$p" -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b1.log 2>&1
+          r1=$?
+          echo "---- try1 errors"; grep 'error' /tmp/b1.log | head -5 | cut -c1-300
+          e1=$(grep -m1 'error:' /tmp/b1.log | sed 's/.*error: //' | cut -c1-120 | tr -cd '[:alnum:] ._:-')
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > /tmp/b2.log 2>&1
+          r2=$?; t2=$(( $(date +%s) - s )); c2=$(grep -c 'SwiftCompile normal' /tmp/b2.log)
+          echo "---- try2 errors"; grep 'error' /tmp/b2.log | head -5 | cut -c1-300
+          e2=$(grep -m1 'error:' /tmp/b2.log | sed 's/.*error: //' | cut -c1-120 | tr -cd '[:alnum:] ._:-')
+          echo "s=schemes[${sch}]_try1rc${r1}_e1[${e1}]_try2rc${r2}_${t2}s_c${c2}_e2[${e2}]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: d
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "ICD sum ${{ needs.d.outputs.s }} result=${{ needs.d.result }}"
