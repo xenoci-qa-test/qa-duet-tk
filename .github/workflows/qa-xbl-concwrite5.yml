@@ -1,0 +1,38 @@
+name: qa-xbl-concwrite5
+on: workflow_dispatch
+jobs:
+  w:
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          touch "$D/.qa-cw5-$GITHUB_RUN_ID-${{ matrix.n }}"
+          sleep 20
+          echo "w ${{ matrix.n }} mnt$(ls -d "$HOME/.xenoci-disk" 2>/dev/null | wc -l | tr -d ' ') ${RUNNER_NAME#xenoci-}"
+  check:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          S=$(ls -a "$D" 2>/dev/null | grep "qa-cw5-$GITHUB_RUN_ID" | sed 's/.*-//' | tr '\n' '.')
+          rm -f "$D"/.qa-cw5-* 2>/dev/null
+          echo "r=kept${S}_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: check
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "CW5 sum ${{needs.check.outputs.r}}"
