@@ -1,0 +1,46 @@
+name: qa-xbl-rebuildo
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-rebuildo
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          touch /tmp/qa-start; sleep 1
+          lt=$(readlink .build 2>/dev/null | sed 's#.*/##')
+          s=$(date +%s); swift build > /tmp/b.log 2>&1; rb=$?; e=$(date +%s)
+          no=$(find -L .build -name '*.o' -newer /tmp/qa-start 2>/dev/null | wc -l | tr -d ' ')
+          ao=$(find -L .build -name '*.o' 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=link${lt:-none}_b${rb}_$((e-s))s_newo${no}_allo${ao}" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          touch /tmp/qa-start; sleep 1
+          lt=$(readlink .build 2>/dev/null | sed 's#.*/##')
+          s=$(date +%s); swift build > /tmp/b.log 2>&1; rb=$?; e=$(date +%s)
+          no=$(find -L .build -name '*.o' -newer /tmp/qa-start 2>/dev/null | wc -l | tr -d ' ')
+          ao=$(find -L .build -name '*.o' 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=link${lt:-none}_b${rb}_$((e-s))s_newo${no}_allo${ao}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "RO2 sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
