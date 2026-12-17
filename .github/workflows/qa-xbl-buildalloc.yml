@@ -1,0 +1,46 @@
+name: qa-xbl-buildalloc
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-buildalloc
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          u0=$(df -m "$h" | tail -1 | awk '{print $3}')
+          s=$(date +%s); swift build > /tmp/b.log 2>&1; rb=$?; m=$(date +%s)
+          swift test > /tmp/t.log 2>&1; rt=$?; e=$(date +%s)
+          u1=$(df -m "$h" | tail -1 | awk '{print $3}')
+          echo "r=b${rb}_$((m-s))s_t${rt}_$((e-m))s_used${u0}to${u1}" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          u0=$(df -m "$h" | tail -1 | awk '{print $3}')
+          s=$(date +%s); swift build > /tmp/b.log 2>&1; rb=$?; m=$(date +%s)
+          swift test > /tmp/t.log 2>&1; rt=$?; e=$(date +%s)
+          u1=$(df -m "$h" | tail -1 | awk '{print $3}')
+          echo "r=b${rb}_$((m-s))s_t${rt}_$((e-m))s_used${u0}to${u1}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "BA2 sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
