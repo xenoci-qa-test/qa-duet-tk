@@ -1,0 +1,53 @@
+name: qa-xbl-fsattr
+on:
+  workflow_dispatch:
+jobs:
+  put:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-fs"
+          rm -rf "$d"; mkdir -p "$d"
+          echo hi > "$d/run.sh"; chmod 755 "$d/run.sh"
+          ln -s run.sh "$d/link.sh"
+          echo x > "$d/attr.txt"; xattr -w com.qa.tag yes "$d/attr.txt"
+          echo lower > "$d/case.txt"
+          echo upper > "$d/CASE.txt"
+          ccount=$(ls "$d" | grep -ic '^case.txt$')
+          t="$RUNNER_TEMP/qa-fs"; mkdir -p "$t"
+          echo lower > "$t/case.txt"; echo upper > "$t/CASE.txt"
+          tcount=$(ls "$t" | grep -ic '^case.txt$')
+          fsd=$(diskutil info "$d" 2>/dev/null | grep -i 'File System Personality' | sed 's/.*: *//' | tr ' ' '-')
+          fst=$(diskutil info "$t" 2>/dev/null | grep -i 'File System Personality' | sed 's/.*: *//' | tr ' ' '-')
+          echo "r=disk_${fsd}_casefiles_${ccount}_temp_${fst}_casefiles_${tcount}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  get:
+    needs: put
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.g.outputs.r }}
+    steps:
+      - id: g
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-fs"
+          if [ -x "$d/run.sh" ]; then ex=1; else ex=0; fi
+          if [ -L "$d/link.sh" ]; then ln=1; else ln=0; fi
+          at=$(xattr -p com.qa.tag "$d/attr.txt" 2>/dev/null || echo none)
+          cs=$(cat "$d/case.txt" 2>/dev/null || echo none)
+          rm -rf "$d"
+          echo "r=exec_${ex}_link_${ln}_xattr_${at}_case_${cs}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [put, get]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "FA sum put=${{ needs.put.outputs.r }} get=${{ needs.get.outputs.r }}"
