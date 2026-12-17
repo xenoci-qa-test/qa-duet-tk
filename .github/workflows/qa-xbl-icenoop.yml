@@ -1,0 +1,35 @@
+name: qa-xbl-icenoop
+on:
+  workflow_dispatch:
+jobs:
+  n:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          xcodebuild -resolvePackageDependencies -project IceCubesApp.xcodeproj -scheme IceCubesApp -skipMacroValidation -skipPackagePluginValidation > /dev/null 2>&1
+          for i in 1 2; do
+            s=$(date +%s)
+            xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation -disableAutomaticPackageResolution -skipPackageUpdates -showBuildTimingSummary > "$RUNNER_TEMP/b$i.log" 2>&1
+            eval "rc$i=$?"
+            eval "t$i=$(( $(date +%s) - s ))"
+            eval "c$i=$(grep -c '^SwiftCompile normal' "$RUNNER_TEMP/b$i.log")"
+          done
+          top=$(sed -n '/Build Timing Summary/,$p' "$RUNNER_TEMP/b1.log" | grep ' seconds' | sort -t'|' -k2 -rn | head -3 | sed 's/ (.*tasks*) *| */:/; s/ seconds/s/' | tr -cd '[:alnum:]:._ ' | tr ' ' '_' | cut -c1-200)
+          echo "r=b1_rc${rc1}_${t1}s_c${c1}_b2_rc${rc2}_${t2}s_c${c2}_top[${top}]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: n
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: echo "ICN sum ${{ needs.n.outputs.r }} res=${{ needs.n.result }}"
