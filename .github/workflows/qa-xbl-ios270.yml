@@ -1,0 +1,42 @@
+name: qa-xbl-ios270
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          n=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' > "$RUNNER_TEMP/xb.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          err=$(grep -m1 -i 'error' "$RUNNER_TEMP/xb.log" | cut -c1-60 | tr -c 'A-Za-z0-9' '_')
+          tests=$(grep -c "Test Case .* passed" "$RUNNER_TEMP/xb.log")
+          echo "${{ matrix.r }}=n${n}-rc${rc}-t${t}-pass${tests}-${err}" >> "$GITHUB_OUTPUT"
+          grep -m3 -i 'error' "$RUNNER_TEMP/xb.log"
+          exit $rc
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: g
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "I270 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
