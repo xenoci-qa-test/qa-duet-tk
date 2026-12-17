@@ -1,0 +1,39 @@
+name: qa-xbl-c6disk
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          t0=$(date -u +%H%M%S)
+          d="$HOME/.xenoci-disk/home"
+          if [ -d "$d" ]; then m=1; else m=0; fi
+          ro=$(mount | grep xenoci-disk | grep -c read-only)
+          w=0
+          f="$d/.qa-c6-${{ matrix.r }}"
+          if [ "$m" = 1 ] && echo x > "$f" 2>/dev/null; then w=1; rm -f "$f"; fi
+          sleep 30
+          t1=$(date -u +%H%M%S)
+          echo "${{ matrix.r }}=m${m}ro${ro}w${w}-${t0}-${t1}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "C6D sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
