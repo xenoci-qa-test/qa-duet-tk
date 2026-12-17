@@ -1,53 +1,51 @@
 name: qa-xbl-wsleft
 on: workflow_dispatch
+concurrency:
+  group: qa-xbl-wsleft
 jobs:
   j1:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.w.outputs.r }}
     steps:
-      - id: pre
-        shell: bash
+      - id: w
         run: |
           set +e +o pipefail
-          n=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | wc -l | tr -d ' ')
-          m=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | grep -c '^qa-ws-')
-          echo "pre=n=$n mk=$m" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-      - id: p
-        shell: bash
-        run: |
-          set +e +o pipefail
-          echo hi > "$GITHUB_WORKSPACE/qa-ws-$GITHUB_RUN_ID"
-          real=$(cd "$GITHUB_WORKSPACE" && pwd -P)
-          sd=n; case "$real" in *xenoci-disk*) sd=y;; esac
-          echo "r=${{ steps.pre.outputs.pre }} ws_disk=$sd wrote=y" >> "$GITHUB_OUTPUT"
+          ws="$GITHUB_WORKSPACE"
+          old=$(ls -A "$ws" 2>/dev/null | wc -l | tr -d ' ')
+          names=$(ls -A "$ws" 2>/dev/null | head -8 | tr '\n' ',')
+          echo "x" > "$ws/.qa-ws-$GITHUB_RUN_ID" && a=1 || a=0
+          echo "x" > "$RUNNER_TEMP/.qa-tmp-$GITHUB_RUN_ID" && b=1 || b=0
+          dev=$(df "$ws" | tail -1 | awk '{print $1}')
+          echo "r=old${old}_ws${a}_tmp${b}_dev${dev}_names${names}" >> "$GITHUB_OUTPUT"
+          echo "J1 old=$old ws=$a tmp=$b dev=$dev names=$names"
   j2:
     needs: j1
+    if: always()
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.c.outputs.r }}
     steps:
-      - id: pre
-        shell: bash
+      - id: c
         run: |
           set +e +o pipefail
-          b=n; [ -e "$GITHUB_WORKSPACE/qa-ws-$GITHUB_RUN_ID" ] && b=y
-          m=$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null | grep -c '^qa-ws-')
-          echo "pre=before_checkout=$b mk=$m" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-      - id: p
-        shell: bash
-        run: |
-          set +e +o pipefail
-          a=n; [ -e "$GITHUB_WORKSPACE/qa-ws-$GITHUB_RUN_ID" ] && a=y
-          rm -f "$GITHUB_WORKSPACE"/qa-ws-* 2>/dev/null
-          echo "r=${{ steps.pre.outputs.pre }} after_checkout=$a" >> "$GITHUB_OUTPUT"
+          ws="$GITHUB_WORKSPACE"
+          a=0; b=0
+          [ -f "$ws/.qa-ws-$GITHUB_RUN_ID" ] && a=1
+          [ -f "$RUNNER_TEMP/.qa-tmp-$GITHUB_RUN_ID" ] && b=1
+          other=$(ls -A "$ws" 2>/dev/null | grep -c '^\.qa-ws-')
+          rm -f "$ws"/.qa-ws-* "$RUNNER_TEMP"/.qa-tmp-* 2>/dev/null
+          dev=$(df "$ws" | tail -1 | awk '{print $1}')
+          echo "r=wsseen${a}_tmpseen${b}_wsmarks${other}_dev${dev}" >> "$GITHUB_OUTPUT"
+          echo "J2 ws=$a tmp=$b marks=$other dev=$dev"
   report:
     needs: [j1, j2]
     if: always()
     runs-on: xenobox-macos-latest
+    timeout-minutes: 5
     steps:
-      - shell: bash
-        run: |
-          echo "WS sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}]"
+      - run: |
+          set +e +o pipefail
+          echo "WS sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
