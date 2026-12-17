@@ -1,0 +1,37 @@
+name: qa-xbl-specbuild
+on:
+  workflow_dispatch:
+jobs:
+  b:
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [one, two]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      one: ${{ steps.s.outputs.one }}
+      two: ${{ steps.s.outputs.two }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          chip=$(sysctl -n machdep.cpu.brand_string 2>/dev/null | tr -d ' ()')
+          nc=$(sysctl -n hw.ncpu)
+          w="$RUNNER_TEMP/sb"; rm -rf "$w"; mkdir -p "$w"; cd "$w"
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git sc
+          cd sc
+          t0=$(date +%s)
+          swift build -c release --scratch-path "$RUNNER_TEMP/sb-scratch" > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t1=$(date +%s)
+          echo "${{ matrix.r }}=${chip}_c${nc}_rc${rc}_build$((t1-t0))s_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "SPB sum one=${{ needs.b.outputs.one }} two=${{ needs.b.outputs.two }}"
