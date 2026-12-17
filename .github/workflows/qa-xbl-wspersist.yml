@@ -1,0 +1,60 @@
+name: qa-xbl-wspersist
+on:
+  workflow_dispatch:
+jobs:
+  put:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          echo left > "$GITHUB_WORKSPACE/qa-ws-left.txt"
+          echo outside > "$GITHUB_WORKSPACE/../qa-ws-outside.txt"
+          src="$RUNNER_TEMP/src"; rm -rf "$src"; mkdir -p "$src"; cd "$src"
+          git init -q .
+          lo=$(echo lower | git hash-object -w --stdin)
+          up=$(echo upper | git hash-object -w --stdin)
+          git update-index --add --cacheinfo 100644 "$lo" a.txt
+          git update-index --add --cacheinfo 100644 "$up" A.txt
+          git -c user.name=qa -c user.email=qa@example.invalid commit -qm two
+          tracked=$(git ls-files | wc -l | tr -d ' ')
+          dst="$GITHUB_WORKSPACE/../qa-case-clone"; rm -rf "$dst"
+          git clone -q "$src" "$dst" 2> "$RUNNER_TEMP/clone.err"
+          warn=$(grep -ci 'collid' "$RUNNER_TEMP/clone.err")
+          onfs=$(ls "$dst" | grep -ic '^a.txt$')
+          dirty=$(git -C "$dst" status --porcelain | wc -l | tr -d ' ')
+          rm -rf "$dst"
+          echo "r=tracked_${tracked}_onfs_${onfs}_collidewarn_${warn}_dirty_${dirty}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  get:
+    needs: put
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.g.outputs.r }}
+    steps:
+      - id: pre
+        run: |
+          set +e +o pipefail
+          if [ -e "$GITHUB_WORKSPACE/qa-ws-left.txt" ]; then a=1; else a=0; fi
+          echo "a=$a" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - id: g
+        run: |
+          set +e +o pipefail
+          if [ -e "$GITHUB_WORKSPACE/qa-ws-left.txt" ]; then b=1; else b=0; fi
+          if [ -e "$GITHUB_WORKSPACE/../qa-ws-outside.txt" ]; then o=1; else o=0; fi
+          rm -f "$GITHUB_WORKSPACE/qa-ws-left.txt" "$GITHUB_WORKSPACE/../qa-ws-outside.txt"
+          echo "r=inws_before_checkout_${{ steps.pre.outputs.a }}_after_checkout_${b}_outside_${o}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [put, get]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "WP sum put=${{ needs.put.outputs.r }} get=${{ needs.get.outputs.r }}"
