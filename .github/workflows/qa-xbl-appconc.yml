@@ -1,0 +1,52 @@
+name: qa-xbl-appconc
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd IOSApp && xcodegen generate >/dev/null 2>&1
+          s=$(date +%s)
+          xcodebuild build -project QAApp.xcodeproj -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          echo "s=rc${rc}_${e}s_c${c}_end$(date +%H%M%S)" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd IOSApp
+          printf '\nfunc qaConcB() -> Int { 42 }\n' >> Sources/QAApp.swift
+          xcodegen generate >/dev/null 2>&1
+          s=$(date +%s)
+          xcodebuild build -project QAApp.xcodeproj -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          echo "s=rc${rc}_${e}s_c${c}_end$(date +%H%M%S)" >> "$GITHUB_OUTPUT"
+  c:
+    needs: [a, b]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          cd IOSApp && xcodegen generate >/dev/null 2>&1
+          s=$(date +%s)
+          xcodebuild build -project QAApp.xcodeproj -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          echo "ACN sum a=${{ needs.a.outputs.s }} b=${{ needs.b.outputs.s }} c=rc${rc}_${e}s_c${c}"
