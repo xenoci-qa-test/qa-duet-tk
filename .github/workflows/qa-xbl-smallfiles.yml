@@ -1,54 +1,51 @@
 name: qa-xbl-smallfiles
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  j1:
+  put:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     outputs:
       r: ${{ steps.p.outputs.r }}
     steps:
       - id: p
         run: |
           set +e +o pipefail
-          h="$HOME/.xenoci-disk/home"
-          m=0; [ -d "$h" ] && m=1
-          d="$h/.qa-sm-$GITHUB_RUN_ID"
-          mkdir -p "$d"
+          d="$HOME/.xenoci-disk/home/qa-small"
+          rm -rf "$d"; mkdir -p "$d"
+          head -c 10240 /dev/urandom > "$RUNNER_TEMP/seed.bin"
           t0=$(date +%s)
-          for i in $(seq 1 200); do
-            mkdir -p "$d/d$i"
-            for j in $(seq 1 100); do head -c 2000 /dev/urandom > "$d/d$i/f$j"; done
+          i=0
+          while [ $i -lt 20000 ]; do
+            cp "$RUNNER_TEMP/seed.bin" "$d/f$i"
+            i=$((i+1))
           done
-          sync
           t1=$(date +%s)
-          n=$(find "$d" -type f | wc -l | tr -d ' ')
-          echo "r=mnt${m}_n${n}_w$((t1-t0))s" >> "$GITHUB_OUTPUT"
-  j2:
-    needs: j1
+          n=$(ls "$d" | wc -l | tr -d ' ')
+          m=$(du -sm "$d" | cut -f1)
+          echo "r=files_${n}_size_${m}MB_in_$((t1-t0))s_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  get:
+    needs: put
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.g.outputs.r }}
     steps:
-      - id: p
+      - id: g
         run: |
           set +e +o pipefail
-          h="$HOME/.xenoci-disk/home"
-          m=0; [ -d "$h" ] && m=1
-          d="$h/.qa-sm-$GITHUB_RUN_ID"
+          d="$HOME/.xenoci-disk/home/qa-small"
+          n=$(ls "$d" 2>/dev/null | wc -l | tr -d ' ')
           t0=$(date +%s)
-          n=$(find "$d" -type f 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$d"
           t1=$(date +%s)
-          find "$d" -type f -exec cat {} + > /dev/null 2>&1
-          t2=$(date +%s)
-          find "$d" -type f -exec cat {} + > /dev/null 2>&1
-          t3=$(date +%s)
-          rm -rf "$h"/.qa-sm-* 2>/dev/null
-          echo "r=mnt${m}_n${n}_list$((t1-t0))s_read1_$((t2-t1))s_read2_$((t3-t2))s" >> "$GITHUB_OUTPUT"
+          echo "r=seen_${n}_rm_$((t1-t0))s_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
   report:
-    needs: [j1, j2]
+    needs: [put, get]
     if: always()
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - run: echo "SM sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
+      - run: |
+          set +e +o pipefail
+          echo "SF sum put=${{ needs.put.outputs.r }} get=${{ needs.get.outputs.r }}"
