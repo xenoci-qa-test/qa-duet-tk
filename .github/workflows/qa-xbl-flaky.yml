@@ -1,0 +1,59 @@
+name: qa-xbl-flaky
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-flaky
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.x.outputs.r }}
+    steps:
+      - id: x
+        run: |
+          set +e +o pipefail
+          d=/tmp/qa-fl
+          rm -rf "$d" /tmp/qa-fl-mark
+          mkdir -p "$d/Sources/FL" "$d/Tests/FLTests"
+          cat > "$d/Package.swift" <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "FL", products: [.library(name: "FL", targets: ["FL"])], targets: [.target(name: "FL"), .testTarget(name: "FLTests", dependencies: ["FL"])])
+          EOF
+          echo 'public func one() -> Int { 1 }' > "$d/Sources/FL/FL.swift"
+          cat > "$d/Tests/FLTests/FLTests.swift" <<'EOF'
+          import XCTest
+          import FL
+          final class FLTests: XCTestCase {
+            func testFlaky() {
+              let m = "/tmp/qa-fl-mark"
+              if !FileManager.default.fileExists(atPath: m) {
+                FileManager.default.createFile(atPath: m, contents: nil)
+                XCTFail("first try fails on purpose")
+              }
+              XCTAssertEqual(one(), 1)
+            }
+            func testStable() { XCTAssertEqual(one(), 1) }
+          }
+          EOF
+          cd "$d"
+          s=$(date +%s)
+          xcodebuild test -scheme FL -destination 'platform=macOS' -retry-tests-on-failure -test-iterations 3 > /tmp/t.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          f=$(grep -c 'first try fails on purpose' /tmp/t.log)
+          ok=$(grep -c "passed (" /tmp/t.log)
+          ts=$(grep -E '^\*\* TEST (SUCCEEDED|FAILED)' /tmp/t.log | tail -1 | tr ' ' '_')
+          tail -5 /tmp/t.log
+          echo "r=rc${rc}_t${t}s_firstfail${f}_passedlines${ok}_${ts}" >> "$GITHUB_OUTPUT"
+          echo "FL rc=$rc t=$t firstfail=$f passed=$ok $ts"
+          exit $rc
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "FL sum t=${{ needs.t.result }}_${{ needs.t.outputs.r }}"
