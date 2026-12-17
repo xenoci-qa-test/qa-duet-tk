@@ -1,54 +1,45 @@
 name: qa-xbl-concfail
 on: workflow_dispatch
 jobs:
-  good:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [good, bad]
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    outputs:
+      r_good: ${{ steps.s.outputs.r_good }}
+      r_bad: ${{ steps.s.outputs.r_bad }}
     steps:
-      - run: |
+      - id: s
+        run: |
           set +e +o pipefail
-          d="$RUNNER_TEMP/qa-cf-good"
-          rm -rf "$d"
-          git clone -q --depth 1 https://github.com/apple/swift-argument-parser.git "$d"
-          cd "$d"
-          swift build > /tmp/b.log 2>&1
-          echo "good build rc=$?"
-  bad:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 10
-    steps:
-      - run: |
-          set +e +o pipefail
-          d="$RUNNER_TEMP/qa-cf-bad"
-          rm -rf "$d"
-          git clone -q --depth 1 https://github.com/apple/swift-collections.git "$d"
-          cd "$d"
-          swift build > /tmp/b.log 2>&1
-          echo "bad build rc=$?, failing on purpose"
-          exit 1
+          D="$HOME/.xenoci-disk/home"
+          touch "$D/.qa-cf-$GITHUB_RUN_ID-${{ matrix.n }}"
+          sleep 20
+          echo "r_${{ matrix.n }}=${{ matrix.n }}_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+          if [ "${{ matrix.n }}" = "bad" ]; then exit 1; fi
+          exit 0
   check:
-    needs: [good, bad]
+    needs: w
     if: always()
     runs-on: xenobox-macos-latest
     timeout-minutes: 5
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.s.outputs.r }}
     steps:
-      - id: p
+      - id: s
         run: |
           set +e +o pipefail
-          sd="$HOME/.xenoci-disk/home/swiftpm-scratch"
-          m=0; [ -d "$HOME/.xenoci-disk/home" ] && m=1
-          ga=0; bc=0
-          for x in $(find "$sd" -mindepth 1 -maxdepth 1 -type d -mmin -15 2>/dev/null); do
-            if find "$x" -maxdepth 4 -name 'ArgumentParser*' 2>/dev/null | grep -q .; then ga=$((ga+1)); rm -rf "$x"; continue; fi
-            if find "$x" -maxdepth 4 -name 'OrderedCollections*' 2>/dev/null | grep -q .; then bc=$((bc+1)); rm -rf "$x"; fi
-          done
-          echo "r=mnt${m}_goodkept${ga}_badkept${bc}" >> "$GITHUB_OUTPUT"
+          D="$HOME/.xenoci-disk/home"
+          S=$(ls -a "$D" 2>/dev/null | grep "qa-cf-$GITHUB_RUN_ID" | sed 's/.*-//' | tr '\n' '.')
+          rm -f "$D"/.qa-cf-* 2>/dev/null
+          echo "r=kept${S}" >> "$GITHUB_OUTPUT"
   report:
-    needs: [good, bad, check]
+    needs: [w, check]
     if: always()
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - run: echo "CF sum good=${{ needs.good.result }} bad=${{ needs.bad.result }} check=${{ needs.check.outputs.r }}"
+      - run: echo "CF sum ${{needs.w.outputs.r_good}} ${{needs.w.outputs.r_bad}} ${{needs.check.outputs.r}}"
