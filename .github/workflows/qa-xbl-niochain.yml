@@ -1,0 +1,60 @@
+name: qa-xbl-niochain
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-niochain
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d=/tmp/qa-nio
+          rm -rf "$d"
+          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
+          cd "$d"
+          pre=0; [ -e .build ] && pre=1
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'Compiling' /tmp/b.log)
+          tail -3 /tmp/b.log
+          echo "r=pre${pre}_rc${rc}_t${t}s_comp${c}" >> "$GITHUB_OUTPUT"
+          echo "J1 pre=$pre rc=$rc t=$t comp=$c"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        run: |
+          set +e +o pipefail
+          d=/tmp/qa-nio
+          rm -rf "$d"
+          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
+          cd "$d"
+          pre=0; [ -e .build ] && pre=1
+          s=$(date +%s)
+          swift build > /tmp/b.log 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'Compiling' /tmp/b.log)
+          tail -3 /tmp/b.log
+          echo "r=pre${pre}_rc${rc}_t${t}s_comp${c}" >> "$GITHUB_OUTPUT"
+          echo "J2 pre=$pre rc=$rc t=$t comp=$c"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "NC sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.r }}"
