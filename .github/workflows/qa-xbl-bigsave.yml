@@ -1,49 +1,44 @@
 name: qa-xbl-bigsave
 on: workflow_dispatch
 jobs:
-  j1:
+  put:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.s.outputs.r }}
     steps:
-      - id: p
+      - id: s
         run: |
           set +e +o pipefail
-          h="$HOME/.xenoci-disk/home"
-          m=0; [ -d "$h" ] && m=1
-          f="$h/.qa-bs-$GITHUB_RUN_ID"
-          t0=$(date +%s)
-          dd if=/dev/urandom of="$f" bs=1m count=2048 2>/dev/null
-          sync
-          t1=$(date +%s)
-          sz=$(stat -f %z "$f" 2>/dev/null)
-          sh=$(shasum -a 256 "$f" 2>/dev/null | cut -c1-12)
-          echo "r=mnt${m}_w$((t1-t0))s_sz${sz}_sha${sh}" >> "$GITHUB_OUTPUT"
-  j2:
-    needs: j1
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    outputs:
-      r: ${{ steps.p.outputs.r }}
-    steps:
-      - id: p
-        run: |
-          set +e +o pipefail
-          h="$HOME/.xenoci-disk/home"
-          m=0; [ -d "$h" ] && m=1
-          f="$h/.qa-bs-$GITHUB_RUN_ID"
-          e=0; [ -e "$f" ] && e=1
-          sz=$(stat -f %z "$f" 2>/dev/null)
-          t0=$(date +%s)
-          sh=$(shasum -a 256 "$f" 2>/dev/null | cut -c1-12)
-          t1=$(date +%s)
-          rm -f "$h"/.qa-bs-* 2>/dev/null
-          echo "r=mnt${m}_exists${e}_sz${sz}_r$((t1-t0))s_sha${sh}" >> "$GITHUB_OUTPUT"
-  report:
-    needs: [j1, j2]
+          D="$HOME/.xenoci-disk/home"
+          T0=$(date +%s)
+          dd if=/dev/urandom of="$D/qa-big5.bin" bs=1m count=5120 2>/dev/null
+          RC=$?
+          T1=$(date +%s)
+          SZ=$(( $(stat -f %z "$D/qa-big5.bin" 2>/dev/null || echo 0) / 1048576 ))
+          echo "r=put_rc${RC}_${SZ}MB_$((T1-T0))s_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  get:
+    needs: put
     if: always()
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
     steps:
-      - run: echo "BS sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          SZ=$(( $(stat -f %z "$D/qa-big5.bin" 2>/dev/null || echo 0) / 1048576 ))
+          T0=$(date +%s)
+          cat "$D/qa-big5.bin" > /dev/null 2>&1
+          T1=$(date +%s)
+          rm -f "$D/qa-big5.bin"
+          echo "r=get_${SZ}MB_read$((T1-T0))s_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [put, get]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "BS sum ${{needs.put.outputs.r}} ${{needs.get.outputs.r}}"
