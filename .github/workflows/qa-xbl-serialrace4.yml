@@ -1,0 +1,65 @@
+name: qa-xbl-serialrace4
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          touch "$D/.qa-sr4-$GITHUB_RUN_ID-j1"
+          echo "r=j1saw$(ls -a "$D" 2>/dev/null | grep -c "qa-sr4-$GITHUB_RUN_ID")" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          touch "$D/.qa-sr4-$GITHUB_RUN_ID-j2"
+          echo "r=j2saw$(ls -a "$D" 2>/dev/null | grep "qa-sr4-$GITHUB_RUN_ID" | sed 's/.*-//' | tr '\n' '.')" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          touch "$D/.qa-sr4-$GITHUB_RUN_ID-j3"
+          echo "r=j3saw$(ls -a "$D" 2>/dev/null | grep "qa-sr4-$GITHUB_RUN_ID" | sed 's/.*-//' | tr '\n' '.')" >> "$GITHUB_OUTPUT"
+  j4:
+    needs: j3
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          S=$(ls -a "$D" 2>/dev/null | grep "qa-sr4-$GITHUB_RUN_ID" | sed 's/.*-//' | tr '\n' '.')
+          rm -f "$D"/.qa-sr4-* 2>/dev/null
+          echo "r=j4saw${S}_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3, j4]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "SR4 sum ${{needs.j1.outputs.r}} ${{needs.j2.outputs.r}} ${{needs.j3.outputs.r}} ${{needs.j4.outputs.r}}"
