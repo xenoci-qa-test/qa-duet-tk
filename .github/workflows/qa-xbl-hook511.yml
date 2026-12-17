@@ -1,0 +1,51 @@
+name: qa-xbl-hook511
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H511 j1 ${RUNNER_NAME}"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H511 j2 ${RUNNER_NAME}"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H511 j3 ${RUNNER_NAME}"
+  j4:
+    needs: j3
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H511 j4 ${RUNNER_NAME}"
+  j5:
+    needs: j4
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H511 j5 ${RUNNER_NAME}"
+  j6:
+    needs: j5
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H511 sum j6 ${RUNNER_NAME}"
