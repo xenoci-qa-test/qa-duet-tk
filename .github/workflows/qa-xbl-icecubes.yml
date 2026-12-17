@@ -1,0 +1,54 @@
+name: qa-xbl-icecubes
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/ice"
+          s=$(date +%s); git clone --depth 1 https://github.com/Dimillian/IceCubesApp.git "$d" > /dev/null 2>&1; cr=$?; ct=$(( $(date +%s) - s ))
+          mb=$(du -sm "$d" | cut -f1)
+          cd "$d"
+          p=$(ls -d *.xcodeproj | head -1)
+          sc=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes[0] // "none"')
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme "$sc" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          er=$(grep -m1 'error:' /tmp/b.log | cut -c1-80 | tr -cd '[:alnum:] ._:-')
+          sc=$(echo "$sc" | tr -cd '[:alnum:]._-')
+          echo "s=clone${cr}_${ct}s_${mb}MB_sc[${sc}]_rc${rc}_${e}s_c${c}_err[${er}]" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/ice"
+          s=$(date +%s); git clone --depth 1 https://github.com/Dimillian/IceCubesApp.git "$d" > /dev/null 2>&1; cr=$?; ct=$(( $(date +%s) - s ))
+          cd "$d"
+          p=$(ls -d *.xcodeproj | head -1)
+          sc=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes[0] // "none"')
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme "$sc" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          er=$(grep -m1 'error:' /tmp/b.log | cut -c1-80 | tr -cd '[:alnum:] ._:-')
+          echo "s=clone${cr}_${ct}s_rc${rc}_${e}s_c${c}_err[${er}]" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "ICE sum j1=${{ needs.j1.outputs.s }} j2=${{ needs.j2.outputs.s }} r1=${{ needs.j1.result }} r2=${{ needs.j2.result }}"
