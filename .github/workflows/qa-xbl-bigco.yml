@@ -1,0 +1,63 @@
+name: qa-xbl-bigco
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-bigco
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      s: ${{ steps.st.outputs.s }}
+      r: ${{ steps.m.outputs.r }}
+    steps:
+      - id: st
+        run: echo "s=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: apple/swift
+          path: big
+          fetch-depth: 1
+      - id: m
+        run: |
+          set +e +o pipefail
+          t=$(( $(date +%s) - ${{ steps.st.outputs.s }} ))
+          mb=$(du -sm big 2>/dev/null | awk '{print $1}')
+          n=$(cd big && git ls-files | wc -l | tr -d ' ')
+          echo "r=t${t}s_mb${mb}_files${n}" >> "$GITHUB_OUTPUT"
+          echo "J1 t=$t mb=$mb files=$n"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.m.outputs.r }}
+    steps:
+      - id: st
+        run: |
+          set +e +o pipefail
+          pre=0; [ -d big/.git ] && pre=1
+          echo "s=$(date +%s)" >> "$GITHUB_OUTPUT"
+          echo "pre=$pre" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: apple/swift
+          path: big
+          fetch-depth: 1
+      - id: m
+        run: |
+          set +e +o pipefail
+          t=$(( $(date +%s) - ${{ steps.st.outputs.s }} ))
+          mb=$(du -sm big 2>/dev/null | awk '{print $1}')
+          n=$(cd big && git ls-files | wc -l | tr -d ' ')
+          echo "r=pre${{ steps.st.outputs.pre }}_t${t}s_mb${mb}_files${n}" >> "$GITHUB_OUTPUT"
+          echo "J2 t=$t mb=$mb files=$n"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "BCO sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.r }}"
