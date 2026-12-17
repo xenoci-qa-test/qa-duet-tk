@@ -1,0 +1,45 @@
+name: qa-xbl-cpu6
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          cat > "$RUNNER_TEMP/b.py" <<'EOF'
+          import time
+          s = time.time()
+          x = 0
+          for i in range(20000000):
+              x += i * i
+          print(int((time.time() - s) * 1000))
+          EOF
+          one=$(python3 "$RUNNER_TEMP/b.py")
+          nc=$(sysctl -n hw.ncpu)
+          s=$(date +%s)
+          seq 1 "$nc" | xargs -P "$nc" -I{} python3 "$RUNNER_TEMP/b.py" > /dev/null
+          all=$(( $(date +%s) - s ))
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          chip=$(sysctl -n machdep.cpu.brand_string | tr -d ' ()')
+          echo "${{ matrix.r }}=${chip}-c${nc}-m${mem}-one${one}ms-all${all}s" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "CPU6 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
