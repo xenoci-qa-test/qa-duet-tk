@@ -1,0 +1,50 @@
+name: qa-xbl-contfail2
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-contfail2
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          old=$(ls -d "$h"/.qa-sm2-* "$h"/.qa-cf-* 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$h"/.qa-sm2-* "$h"/.qa-cf-* 2>/dev/null
+          echo "cf2" > "$h/.qa-cf2-$GITHUB_RUN_ID" 2>/dev/null
+          w=0; [ -f "$h/.qa-cf2-$GITHUB_RUN_ID" ] && w=1
+          echo "r=mnt${m}_old${old}_wrote${w}" >> "$GITHUB_OUTPUT"
+      - id: bad
+        continue-on-error: true
+        run: |
+          echo "failing on purpose"
+          exit 1
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=0; [ -f "$h/.qa-cf2-$GITHUB_RUN_ID" ] && s=1
+          left=$(ls -d "$h"/.qa-sm2-* 2>/dev/null | wc -l | tr -d ' ')
+          rm -f "$h"/.qa-cf2-* 2>/dev/null
+          echo "r=mnt${m}_seen${s}_smleft${left}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "CF2 sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
