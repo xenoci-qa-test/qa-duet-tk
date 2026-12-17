@@ -1,0 +1,62 @@
+name: qa-xbl-empty4
+on:
+  workflow_dispatch:
+jobs:
+  e1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=dd$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  e2:
+    needs: e1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=dd$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  e3:
+    needs: e2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=dd$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  e4:
+    needs: e3
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "r=dd$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | grep -c IceCubesApp)_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [e1, e2, e3, e4]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: echo "E4 sum ${{ needs.e1.outputs.r }} ${{ needs.e2.outputs.r }} ${{ needs.e3.outputs.r }} ${{ needs.e4.outputs.r }}"
