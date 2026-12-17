@@ -1,0 +1,46 @@
+name: qa-xbl-churn
+on:
+  workflow_dispatch:
+jobs:
+  churn:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          f="$HOME/.xenoci-disk/home/qa-churn.bin"
+          b0=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          t0=$(date +%s)
+          dd if=/dev/urandom of="$f" bs=1m count=3072 2>/dev/null
+          t1=$(date +%s)
+          sz=$(( $(stat -f %z "$f" 2>/dev/null || echo 0) / 1048576 ))
+          rm -f "$f"
+          b1=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          echo "r=wrote_${sz}MB_in_$((t1-t0))s_home_before_${b0}MB_after_${b1}MB_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  after:
+    needs: churn
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.a.outputs.r }}
+    steps:
+      - id: a
+        run: |
+          set +e +o pipefail
+          t0=$(date +%s)
+          f="$HOME/.xenoci-disk/home/qa-churn.bin"
+          if [ -e "$f" ]; then seen=1; rm -f "$f"; else seen=0; fi
+          h=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          echo "r=file_seen_${seen}_home_${h}MB_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [churn, after]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "CH sum churn=${{ needs.churn.outputs.r }} after=${{ needs.after.outputs.r }}"
