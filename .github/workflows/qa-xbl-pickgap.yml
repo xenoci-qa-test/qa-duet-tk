@@ -1,0 +1,31 @@
+name: qa-xbl-pickgap
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c, d]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      a: ${{ steps.s.outputs.a }}
+      b: ${{ steps.s.outputs.b }}
+      c: ${{ steps.s.outputs.c }}
+      d: ${{ steps.s.outputs.d }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          t=$(date -u +%H%M%S)
+          echo "${{ matrix.r }}=first_step_utc_${t}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "PG sum a=${{ needs.g.outputs.a }} b=${{ needs.g.outputs.b }} c=${{ needs.g.outputs.c }} d=${{ needs.g.outputs.d }}"
