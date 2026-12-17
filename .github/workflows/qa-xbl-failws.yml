@@ -1,0 +1,59 @@
+name: qa-xbl-failws
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-failws
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo x > "$GITHUB_WORKSPACE/.qa-fw1-$GITHUB_RUN_ID"
+          mkdir -p "$HOME/.xenoci-disk/home" 2>/dev/null
+          echo x > "$HOME/.xenoci-disk/home/.qa-fw1h-$GITHUB_RUN_ID" 2>/dev/null
+          echo "J1 wrote, now failing"
+          exit 1
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          ws=0; [ -f "$GITHUB_WORKSPACE/.qa-fw1-$GITHUB_RUN_ID" ] && ws=1
+          hm=0; [ -f "$HOME/.xenoci-disk/home/.qa-fw1h-$GITHUB_RUN_ID" ] && hm=1
+          mnt=0; mount | grep -q xenoci-disk && mnt=1
+          echo x > "$GITHUB_WORKSPACE/.qa-fw2-$GITHUB_RUN_ID"
+          echo x > "$HOME/.xenoci-disk/home/.qa-fw2h-$GITHUB_RUN_ID" 2>/dev/null
+          echo "r=mnt${mnt}_failws${ws}_failhome${hm}" >> "$GITHUB_OUTPUT"
+  j3:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          ws=0; [ -f "$GITHUB_WORKSPACE/.qa-fw2-$GITHUB_RUN_ID" ] && ws=1
+          hm=0; [ -f "$HOME/.xenoci-disk/home/.qa-fw2h-$GITHUB_RUN_ID" ] && hm=1
+          w1=0; [ -f "$GITHUB_WORKSPACE/.qa-fw1-$GITHUB_RUN_ID" ] && w1=1
+          mnt=0; mount | grep -q xenoci-disk && mnt=1
+          rm -f "$GITHUB_WORKSPACE"/.qa-fw* "$HOME/.xenoci-disk/home"/.qa-fw* 2>/dev/null
+          echo "r=mnt${mnt}_okws${ws}_okhome${hm}_failws${w1}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, j3]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "FW sum j1=${{ needs.j1.result }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.r }} j3=${{ needs.j3.result }}_${{ needs.j3.outputs.r }}"
