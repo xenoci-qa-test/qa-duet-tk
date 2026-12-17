@@ -1,0 +1,45 @@
+name: qa-xbl-fstype
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          fsof() {
+            dev=$(df "$1" 2>/dev/null | tail -1 | awk '{print $1}')
+            mount | grep "^$dev " | head -1 | sed 's/.*(//; s/).*//' | tr -d ' ' | tr ',' '-'
+          }
+          dk=$(fsof "$HOME/.xenoci-disk")
+          ws=$(fsof "$GITHUB_WORKSPACE")
+          tp=$(fsof "$RUNNER_TEMP")
+          src="$RUNNER_TEMP/src"; rm -rf "$src"; mkdir -p "$src"; cd "$src"
+          git init -q .
+          git config core.ignorecase false
+          echo lower > a.txt
+          git add a.txt
+          echo upper > A.txt
+          git add A.txt
+          git -c user.name=qa -c user.email=qa@example.invalid commit -qm two
+          tracked=$(git ls-files | wc -l | tr -d ' ')
+          dst="$GITHUB_WORKSPACE/qa-case-clone"; rm -rf "$dst"
+          git clone -q "$src" "$dst" 2> "$RUNNER_TEMP/clone.err"
+          warn=$(grep -ci 'collid' "$RUNNER_TEMP/clone.err")
+          onfs=$(ls "$dst" | grep -ic '^a.txt$')
+          dirty=$(git -C "$dst" status --porcelain | wc -l | tr -d ' ')
+          rm -rf "$dst"
+          echo "r=disk_${dk}_ws_${ws}_temp_${tp}_tracked_${tracked}_onfs_${onfs}_collidewarn_${warn}_dirty_${dirty}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: probe
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "FT sum ${{ needs.probe.outputs.r }}"
