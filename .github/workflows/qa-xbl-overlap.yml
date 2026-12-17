@@ -1,0 +1,72 @@
+name: qa-xbl-overlap
+on: workflow_dispatch
+jobs:
+  long:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          touch "$h/.qa-ov-long-$GITHUB_RUN_ID" 2>/dev/null
+          sleep 90
+          echo "r=mnt${m}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  short:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          touch "$h/.qa-ov-short-$GITHUB_RUN_ID" 2>/dev/null
+          sleep 15
+          echo "r=mnt${m}_end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  next:
+    needs: short
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=""
+          for k in long short; do [ -e "$h/.qa-ov-$k-$GITHUB_RUN_ID" ] && s="${s}${k}."; done
+          touch "$h/.qa-ov-next-$GITHUB_RUN_ID" 2>/dev/null
+          sleep 5
+          echo "r=mnt${m}_st$(date -u +%H%M%S)_seen${s:-none}" >> "$GITHUB_OUTPUT"
+  check:
+    needs: [long, next]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=""
+          for k in long short next; do [ -e "$h/.qa-ov-$k-$GITHUB_RUN_ID" ] && s="${s}${k}."; done
+          rm -f "$h"/.qa-ov-* 2>/dev/null
+          echo "r=mnt${m}_seen${s:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [long, short, next, check]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "OV sum long=${{ needs.long.outputs.r }} short=${{ needs.short.outputs.r }} next=${{ needs.next.outputs.r }} check=${{ needs.check.outputs.r }}"
