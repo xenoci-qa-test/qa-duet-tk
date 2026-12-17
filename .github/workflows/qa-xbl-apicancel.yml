@@ -1,0 +1,53 @@
+name: qa-xbl-apicancel
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: qa-xbl-apicancel
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          if [ -d "$h" ]; then m=1; else m=0; fi
+          echo "x" > "$h/.qa-ac-$GITHUB_RUN_ID" 2>/dev/null && wr=1 || wr=0
+          echo "r=mnt${m}_wrote${wr}_st$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+          echo "W mnt=$m wrote=$wr"
+          for i in $(seq 1 30); do echo "alive $i $(date -u +%H:%M:%S)"; sleep 5; done
+  k:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          sleep 25
+          t=$(date -u +%H%M%S)
+          gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1
+          rc=$?
+          echo "r=cancel_rc${rc}_at${t}" >> "$GITHUB_OUTPUT"
+          echo "K cancel rc=$rc at=$t"
+          sleep 60
+  report:
+    needs: [w, k]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          if [ -f "$h/.qa-ac-$GITHUB_RUN_ID" ]; then s=1; else s=0; fi
+          rm -f "$h"/.qa-ac-* 2>/dev/null
+          echo "AC sum w=${{ needs.w.result }}_${{ needs.w.outputs.r }} k=${{ needs.k.result }}_${{ needs.k.outputs.r }} report_seen=$s end=$(date -u +%H%M%S)"
