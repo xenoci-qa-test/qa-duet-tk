@@ -1,0 +1,37 @@
+name: qa-xbl-conc8
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c, d, e, f, g, h]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      a: ${{ steps.s.outputs.a }}
+      b: ${{ steps.s.outputs.b }}
+      c: ${{ steps.s.outputs.c }}
+      d: ${{ steps.s.outputs.d }}
+      e: ${{ steps.s.outputs.e }}
+      f: ${{ steps.s.outputs.f }}
+      g: ${{ steps.s.outputs.g }}
+      h: ${{ steps.s.outputs.h }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          t0=$(date -u +%H%M%S)
+          sleep 40
+          t1=$(date -u +%H%M%S)
+          echo "${{ matrix.r }}=${t0}-${t1}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "C8 sum a=${{ needs.g.outputs.a }} b=${{ needs.g.outputs.b }} c=${{ needs.g.outputs.c }} d=${{ needs.g.outputs.d }} e=${{ needs.g.outputs.e }} f=${{ needs.g.outputs.f }} g=${{ needs.g.outputs.g }} h=${{ needs.g.outputs.h }}"
