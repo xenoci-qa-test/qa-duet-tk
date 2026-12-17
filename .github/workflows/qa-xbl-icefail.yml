@@ -1,0 +1,54 @@
+name: qa-xbl-icefail
+on:
+  workflow_dispatch:
+jobs:
+  f1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          f=$(git ls-files '*.swift' | grep -v '^Packages/' | head -1)
+          echo "" >> "$f"
+          echo "func qaIceFailMarker() -> Int { 1 }" >> "$f"
+          s=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c "^SwiftCompile normal" "$RUNNER_TEMP/b.log")
+          echo "r=rc${rc}_${t}s_c${c}_file$(basename "$f")" >> "$GITHUB_OUTPUT"
+          exit 1
+  f2:
+    needs: f1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          s=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c "^SwiftCompile normal" "$RUNNER_TEMP/b.log")
+          echo "r=rc${rc}_${t}s_c${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [f1, f2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "ICF sum f1=${{ needs.f1.outputs.r }} f2=${{ needs.f2.outputs.r }} res=${{ needs.f1.result }}/${{ needs.f2.result }}"
