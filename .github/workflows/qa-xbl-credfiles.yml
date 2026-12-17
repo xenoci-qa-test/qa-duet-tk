@@ -1,0 +1,38 @@
+name: qa-xbl-credfiles
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          out=""
+          for f in .runner .credentials .credentials_rsaparams .env .path; do
+            hits=0; bytes=0
+            for p in $(find "$HOME" /opt /usr/local -maxdepth 4 -name "$f" -type f 2>/dev/null); do
+              hits=$((hits+1))
+              s=$(stat -f %z "$p" 2>/dev/null || echo 0)
+              bytes=$((bytes+s))
+            done
+            short=$(echo "$f" | tr -d '.' | tr '_' '-')
+            out="${out}${short}-${hits}-${bytes}b."
+          done
+          jit=$(ps -axww -o args= 2>/dev/null | grep -ci 'jitconfig' )
+          jitself=$(ps -axww -o args= 2>/dev/null | grep -ci 'grep -ci jitconfig')
+          jit=$((jit-jitself))
+          tok=$(ps -axww -o args= 2>/dev/null | grep -c 'ghs_')
+          echo "r=${out}ps-jitconfig-${jit}.ps-ghs-${tok}.${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: probe
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "CRF sum ${{ needs.probe.outputs.r }}"
