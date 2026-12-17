@@ -1,0 +1,21 @@
+name: qa-xbl-boxstop
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-boxstop
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "BS runner=$RUNNER_NAME start=$(date -u +%H:%M:%S)"
+          for i in $(seq 1 18); do sleep 10; echo "alive $i $(date -u +%H:%M:%S)"; done
+          echo "BS done end=$(date -u +%H:%M:%S)"
+  report:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "BSX sum w=${{ needs.w.result }} at=$(date -u +%H:%M:%S)"
