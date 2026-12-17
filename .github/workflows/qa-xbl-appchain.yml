@@ -1,0 +1,67 @@
+name: qa-xbl-appchain
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        env:
+          LAUNCH: "0"
+        run: |
+          set +e +o pipefail
+          y=$(find . -path ./.git -prune -o -name project.yml -print | head -1)
+          cd "$(dirname "$y")"
+          xcodegen generate >/dev/null 2>&1
+          p=$(ls -d *.xcodeproj | head -1)
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          echo "s=rc${rc}_${e}s_c${c}" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          y=$(find . -path ./.git -prune -o -name project.yml -print | head -1)
+          cd "$(dirname "$y")"
+          xcodegen generate >/dev/null 2>&1
+          p=$(ls -d *.xcodeproj | head -1)
+          s=$(date +%s)
+          xcodebuild build -project "$p" -scheme QAApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1
+          rc=$?; e=$(( $(date +%s) - s )); c=$(grep -c 'SwiftCompile normal' /tmp/b.log)
+          res="rc${rc}_${e}s_c${c}"
+          app=$(find ~/Library/Developer/Xcode/DerivedData -maxdepth 6 -path '*Debug-iphonesimulator*' -name 'QAApp.app' | head -1)
+          if [ -n "$app" ]; then
+            bid=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" 2>/dev/null)
+            u=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key|test("iOS-27-2")) | .value[] | select(.name=="iPhone 17")][0].udid')
+            s=$(date +%s); xcrun simctl boot "$u" >/dev/null 2>&1; xcrun simctl bootstatus "$u" >/dev/null 2>&1; bt=$(( $(date +%s) - s ))
+            xcrun simctl install "$u" "$app" >/dev/null 2>&1; ir=$?
+            xcrun simctl launch "$u" "$bid" >/dev/null 2>&1; lr=$?
+            sleep 3
+            s=$(date +%s); xcrun simctl io "$u" screenshot /tmp/s.png >/dev/null 2>&1; st=$(( $(date +%s) - s ))
+            sz=$(stat -f %z /tmp/s.png 2>/dev/null || echo 0)
+            xcrun simctl shutdown "$u" >/dev/null 2>&1
+            res="${res}_app1_boot${bt}s_inst${ir}_launch${lr}_shot${st}s_${sz}B"
+          else
+            res="${res}_app0"
+          fi
+          echo "s=${res}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "APC sum j1=${{ needs.j1.outputs.s }} j2=${{ needs.j2.outputs.s }} r1=${{ needs.j1.result }} r2=${{ needs.j2.result }}"
