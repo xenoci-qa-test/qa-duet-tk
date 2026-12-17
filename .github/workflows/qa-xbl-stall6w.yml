@@ -1,0 +1,42 @@
+name: qa-xbl-stall6w
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          d="$HOME/.xenoci-disk/home"
+          ro=$(mount | grep xenoci-disk | grep -c read-only)
+          t1=$(( $(date +%s) - s ))
+          f="$d/.qa-s6w-${{ matrix.r }}"
+          echo x > "$f" 2>/dev/null; w=$?
+          t2=$(( $(date +%s) - s ))
+          rm -f "$f"
+          t3=$(( $(date +%s) - s ))
+          sleep 30
+          t4=$(( $(date +%s) - s ))
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          echo "${{ matrix.r }}=mem${mem}-ro${ro}-w${w}-m${t1}-wr${t2}-rm${t3}-sl${t4}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "S6W sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
