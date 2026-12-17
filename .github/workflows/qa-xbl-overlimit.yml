@@ -1,0 +1,48 @@
+name: qa-xbl-overlimit
+on: workflow_dispatch
+concurrency:
+  group: qa-xbl-overlimit
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.w.outputs.r }}
+    steps:
+      - id: w
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          f="$h/.qa-ol-$GITHUB_RUN_ID"
+          mnt=0; mount | grep -q xenoci-disk && mnt=1
+          s=$(date +%s)
+          dd if=/dev/urandom of="$f" bs=1m count=300 2>/dev/null; rc=$?
+          e=$(date +%s)
+          sz=$(du -m "$f" 2>/dev/null | awk '{print $1}')
+          sum=$(shasum "$f" 2>/dev/null | cut -c1-12)
+          echo "r=mnt${mnt}_rc${rc}_MB${sz}_${sum}_$((e-s))s" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          f="$h/.qa-ol-$GITHUB_RUN_ID"
+          mnt=0; mount | grep -q xenoci-disk && mnt=1
+          k=0; [ -f "$f" ] && k=1
+          sum=none; [ "$k" = 1 ] && sum=$(shasum "$f" | cut -c1-12)
+          rm -f "$h"/.qa-ol-* 2>/dev/null
+          echo "r=mnt${mnt}_kept${k}_${sum}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "OL sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
