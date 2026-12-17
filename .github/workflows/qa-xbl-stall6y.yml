@@ -1,0 +1,45 @@
+name: qa-xbl-stall6y
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          x="$HOME/.xenoci-disk"
+          d="$x/home"
+          n="${{ matrix.r }}"
+          s=$(date +%s)
+          mkdir "$d/.qa-s6y-$n-dir" 2>/dev/null
+          t1=$(( $(date +%s) - s ))
+          touch "$d/.qa-s6y-$n-t" 2>/dev/null
+          t2=$(( $(date +%s) - s ))
+          dd if=/dev/zero of="$d/.qa-s6y-$n-m" bs=1m count=1 2>/dev/null
+          t3=$(( $(date +%s) - s ))
+          touch "$x/.qa-s6y-$n-top" 2>/dev/null
+          t4=$(( $(date +%s) - s ))
+          rm -rf "$d/.qa-s6y-$n-dir" "$d/.qa-s6y-$n-t" "$d/.qa-s6y-$n-m" "$x/.qa-s6y-$n-top"
+          t5=$(( $(date +%s) - s ))
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          echo "$n=mem${mem}-mk${t1}-tc${t2}-1m${t3}-top${t4}-rm${t5}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "S6Y sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
