@@ -1,0 +1,41 @@
+name: qa-xbl-stallco
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.q.outputs.a }}
+      b: ${{ steps.q.outputs.b }}
+      c: ${{ steps.q.outputs.c }}
+      d: ${{ steps.q.outputs.d }}
+      e: ${{ steps.q.outputs.e }}
+      f: ${{ steps.q.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          echo "s=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - id: q
+        run: |
+          set +e +o pipefail
+          co=$(( $(date +%s) - ${{ steps.p.outputs.s }} ))
+          s=$(date +%s)
+          dd if=/dev/zero of=".qa-sco-${{ matrix.r }}" bs=1m count=1 2>/dev/null
+          w=$(( $(date +%s) - s ))
+          rm -f ".qa-sco-${{ matrix.r }}"
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          echo "${{ matrix.r }}=mem${mem}-co${co}-w${w}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "SCO sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
