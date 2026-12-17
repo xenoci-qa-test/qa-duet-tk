@@ -1,27 +1,40 @@
 name: qa-xbl-coe
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  t:
+  put:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    outputs:
-      o: ${{ steps.soft.outcome }}
-      c: ${{ steps.soft.conclusion }}
+    timeout-minutes: 10
     steps:
-      - id: soft
-        continue-on-error: true
+      - run: |
+          set +e +o pipefail
+          echo coe > "$HOME/.xenoci-disk/home/qa-coe-marker.txt"
+      - continue-on-error: true
         run: |
-          echo "soft step fails on purpose"
+          set +e +o pipefail
+          echo failing on purpose
           exit 3
-      - id: mid
-        run: echo "mid ran"
-      - id: hard
-        run: |
-          echo "QA_HARD_FAIL marker line"
-          exit 7
-  report:
-    needs: t
+  get:
+    needs: put
     if: always()
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.g.outputs.r }}
     steps:
-      - run: echo "COE sum result=${{ needs.t.result }} soft_outcome=${{ needs.t.outputs.o }} soft_conclusion=${{ needs.t.outputs.c }}"
+      - id: g
+        run: |
+          set +e +o pipefail
+          f="$HOME/.xenoci-disk/home/qa-coe-marker.txt"
+          if [ -e "$f" ]; then s=1; else s=0; fi
+          rm -f "$f"
+          echo "r=put_result_${{ needs.put.result }}_marker_seen_${s}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [put, get]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "COE sum ${{ needs.get.outputs.r }}"
