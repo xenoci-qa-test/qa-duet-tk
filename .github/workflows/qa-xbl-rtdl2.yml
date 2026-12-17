@@ -1,0 +1,46 @@
+name: qa-xbl-rtdl2
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          n1=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          f1=$(df -m / | awk 'NR==2{print $4}')
+          rc=skip
+          t=0
+          if [ "$n1" -lt 5 ]; then
+            s=$(date +%s)
+            xcodebuild -downloadPlatform iOS -buildVersion 27.0 > "$RUNNER_TEMP/dl.log" 2>&1
+            rc=$?
+            t=$(( $(date +%s) - s ))
+            tail -2 "$RUNNER_TEMP/dl.log"
+          fi
+          f2=$(df -m / | awk 'NR==2{print $4}')
+          mb=$(( f1 - f2 ))
+          rate=0
+          [ "$t" -gt 0 ] && rate=$(( mb / t ))
+          px=no
+          [ -n "$HTTPS_PROXY$https_proxy" ] && px=yes
+          echo "${{ matrix.r }}=n${n1}-dl${rc}-t${t}-mb${mb}-mbps${rate}-proxy${px}" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: g
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "RDL2 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }}"
