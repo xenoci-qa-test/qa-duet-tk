@@ -1,0 +1,41 @@
+name: qa-xbl-concfail5
+on: workflow_dispatch
+jobs:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [x, y, z, ok]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          touch "$D/.qa-cf5-$GITHUB_RUN_ID-${{ matrix.n }}"
+          sleep 20
+          echo "w ${{ matrix.n }} ${RUNNER_NAME#xenoci-}"
+          if [ "${{ matrix.n }}" != "ok" ]; then exit 1; fi
+          exit 0
+  check:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D="$HOME/.xenoci-disk/home"
+          S=$(ls -a "$D" 2>/dev/null | grep "qa-cf5-$GITHUB_RUN_ID" | sed 's/.*-//' | tr '\n' '.')
+          rm -f "$D"/.qa-cf5-* 2>/dev/null
+          echo "r=kept${S}_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: check
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "CF5 sum ${{needs.check.outputs.r}}"
