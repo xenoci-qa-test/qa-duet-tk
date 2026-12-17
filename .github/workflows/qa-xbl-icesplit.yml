@@ -1,0 +1,37 @@
+name: qa-xbl-icesplit
+on:
+  workflow_dispatch:
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          t0=$(date +%s)
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          t1=$(date +%s)
+          xcodebuild -resolvePackageDependencies -project IceCubesApp.xcodeproj -scheme IceCubesApp -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/r.log" 2>&1
+          rr=$?
+          t2=$(date +%s)
+          xcodebuild -showBuildSettings -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' -disableAutomaticPackageResolution > /dev/null 2>&1
+          t3=$(date +%s)
+          xcodebuild build -project IceCubesApp.xcodeproj -scheme IceCubesApp -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation -disableAutomaticPackageResolution -skipPackageUpdates > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t4=$(date +%s)
+          c=$(grep -c "^SwiftCompile normal" "$RUNNER_TEMP/b.log")
+          echo "r=clone$((t1-t0))s_resolve$((t2-t1))s_rr${rr}_settings$((t3-t2))s_build$((t4-t3))s_rc${rc}_c${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: s
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: echo "ICS sum ${{ needs.s.outputs.r }} res=${{ needs.s.result }}"
