@@ -1,0 +1,45 @@
+name: qa-xbl-contfail
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          echo "cf" > "$h/.qa-cf-$GITHUB_RUN_ID" 2>/dev/null
+          w=0; [ -f "$h/.qa-cf-$GITHUB_RUN_ID" ] && w=1
+          echo "r=mnt${m}_wrote${w}" >> "$GITHUB_OUTPUT"
+      - id: bad
+        continue-on-error: true
+        run: |
+          echo "failing on purpose"
+          exit 1
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          m=0; [ -d "$h" ] && m=1
+          s=0; [ -f "$h/.qa-cf-$GITHUB_RUN_ID" ] && s=1
+          rm -f "$h"/.qa-cf-* 2>/dev/null
+          echo "r=mnt${m}_seen${s}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "CF sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
