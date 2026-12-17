@@ -1,0 +1,49 @@
+name: qa-xbl-bigconc
+on: workflow_dispatch
+jobs:
+  put:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          dd if=/dev/urandom of="$HOME/.xenoci-disk/home/qa-big3.bin" bs=1m count=3072 2>/dev/null
+          echo "put done ${RUNNER_NAME#xenoci-}"
+  r:
+    needs: put
+    if: always()
+    strategy:
+      matrix:
+        n: [one, two]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r_one: ${{ steps.s.outputs.r_one }}
+      r_two: ${{ steps.s.outputs.r_two }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          SZ=$(( $(stat -f %z "$HOME/.xenoci-disk/home/qa-big3.bin" 2>/dev/null || echo 0) / 1048576 ))
+          echo "r_${{ matrix.n }}=${{ matrix.n }}_${SZ}MB_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  clean:
+    needs: r
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          SZ=$(( $(stat -f %z "$HOME/.xenoci-disk/home/qa-big3.bin" 2>/dev/null || echo 0) / 1048576 ))
+          rm -f "$HOME/.xenoci-disk/home/qa-big3.bin"
+          echo "r=clean_${SZ}MB_${RUNNER_NAME#xenoci-}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [r, clean]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "BC3 sum ${{needs.r.outputs.r_one}} ${{needs.r.outputs.r_two}} ${{needs.clean.outputs.r}}"
