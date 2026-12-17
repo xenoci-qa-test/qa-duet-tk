@@ -1,0 +1,37 @@
+name: qa-xbl-rt6
+on:
+  workflow_dispatch:
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          rf=$(df -g / | awk 'NR==2{print $4}')
+          rts=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1{print $1$2}' | tr '\n' '_')
+          rtn=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          mnt=$(mount | grep -ci coresimulator)
+          ndev=$(xcrun simctl list devices available 2>/dev/null | grep -c '(')
+          echo "${{ matrix.r }}=free${rf}-n${rtn}-mnt${mnt}-dev${ndev}-rt${rts}" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: g
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "RT6 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
