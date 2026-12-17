@@ -1,15 +1,53 @@
 name: qa-xbl-rerunmark
 on: workflow_dispatch
+concurrency:
+  group: qa-xbl-rerunmark
 jobs:
-  t:
+  j1:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.w.outputs.r }}
+    steps:
+      - id: w
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          if [ -d "$h" ]; then m=1; else m=0; fi
+          a="$GITHUB_RUN_ATTEMPT"
+          prev=$(ls -a "$h" 2>/dev/null | grep -c "^\.qa-rr-$GITHUB_RUN_ID-")
+          echo "x" > "$h/.qa-rr-$GITHUB_RUN_ID-a$a" 2>/dev/null && w=1 || w=0
+          echo "r=att${a}_mnt${m}_prev${prev}_wrote${w}" >> "$GITHUB_OUTPUT"
+          echo "J1 att=$a mnt=$m prev=$prev wrote=$w"
+          if [ "$a" = "1" ]; then exit 1; fi
+          exit 0
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: c
+        run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          if [ -d "$h" ]; then m=1; else m=0; fi
+          a="$GITHUB_RUN_ATTEMPT"
+          s1=0; s2=0
+          [ -f "$h/.qa-rr-$GITHUB_RUN_ID-a1" ] && s1=1
+          [ -f "$h/.qa-rr-$GITHUB_RUN_ID-a2" ] && s2=1
+          other=$(ls -a "$h" 2>/dev/null | grep '^\.qa-rr-' | grep -vc "^\.qa-rr-$GITHUB_RUN_ID-")
+          if [ "$a" != "1" ]; then rm -f "$h"/.qa-rr-* 2>/dev/null; fi
+          echo "r=att${a}_mnt${m}_a1seen${s1}_a2seen${s2}_other${other}" >> "$GITHUB_OUTPUT"
+          echo "J2 att=$a mnt=$m a1=$s1 a2=$s2 other=$other"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
     steps:
       - run: |
           set +e +o pipefail
-          d="$HOME/.xenoci-disk/home"
-          [ -d "$d" ] && mnt=1 || mnt=0
-          seen=$(ls -a "$d" 2>/dev/null | grep "qa-rm-$GITHUB_RUN_ID" | sed 's/.*-a//' | tr '\n' ,)
-          touch "$d/.qa-rm-$GITHUB_RUN_ID-a$GITHUB_RUN_ATTEMPT"
-          echo "RM sum attempt=$GITHUB_RUN_ATTEMPT mnt=$mnt seen=${seen:-none} runner=$RUNNER_NAME"
-          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then exit 1; fi
-          rm -f "$d"/.qa-rm-*
+          echo "RR sum att=$GITHUB_RUN_ATTEMPT j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.r }}"
