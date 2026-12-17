@@ -1,0 +1,51 @@
+name: qa-xbl-iosapp2
+on: workflow_dispatch
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 25
+    outputs:
+      s: ${{ steps.r.outputs.s }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: r
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "top: $(ls -1 | tr '\n' ' ')"
+          find . -path ./.git -prune -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'project.yml' -o -name 'Package.swift' \) -print | grep -v '/.build/' | grep -v '\.xcodeproj/' | head -20
+          np=$(find . -path ./.git -prune -o -name '*.xcodeproj' -print | grep -v '/.build/' | wc -l | tr -d ' ')
+          ny=$(find . -path ./.git -prune -o -name 'project.yml' -print | wc -l | tr -d ' ')
+          nk=$(find . -path ./.git -prune -o -name 'Package.swift' -print | grep -v '/.build/' | wc -l | tr -d ' ')
+          p=$(find . -path ./.git -prune -o -name '*.xcodeproj' -print | grep -v '/.build/' | head -1)
+          gen=n
+          if [ -z "$p" ]; then
+            y=$(find . -path ./.git -prune -o -name 'project.yml' -print | head -1)
+            if [ -n "$y" ] && command -v xcodegen >/dev/null; then
+              (cd "$(dirname "$y")" && xcodegen generate >/dev/null 2>&1)
+              p=$(find "$(dirname "$y")" -maxdepth 1 -name '*.xcodeproj' | head -1); gen=y
+            fi
+          fi
+          sc=none; res=""
+          if [ -n "$p" ]; then
+            sc=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes[0] // "none"')
+            for i in 1 2; do
+              s=$(date +%s)
+              xcodebuild build -project "$p" -scheme "$sc" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b$i.log 2>&1
+              rc=$?; e=$(( $(date +%s) - s ))
+              c=$(grep -c 'SwiftCompile normal' /tmp/b$i.log)
+              er=$(grep -m1 'error:' /tmp/b$i.log | cut -c1-80 | tr -cd '[:alnum:] ._:-')
+              res="${res}_b${i}rc${rc}_${e}s_c${c}"
+              [ -n "$er" ] && res="${res}_err[${er}]"
+            done
+          fi
+          pn=$(basename "$p" 2>/dev/null | tr -cd '[:alnum:]._-')
+          sc=$(echo "$sc" | tr -cd '[:alnum:]._-')
+          echo "s=np${np}_ny${ny}_nk${nk}_gen${gen}_p[${pn}]_sc[${sc}]${res}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "IA2 sum ${{ needs.b.outputs.s }} result=${{ needs.b.result }}"
