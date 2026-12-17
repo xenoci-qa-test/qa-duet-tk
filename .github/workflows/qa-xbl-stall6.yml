@@ -1,0 +1,40 @@
+name: qa-xbl-stall6
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        r: [a, b, c, d, e, f]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+      d: ${{ steps.p.outputs.d }}
+      e: ${{ steps.p.outputs.e }}
+      f: ${{ steps.p.outputs.f }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          s=$(date +%s); prev=$s; mx=0; at=0
+          for i in $(seq 1 60); do
+            sleep 1
+            now=$(date +%s)
+            gap=$((now - prev))
+            if [ "$gap" -gt "$mx" ]; then mx=$gap; at=$i; fi
+            prev=$now
+          done
+          tot=$(( $(date +%s) - s ))
+          echo "${{ matrix.r }}=mem${mem}-tot${tot}-max${mx}-at${at}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: g
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "ST6 sum ${{ needs.g.outputs.a }} ${{ needs.g.outputs.b }} ${{ needs.g.outputs.c }} ${{ needs.g.outputs.d }} ${{ needs.g.outputs.e }} ${{ needs.g.outputs.f }}"
