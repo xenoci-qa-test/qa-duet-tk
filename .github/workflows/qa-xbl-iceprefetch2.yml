@@ -1,0 +1,36 @@
+name: qa-xbl-iceprefetch2
+on:
+  workflow_dispatch:
+jobs:
+  p:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - id: b
+        shell: bash
+        run: |
+          set +e +o pipefail
+          git clone -q --depth 1 https://github.com/Dimillian/IceCubesApp "$RUNNER_TEMP/ice"
+          cd "$RUNNER_TEMP/ice"
+          [ -f IceCubesApp.xcconfig ] || touch IceCubesApp.xcconfig
+          ddp=$(cd "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null && pwd -P)
+          lnk=0; [ -L "$HOME/Library/Developer/Xcode/DerivedData" ] && lnk=1
+          s=$(date +%s)
+          bytes=$(tar cf - -C "$ddp" . 2>/dev/null | wc -c | tr -d ' ')
+          tp=$(( $(date +%s) - s ))
+          mb=$(( bytes / 1048576 ))
+          s=$(date +%s)
+          xcodebuild build-for-testing -project IceCubesApp.xcodeproj -scheme AccountTests -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' CODE_SIGNING_ALLOWED=NO -skipMacroValidation -skipPackagePluginValidation > "$RUNNER_TEMP/b.log" 2>&1
+          rb=$?; tb=$(( $(date +%s) - s ))
+          c=$(grep -c '^SwiftCompile normal' "$RUNNER_TEMP/b.log")
+          echo "r=link${lnk}_prefetch${tp}s_${mb}MB_bft_rc${rb}_${tb}s_c${c}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: p
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: echo "IPF2 sum ${{ needs.p.outputs.r }} res=${{ needs.p.result }}"
