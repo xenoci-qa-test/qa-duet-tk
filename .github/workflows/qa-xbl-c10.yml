@@ -1,0 +1,38 @@
+name: qa-xbl-c10
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d, e, f, g, h, i, j]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: sleep 30
+  report:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" > "$RUNNER_TEMP/j.json"
+          python3 - "$RUNNER_TEMP/j.json" <<'PY'
+          import json, sys, datetime as dt
+          j = json.load(open(sys.argv[1]))["jobs"]
+          p = lambda s: dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+          w = [x for x in j if x["name"].startswith("w") and x.get("started_at") and x.get("completed_at")]
+          ev = sorted([(p(x["started_at"]), 1) for x in w] + [(p(x["completed_at"]), -1) for x in w])
+          cur = mx = 0
+          for _, d in ev:
+              cur += d; mx = max(mx, cur)
+          first = min(p(x["started_at"]) for x in w); last = max(p(x["started_at"]) for x in w)
+          print(f"C10 sum jobs={len(w)} maxconc={mx} startspread={int(last - first)}s")
+          PY
