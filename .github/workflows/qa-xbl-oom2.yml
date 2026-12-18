@@ -1,0 +1,27 @@
+name: qa-xbl-oom2
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        gb: [14, 24]
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "mem $(( $(sysctl -n hw.memsize) / 1073741824 ))GB"
+          t0=$(date +%s)
+          python3 -c "
+          import os
+          n=${{ matrix.gb }}
+          keep=[]
+          for i in range(n*16):
+              keep.append(os.urandom(64*1024*1024))
+          print('filled', n, 'GB random')
+          "
+          rc=$?
+          sw=$(sysctl -n vm.swapusage | sed 's/.*used = //' | cut -d' ' -f1)
+          echo "OOM2 gb=${{ matrix.gb }} rc=$rc secs=$(( $(date +%s) - t0 )) swapused=$sw"
+          exit $rc
