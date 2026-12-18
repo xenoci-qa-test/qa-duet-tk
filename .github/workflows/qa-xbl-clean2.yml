@@ -1,0 +1,32 @@
+name: qa-xbl-clean2
+on: workflow_dispatch
+jobs:
+  c1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          H=$HOME/.xenoci-disk/home
+          b=$(du -sm "$H" 2>/dev/null | cut -f1)
+          t0=$(date +%s)
+          rm -rf "$H/qa-ss" "$H"/swiftpm-scratch/* 2> "$RUNNER_TEMP/rm.err"
+          e=$(wc -l < "$RUNNER_TEMP/rm.err" | tr -d ' ')
+          a=$(du -sm "$H" 2>/dev/null | cut -f1)
+          head -3 "$RUNNER_TEMP/rm.err"
+          echo "r=before${b}-after${a}-rmerr${e}-rm$(( $(date +%s) - t0 ))s" >> "$GITHUB_OUTPUT"
+  c2:
+    needs: c1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          H=$HOME/.xenoci-disk/home
+          qa=0; [ -d "$H/qa-ss" ] && qa=1
+          n=$(ls "$H/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          h=$(du -sm "$H" 2>/dev/null | cut -f1)
+          echo "CL2 sum c1=${{ needs.c1.result }} ${{ needs.c1.outputs.r }} c2: qass=$qa scratchdirs=$n homeMB=$h"
