@@ -1,52 +1,46 @@
 name: qa-xbl-mtime
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
   j1:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
-      r: ${{ steps.b.outputs.r }}
+      r: ${{ steps.p.outputs.r }}
     steps:
       - uses: actions/checkout@v4
-      - id: b
+      - id: p
         run: |
           set +e +o pipefail
           s=$(date +%s)
-          xcodebuild build -scheme Hello -destination 'platform=macOS' > /tmp/b.log 2>&1; rc=$?
-          echo "r=rc=$rc s=$(( $(date +%s) - s )) sc=$(grep -c 'SwiftCompile' /tmp/b.log)" >> "$GITHUB_OUTPUT"
+          xcodebuild build -scheme Hello -destination 'platform=macOS' > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c "^SwiftCompile" "$RUNNER_TEMP/b.log")
+          echo "r=j1-rc${rc}-t${t}-sc${c}" >> "$GITHUB_OUTPUT"
   j2:
     needs: j1
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
-      r: ${{ steps.b.outputs.r }}
+      r: ${{ steps.p.outputs.r }}
     steps:
       - uses: actions/checkout@v4
-      - id: b
+      - id: p
         run: |
           set +e +o pipefail
           s=$(date +%s)
-          xcodebuild build -scheme Hello -destination 'platform=macOS' > /tmp/b.log 2>&1; rc=$?
-          echo "r=rc=$rc s=$(( $(date +%s) - s )) sc=$(grep -c 'SwiftCompile' /tmp/b.log)" >> "$GITHUB_OUTPUT"
-  j3:
-    needs: j2
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 10
-    outputs:
-      r: ${{ steps.b.outputs.r }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: b
-        run: |
-          set +e +o pipefail
-          f=$(find Sources -name '*.swift' | head -1)
-          printf '\nfunc qaMtime%s() -> Int { 3 }\n' "$GITHUB_RUN_ID" >> "$f"
-          s=$(date +%s)
-          xcodebuild build -scheme Hello -destination 'platform=macOS' > /tmp/b.log 2>&1; rc=$?
-          echo "r=rc=$rc s=$(( $(date +%s) - s )) sc=$(grep -c 'SwiftCompile' /tmp/b.log) srcs=$(find Sources -name '*.swift' | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          xcodebuild build -scheme Hello -destination 'platform=macOS' > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c "^SwiftCompile" "$RUNNER_TEMP/b.log")
+          echo "r=j2-rc${rc}-t${t}-sc${c}" >> "$GITHUB_OUTPUT"
   report:
-    needs: [j1, j2, j3]
+    needs: [j1, j2]
     if: always()
     runs-on: xenobox-macos-latest
+    timeout-minutes: 5
     steps:
-      - run: echo "MT2 sum j1[${{ needs.j1.outputs.r }}] j2[${{ needs.j2.outputs.r }}] j3[${{ needs.j3.outputs.r }}]"
+      - run: |
+          set +e +o pipefail
+          echo "MT sum ${{ needs.j1.outputs.r }} ${{ needs.j2.outputs.r }}"
