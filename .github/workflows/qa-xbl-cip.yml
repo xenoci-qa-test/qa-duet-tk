@@ -1,0 +1,25 @@
+name: qa-xbl-cip
+on:
+  workflow_dispatch:
+    inputs:
+      child:
+        default: "0"
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: qa-cip
+  cancel-in-progress: true
+jobs:
+  r:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - if: inputs.child == '0'
+        run: gh workflow run qa-xbl-cip.yml -R "$GITHUB_REPOSITORY" --ref main -f child=1
+      - if: inputs.child == '0'
+        run: sleep 120
+      - if: inputs.child == '1'
+        run: echo "CIP sum child ran"
