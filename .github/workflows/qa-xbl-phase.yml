@@ -1,0 +1,36 @@
+name: qa-xbl-phase
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: a
+        run: |
+          set +e +o pipefail
+          echo "t0=$(date +%s)" >> "$GITHUB_OUTPUT"
+          date -u +%H:%M:%S
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          t1=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          t2=$(date +%s)
+          t0=${{ steps.a.outputs.t0 }}
+          echo "r=co$((t1-t0))-test$((t2-t1))-rc${rc}-end$(date -u +%H:%M:%S)" >> "$GITHUB_OUTPUT"
+          date -u +%H:%M:%S
+          exit $rc
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "PH sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
