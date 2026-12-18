@@ -1,0 +1,12 @@
+name: qa-xbl-egress3
+on: workflow_dispatch
+jobs:
+  e:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          p=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://api.ipify.org | head -1)
+          d=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 --noproxy '*' https://api.ipify.org | head -1)
+          echo "EG3 sum proxy=${p} direct=${d}"
