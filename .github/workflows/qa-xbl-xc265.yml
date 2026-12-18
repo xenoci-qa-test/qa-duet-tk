@@ -1,0 +1,58 @@
+name: qa-xbl-xc265
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          d=/Applications/Xcode_26.5.app/Contents/Developer; have=0; [ -d "$d" ] && have=1
+          v=$(DEVELOPER_DIR="$d" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+          echo "r=have${have}-${v:-none}" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          d=/Applications/Xcode_26.5.app/Contents/Developer; have=0; [ -d "$d" ] && have=1
+          v=$(DEVELOPER_DIR="$d" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+          echo "r=have${have}-${v:-none}" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          d=/Applications/Xcode_26.5.app/Contents/Developer; have=0; [ -d "$d" ] && have=1
+          v=$(DEVELOPER_DIR="$d" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+          echo "r=have${have}-${v:-none}" >> "$GITHUB_OUTPUT"
+  d:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          d=/Applications/Xcode_26.5.app/Contents/Developer; have=0; [ -d "$d" ] && have=1
+          v=$(DEVELOPER_DIR="$d" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+          echo "r=have${have}-${v:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c, d]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "X265 sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }} d=${{ needs.d.outputs.r }}"
