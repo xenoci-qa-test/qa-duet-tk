@@ -1,0 +1,51 @@
+name: qa-xbl-xunit
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          w="$GITHUB_WORKSPACE/xu"
+          rm -rf "$w"
+          mkdir -p "$w/Sources/XU" "$w/Tests/XUTests"
+          cd "$w"
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "XU",
+            products: [.library(name: "XU", targets: ["XU"])],
+            targets: [
+              .target(name: "XU"),
+              .testTarget(name: "XUTests", dependencies: ["XU"])
+            ]
+          )
+          EOF
+          echo 'public func xuValue() -> Int { 7 }' > Sources/XU/XU.swift
+          for i in 1 2 3 4; do
+            printf 'import XCTest\nimport XU\nfinal class Ok%sTests: XCTestCase {\n  func testOk%s() { XCTAssertEqual(xuValue(), 7) }\n}\n' "$i" "$i" > "Tests/XUTests/Ok$i.swift"
+          done
+          printf 'import XCTest\nimport XU\nfinal class BadTests: XCTestCase {\n  func testBad() { XCTAssertEqual(xuValue(), 8) }\n}\n' > Tests/XUTests/Bad.swift
+          s=$(date +%s)
+          swift test --parallel --xunit-output "$GITHUB_WORKSPACE/xunit.xml" > "$RUNNER_TEMP/x.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          [ -f "$GITHUB_WORKSPACE/xunit.xml" ] && xs=$(wc -c < "$GITHUB_WORKSPACE/xunit.xml" | tr -d ' ') || xs=0
+          cases=$(grep -o '<testcase' "$GITHUB_WORKSPACE/xunit.xml" 2>/dev/null | wc -l | tr -d ' ')
+          fails=$(grep -o '<failure' "$GITHUB_WORKSPACE/xunit.xml" 2>/dev/null | wc -l | tr -d ' ')
+          echo "r=rc${rc}-t${t}-xml${xs}-cases${cases}-fails${fails}" >> "$GITHUB_OUTPUT"
+          exit $rc
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "XU sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
