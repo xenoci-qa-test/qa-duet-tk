@@ -1,0 +1,14 @@
+name: qa-xbl-procleft
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: leave procs
+        run: |
+          set +e +o pipefail
+          n=0
+          for i in $(seq 1 950); do nohup sleep 300 >/dev/null 2>&1 & n=$((n+1)); done
+          echo "PL2 sum started=${n} mine=$(ps -U "$USER" | wc -l | tr -d ' ')"
+          exit 0
