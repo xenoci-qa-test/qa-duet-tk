@@ -1,0 +1,49 @@
+name: qa-xbl-mp3
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [m1, m2, m3]
+    outputs:
+      m1: ${{ steps.p.outputs.m1 }}
+      m2: ${{ steps.p.outputs.m2 }}
+      m3: ${{ steps.p.outputs.m3 }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          seen=""
+          for x in m1 m2 m3; do [ -f "$d/.qa-mp-$GITHUB_RUN_ID-$x" ] && seen="$seen$x"; done
+          touch "$d/.qa-mp-$GITHUB_RUN_ID-${{ matrix.n }}"
+          echo "${{ matrix.n }}=${{ matrix.n }}-seen${seen:-none}-t$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  clean:
+    needs: m
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          seen=""
+          for x in m1 m2 m3; do [ -f "$d/.qa-mp-$GITHUB_RUN_ID-$x" ] && seen="$seen$x"; done
+          rm -f "$d"/.qa-mp-*
+          echo "r=clean-seen${seen:-none}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [m, clean]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "MP3 sum ${{ needs.m.result }} ${{ needs.m.outputs.m1 }} ${{ needs.m.outputs.m2 }} ${{ needs.m.outputs.m3 }} ${{ needs.clean.outputs.r }}"
