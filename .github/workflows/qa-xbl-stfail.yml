@@ -1,0 +1,32 @@
+name: qa-xbl-stfail
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          printf 'import Testing\n@Test func qaSTFails() {\n  #expect(1 == 2, "qa-stfail on purpose")\n}\n' > Tests/HelloTests/QASTFailTests.swift
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          st=$(grep -c "qa-stfail on purpose" "$RUNNER_TEMP/t.log")
+          grep -m 2 "qa-stfail on purpose" "$RUNNER_TEMP/t.log"
+          echo "r=rc${rc}-t${t}-stlines${st}" >> "$GITHUB_OUTPUT"
+          exit $rc
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "STF sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
