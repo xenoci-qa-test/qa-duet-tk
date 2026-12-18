@@ -1,0 +1,46 @@
+name: qa-xbl-edit3
+on: workflow_dispatch
+jobs:
+  j:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [e1, e2, e3]
+    outputs:
+      e1: ${{ steps.p.outputs.e1 }}
+      e2: ${{ steps.p.outputs.e2 }}
+      e3: ${{ steps.p.outputs.e3 }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          f=$(ls Sources/*/*.swift | head -1)
+          if [ "${{ matrix.n }}" != "e2" ]; then echo "// edit ${{ matrix.n }} $GITHUB_RUN_ID" >> "$f"; ed=1; else ed=0; fi
+          s=$(date +%s)
+          xcodebuild build -scheme Hello -destination 'platform=macOS' > "$RUNNER_TEMP/b.log" 2>&1 &
+          pid=$!
+          hang=0
+          while kill -0 $pid 2>/dev/null; do
+            el=$(( $(date +%s) - s ))
+            if [ $el -ge 150 ]; then hang=1; kill -9 $pid; break; fi
+            sleep 5
+          done
+          wait $pid; rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'SwiftCompile' "$RUNNER_TEMP/b.log")
+          git status >/dev/null 2>&1 && g=ok || g=bad
+          git checkout -- "$f"
+          echo "${{ matrix.n }}=ed${ed}-rc${rc}-t${t}-sc${c}-hang${hang}-git${g}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: j
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "ED3 sum ${{ needs.j.result }} ${{ needs.j.outputs.e1 }} ${{ needs.j.outputs.e2 }} ${{ needs.j.outputs.e3 }}"
