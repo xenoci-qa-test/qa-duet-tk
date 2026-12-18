@@ -1,0 +1,9 @@
+name: qa-xbl-netfail
+on: workflow_dispatch
+jobs:
+  f:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: blocked host
+        run: curl -fsS --max-time 20 https://api.ipify.org
