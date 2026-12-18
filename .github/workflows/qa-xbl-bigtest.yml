@@ -1,0 +1,36 @@
+name: qa-xbl-bigtest
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" && git clone -q --depth 1 https://github.com/apple/swift-collections sc && cd sc
+          t=$(date +%s); swift test --parallel > "$RUNNER_TEMP/t" 2>&1; rc=$?; s=$(( $(date +%s) - t ))
+          f=$(grep -c "error:" "$RUNNER_TEMP/t" | head -1)
+          echo "r=c$(sysctl -n hw.ncpu | head -1)-rc${rc}-s${s}-err${f}" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" && git clone -q --depth 1 https://github.com/apple/swift-collections sc && cd sc
+          t=$(date +%s); swift test --parallel > "$RUNNER_TEMP/t" 2>&1; rc=$?; s=$(( $(date +%s) - t ))
+          f=$(grep -c "error:" "$RUNNER_TEMP/t" | head -1)
+          echo "r=c$(sysctl -n hw.ncpu | head -1)-rc${rc}-s${s}-err${f}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "BT sum a=${{ needs.a.result }} ${{ needs.a.outputs.r }} b=${{ needs.b.result }} ${{ needs.b.outputs.r }}"
