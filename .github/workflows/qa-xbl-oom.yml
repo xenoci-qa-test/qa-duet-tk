@@ -1,0 +1,25 @@
+name: qa-xbl-oom
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        gb: [8, 20]
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "mem $(( $(sysctl -n hw.memsize) / 1073741824 ))GB"
+          t0=$(date +%s)
+          python3 -c "
+          import sys
+          n=${{ matrix.gb }}*1024**3
+          a=bytearray(n)
+          for i in range(0,n,1<<20): a[i]=1
+          print('filled', ${{ matrix.gb }}, 'GB')
+          "
+          rc=$?
+          echo "OOM gb=${{ matrix.gb }} rc=$rc secs=$(( $(date +%s) - t0 ))"
+          exit $rc
