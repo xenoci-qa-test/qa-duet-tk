@@ -1,0 +1,18 @@
+name: qa-xbl-rerun6
+on: workflow_dispatch
+jobs:
+  f:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          D=$HOME/.xenoci-disk/home
+          S=$(ls -a "$D" 2>/dev/null | grep -c "qa-rr6-${{ github.run_id }}")
+          touch "$D/.qa-rr6-${{ github.run_id }}-a${{ github.run_attempt }}"
+          echo "RR6 attempt=${{ github.run_attempt }} seen=$S"
+          if [ "${{ github.run_attempt }}" = "1" ]; then
+            echo "first attempt fails on purpose"
+            exit 1
+          fi
+          rm -f "$D"/.qa-rr6-*
