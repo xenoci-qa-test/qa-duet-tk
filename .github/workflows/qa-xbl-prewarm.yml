@@ -1,0 +1,55 @@
+name: qa-xbl-prewarm
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          seen=$(ls "$d" 2>/dev/null | grep -c "^.qa-pw-$GITHUB_RUN_ID-")
+          touch "$d/.qa-pw-$GITHUB_RUN_ID-a"
+          echo "r=a-seen${seen}-t$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          [ -f "$d/.qa-pw-$GITHUB_RUN_ID-a" ] && sa=1 || sa=0
+          touch "$d/.qa-pw-$GITHUB_RUN_ID-b"
+          echo "r=b-a${sa}-t$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home"
+          [ -f "$d/.qa-pw-$GITHUB_RUN_ID-a" ] && sa=1 || sa=0
+          [ -f "$d/.qa-pw-$GITHUB_RUN_ID-b" ] && sb=1 || sb=0
+          left=$(ls -a "$d" 2>/dev/null | grep -c '^\.qa-pw-')
+          rm -f "$d"/.qa-pw-* "$d"/.qa-st-*
+          echo "r=c-a${sa}-b${sb}-old${left}-t$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "PW sum ${{ needs.c.result }} ${{ needs.a.outputs.r }} ${{ needs.b.outputs.r }} ${{ needs.c.outputs.r }}"
