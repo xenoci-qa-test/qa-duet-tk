@@ -1,0 +1,81 @@
+name: qa-xbl-rtimport
+on:
+  workflow_dispatch:
+jobs:
+  put:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-rt"
+          mkdir -p "$d"
+          s=$(date +%s)
+          xcodebuild -downloadPlatform iOS -buildVersion 27.0 -exportPath "$d" > "$RUNNER_TEMP/dl.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          mb=$(du -sm "$d" | awk '{print $1}')
+          echo "r=put-rc${rc}-t${t}-mb${mb}" >> "$GITHUB_OUTPUT"
+  use:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    needs: put
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [a, b, c]
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      c: ${{ steps.p.outputs.c }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-rt"
+          b=$(ls -d "$d"/*.exportedBundle 2>/dev/null | head -1)
+          seen=no
+          [ -n "$b" ] && seen=yes
+          n1=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          rc=skip
+          t=0
+          if [ "$n1" -lt 5 ] && [ -n "$b" ]; then
+            s=$(date +%s)
+            xcodebuild -importPlatform "$b" > "$RUNNER_TEMP/imp.log" 2>&1
+            rc=$?
+            t=$(( $(date +%s) - s ))
+            tail -2 "$RUNNER_TEMP/imp.log"
+          fi
+          n2=$(xcrun simctl list runtimes 2>/dev/null | grep -v -i unavailable | awk 'NR>1' | grep -c .)
+          xcrun simctl create qa-im com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-0 > "$RUNNER_TEMP/id.txt" 2>/dev/null
+          cr=$?
+          [ $cr -eq 0 ] && xcrun simctl delete "$(cat "$RUNNER_TEMP/id.txt")" >/dev/null 2>&1
+          echo "${{ matrix.r }}=seen${seen}-n${n1}to${n2}-imp${rc}-t${t}-create${cr}" >> "$GITHUB_OUTPUT"
+  clean:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    needs: use
+    if: always()
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-rt"
+          before=$(ls "$d" 2>/dev/null | grep -c .)
+          rm -rf "$d"
+          after=$(ls "$d" 2>/dev/null | grep -c .)
+          echo "r=clean-before${before}-after${after}" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: [put, use, clean]
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "RTI sum ${{ needs.put.outputs.r }} ${{ needs.use.outputs.a }} ${{ needs.use.outputs.b }} ${{ needs.use.outputs.c }} ${{ needs.clean.outputs.r }}"
