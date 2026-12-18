@@ -1,0 +1,74 @@
+name: qa-xbl-nio2
+on:
+  workflow_dispatch:
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-nio"
+          mkdir -p "$d"
+          s=$(date +%s)
+          if [ ! -d "$d/swift-nio/.git" ]; then git clone -q --depth 1 https://github.com/apple/swift-nio "$d/swift-nio"; fi
+          tc=$(( $(date +%s) - s ))
+          cd "$d/swift-nio"
+          s=$(date +%s)
+          swift build -c debug > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          tb=$(( $(date +%s) - s ))
+          cmp=$(grep -c "Compiling" "$RUNNER_TEMP/b.log")
+          sz=$(du -sm .build 2>/dev/null | cut -f1)
+          echo "r=j1-clone${tc}-rc${rc}-t${tb}-cmp${cmp}-mb${sz}" >> "$GITHUB_OUTPUT"
+          tail -3 "$RUNNER_TEMP/b.log"
+          exit $rc
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 30
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-nio/swift-nio"
+          have=0
+          [ -d "$d/.build" ] && have=1
+          cd "$d" || { echo "r=j2-nodir" >> "$GITHUB_OUTPUT"; exit 1; }
+          s=$(date +%s)
+          swift build -c debug > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          tb=$(( $(date +%s) - s ))
+          cmp=$(grep -c "Compiling" "$RUNNER_TEMP/b.log")
+          echo "r=j2-have${have}-rc${rc}-t${tb}-cmp${cmp}" >> "$GITHUB_OUTPUT"
+          tail -3 "$RUNNER_TEMP/b.log"
+          exit $rc
+  clean:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-nio"
+          before=$(du -sm "$d" 2>/dev/null | cut -f1)
+          rm -rf "$d"
+          echo "r=clean-mb${before}-gone$([ -d "$d" ] && echo 0 || echo 1)" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2, clean]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "NIO sum ${{ needs.j1.outputs.r }} ${{ needs.j2.outputs.r }} ${{ needs.clean.outputs.r }}"
