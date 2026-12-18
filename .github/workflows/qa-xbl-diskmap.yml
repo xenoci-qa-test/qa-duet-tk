@@ -1,0 +1,12 @@
+name: qa-xbl-diskmap
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          tot=$(du -sm ~/.xenoci-disk 2>/dev/null | head -1 | cut -f1)
+          top=$(du -sm ~/.xenoci-disk/home/* ~/.xenoci-disk/home/Library/* ~/.xenoci-disk/workspace 2>/dev/null | sort -rn | head -8 | awk '{n=$2; sub(".*/","",n); printf "%s:%s,", n, $1}')
+          echo "DM sum tot=${tot}MB top=${top}"
