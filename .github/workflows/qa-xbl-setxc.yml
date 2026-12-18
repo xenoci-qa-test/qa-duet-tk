@@ -1,0 +1,62 @@
+name: qa-xbl-setxc
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: s
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.5"
+      - id: e
+        run: echo "r=${{ steps.s.outcome }}-$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: s
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.5"
+      - id: e
+        run: echo "r=${{ steps.s.outcome }}-$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: s
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.5"
+      - id: e
+        run: echo "r=${{ steps.s.outcome }}-$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+  d:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: s
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.5"
+      - id: e
+        run: echo "r=${{ steps.s.outcome }}-$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c, d]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "SX sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }} d=${{ needs.d.outputs.r }}"
