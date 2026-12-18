@@ -1,0 +1,23 @@
+name: qa-xbl-rerunall
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+jobs:
+  go:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RID: "50377081149"
+    steps:
+      - run: |
+          set +e +o pipefail
+          gh run rerun "$RID" -R "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/o" 2>&1; rr=$?
+          st=x
+          for i in $(seq 1 50); do
+            sleep 15
+            st=$(gh run view "$RID" -R "$GITHUB_REPOSITORY" --json status,conclusion,attempt -q '.status+"-"+(.conclusion//"")+"-a"+(.attempt|tostring)' | head -1)
+            case "$st" in completed*) break;; esac
+          done
+          echo "RRA sum rr=${rr} $(head -1 "$RUNNER_TEMP/o" | tr -d '\n' | cut -c1-80) st=${st}"
