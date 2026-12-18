@@ -1,0 +1,46 @@
+name: qa-xbl-ssrepro
+on: workflow_dispatch
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set +e +o pipefail
+          W=$HOME/.xenoci-disk/home/qa-ss
+          rm -rf "$W"
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$W"
+          cd "$W" && swift build > "$RUNNER_TEMP/b.log" 2>&1
+          echo "build rc=$?"
+          tail -1 "$RUNNER_TEMP/b.log"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          H=$HOME/.xenoci-disk/home
+          n=$(ls "$H/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$H/qa-ss" "$H"/swiftpm-scratch/* 2> "$RUNNER_TEMP/rm.err"
+          e=$(wc -l < "$RUNNER_TEMP/rm.err" | tr -d ' ')
+          du -sm "$H" > /dev/null 2> "$RUNNER_TEMP/du.err"
+          d=$(wc -l < "$RUNNER_TEMP/du.err" | tr -d ' ')
+          head -2 "$RUNNER_TEMP/rm.err"; head -2 "$RUNNER_TEMP/du.err"
+          echo "r=scratch$n-rmerr$e-duerr$d" >> "$GITHUB_OUTPUT"
+  v:
+    needs: c
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          H=$HOME/.xenoci-disk/home
+          qa=0; [ -d "$H/qa-ss" ] && qa=1
+          n=$(ls "$H/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          h=$(du -sm "$H" 2>/dev/null | cut -f1)
+          echo "SSR sum c=${{ needs.c.result }} ${{ needs.c.outputs.r }} v: qass=$qa scratchdirs=$n homeMB=$h"
