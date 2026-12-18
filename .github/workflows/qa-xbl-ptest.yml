@@ -1,0 +1,32 @@
+name: qa-xbl-ptest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          timeout 600 xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled YES -parallel-testing-worker-count 3 > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          clones=$(grep -ci 'clone' "$RUNNER_TEMP/t.log")
+          passed=$(grep -c "passed" "$RUNNER_TEMP/t.log")
+          failed=$(grep -c "failed" "$RUNNER_TEMP/t.log")
+          sims=$(xcrun simctl list devices 2>/dev/null | grep -c 'Clone')
+          tail -5 "$RUNNER_TEMP/t.log"
+          echo "r=rc${rc}-t${t}-clone${clones}-pass${passed}-fail${failed}-simclone${sims}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "PT sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
