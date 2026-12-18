@@ -1,0 +1,22 @@
+name: qa-xbl-diskchk
+on: workflow_dispatch
+jobs:
+  chk:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          H=$HOME/.xenoci-disk/home
+          S=$H/swiftpm-scratch
+          d=$(ls "$S" 2>/dev/null | tr '\n' '+')
+          f=$(find "$S" -type f 2>/dev/null | wc -l | tr -d ' ')
+          ferr=$(find "$S" -type f 2>&1 >/dev/null | wc -l | tr -d ' ')
+          du -sm "$H" > "$RUNNER_TEMP/du.txt" 2> "$RUNNER_TEMP/du.err"
+          duerr=$(wc -l < "$RUNNER_TEMP/du.err" | tr -d ' ')
+          home=$(cut -f1 "$RUNNER_TEMP/du.txt")
+          echo hi > "$H/.qa-dk-w" 2>/dev/null && w=1 || w=0
+          rm -f "$H/.qa-dk-w" 2>/dev/null && r=1 || r=0
+          qa=0; [ -d "$H/qa-ss" ] && qa=1
+          head -3 "$RUNNER_TEMP/du.err"
+          echo "DK sum dirs=${d:-none} files=$f finderr=$ferr homeMB=${home:-x} duerr=$duerr write=$w rm=$r qass=$qa"
