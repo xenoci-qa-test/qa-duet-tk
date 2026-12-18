@@ -1,0 +1,26 @@
+name: qa-xbl-dorerun
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+jobs:
+  r:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RID: "50365708324"
+    steps:
+      - run: |
+          set +e +o pipefail
+          R=${{ github.repository }}
+          gh run rerun "$RID" --failed -R "$R"
+          echo "rerun rc=$?"
+          for i in $(seq 1 40); do
+            sleep 10
+            st=$(gh run view "$RID" -R "$R" --json status,conclusion,attempt -q '.status+" "+.conclusion+" a"+(.attempt|tostring)')
+            echo "poll $i $st"
+            case "$st" in completed*) break ;; esac
+          done
+          line=$(gh run view "$RID" -R "$R" --log 2>/dev/null | grep -o 'RR6 attempt=[0-9]* seen=[0-9]*' | tail -1)
+          echo "DRR sum $st ${line:-noline}"
