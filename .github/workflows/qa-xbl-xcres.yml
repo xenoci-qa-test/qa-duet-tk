@@ -1,0 +1,50 @@
+name: qa-xbl-xcres
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          w="$GITHUB_WORKSPACE/xr"
+          rm -rf "$w" "$GITHUB_WORKSPACE/r.xcresult"
+          mkdir -p "$w/Sources/XR" "$w/Tests/XRTests"
+          cd "$w"
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "XR",
+            products: [.library(name: "XR", targets: ["XR"])],
+            targets: [
+              .target(name: "XR"),
+              .testTarget(name: "XRTests", dependencies: ["XR"])
+            ]
+          )
+          EOF
+          echo 'public func xrValue() -> Int { 7 }' > Sources/XR/XR.swift
+          for i in 1 2 3; do
+            printf 'import XCTest\nimport XR\nfinal class Ok%sTests: XCTestCase {\n  func testOk%s() { XCTAssertEqual(xrValue(), 7) }\n}\n' "$i" "$i" > "Tests/XRTests/Ok$i.swift"
+          done
+          printf 'import XCTest\nimport XR\nfinal class BadTests: XCTestCase {\n  func testBad() { XCTAssertEqual(xrValue(), 8) }\n}\n' > Tests/XRTests/Bad.swift
+          s=$(date +%s)
+          xcodebuild test -scheme XR -destination 'platform=macOS' -resultBundlePath "$GITHUB_WORKSPACE/r.xcresult" > "$RUNNER_TEMP/x.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          [ -d "$GITHUB_WORKSPACE/r.xcresult" ] && xr=1 || xr=0
+          ls "$GITHUB_WORKSPACE"/*.xml 2>/dev/null | wc -l | tr -d ' ' > "$RUNNER_TEMP/n"
+          echo "r=rc${rc}-t${t}-xcresult${xr}-xml$(cat "$RUNNER_TEMP/n")" >> "$GITHUB_OUTPUT"
+          exit $rc
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "XR sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
