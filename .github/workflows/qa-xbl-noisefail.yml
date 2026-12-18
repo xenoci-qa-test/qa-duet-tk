@@ -1,0 +1,17 @@
+name: qa-xbl-noisefail
+on: workflow_dispatch
+jobs:
+  n:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: build then noise
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/nf/Sources/NF"
+          cd "$RUNNER_TEMP/nf"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "NF", targets: [.executableTarget(name: "NF")])\n' > Package.swift
+          echo 'let x: Int = "nope"' > Sources/NF/main.swift
+          swift build -Xswiftc -no-color-diagnostics 2>&1 | head -50
+          for i in $(seq 1 3000); do echo "noise line $i"; done
+          exit 1
