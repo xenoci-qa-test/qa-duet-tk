@@ -1,0 +1,48 @@
+name: qa-xbl-art300
+on: workflow_dispatch
+jobs:
+  up:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.u2.outputs.r }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/a3"
+          dd if=/dev/urandom of="$RUNNER_TEMP/a3/big.bin" bs=1m count=300 2>/dev/null
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: art300
+          path: ${{ runner.temp }}/a3/big.bin
+          compression-level: 0
+      - id: u2
+        run: echo "r=up$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  down:
+    needs: up
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: art300
+          path: ${{ runner.temp }}/got
+      - id: c
+        run: |
+          set +e +o pipefail
+          dt=$(( $(date +%s) - T0 ))
+          mb=$(( $(stat -f %z "$RUNNER_TEMP/got/big.bin" 2>/dev/null || echo 0) / 1048576 ))
+          echo "r=down${dt}s-mb${mb}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [up, down]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "A300 sum ${{ needs.down.result }} ${{ needs.up.outputs.r }} ${{ needs.down.outputs.r }}"
