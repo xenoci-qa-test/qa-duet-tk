@@ -1,0 +1,45 @@
+name: qa-xbl-scrclean
+on:
+  workflow_dispatch:
+jobs:
+  wipe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          s="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          before=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          t=$(date +%s)
+          rm -rf "$s"/*
+          tr=$(( $(date +%s) - t ))
+          after=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          left=$(ls "$s" 2>/dev/null | grep -c .)
+          free=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2{print $4}')
+          echo "r=before${before}-after${after}-rm${tr}s-left${left}-freemb${free}" >> "$GITHUB_OUTPUT"
+  check:
+    needs: wipe
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          s="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          home=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          left=$(ls "$s" 2>/dev/null | grep -c .)
+          echo "r=home${home}-left${left}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [wipe, check]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "SCL sum ${{ needs.wipe.outputs.r }} ${{ needs.check.outputs.r }}"
