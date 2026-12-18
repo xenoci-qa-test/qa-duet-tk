@@ -1,49 +1,37 @@
 name: qa-xbl-rewarm
 on: workflow_dispatch
-concurrency:
-  group: qa-xbl-rewarm
 jobs:
   j1:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.e.outputs.r }}
     steps:
       - uses: actions/checkout@v4
-      - id: p
+      - id: e
         run: |
           set +e +o pipefail
-          sc=$(ls "$HOME/.xenoci-disk/home/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
-          t0=$(date +%s)
-          swift build > "$RUNNER_TEMP/b.log" 2>&1
-          rc=$?
-          t1=$(date +%s)
-          c=$(grep -c 'Compiling' "$RUNNER_TEMP/b.log")
-          lk=0; [ -L .build ] && lk=1
-          echo "r=sc${sc}_rc${rc}_t$((t1-t0))s_comp${c}_link${lk}" >> "$GITHUB_OUTPUT"
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          t=$(date +%s); swift build > "$RUNNER_TEMP/b" 2>&1; rc=$?
+          echo "r=pre${n}-rc${rc}-s$(( $(date +%s) - t ))" >> "$GITHUB_OUTPUT"
   j2:
     needs: j1
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     outputs:
-      r: ${{ steps.p.outputs.r }}
+      r: ${{ steps.e.outputs.r }}
     steps:
       - uses: actions/checkout@v4
-      - id: p
+      - id: e
         run: |
           set +e +o pipefail
-          sc=$(ls "$HOME/.xenoci-disk/home/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
-          t0=$(date +%s)
-          swift build > "$RUNNER_TEMP/b.log" 2>&1
-          rc=$?
-          t1=$(date +%s)
-          c=$(grep -c 'Compiling' "$RUNNER_TEMP/b.log")
-          lk=0; [ -L .build ] && lk=1
-          echo "r=sc${sc}_rc${rc}_t$((t1-t0))s_comp${c}_link${lk}" >> "$GITHUB_OUTPUT"
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          t=$(date +%s); swift build > "$RUNNER_TEMP/b" 2>&1; rc=$?
+          echo "r=pre${n}-rc${rc}-s$(( $(date +%s) - t ))" >> "$GITHUB_OUTPUT"
   report:
     needs: [j1, j2]
     if: always()
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - run: echo "RW sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }}"
