@@ -1,0 +1,34 @@
+name: qa-xbl-scrorph
+on:
+  workflow_dispatch:
+jobs:
+  look:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          s="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          n=$(ls "$s" 2>/dev/null | grep -c .)
+          tot=$(du -sm "$s" 2>/dev/null | cut -f1)
+          big=$(du -sm "$s"/* 2>/dev/null | sort -rn | head -1 | cut -f1)
+          nio=0
+          for x in "$s"/*; do
+            if ls "$x" 2>/dev/null | grep -q . && grep -rqls "swift-nio" "$x"/*/description.json "$x"/*.json 2>/dev/null; then nio=$((nio+1)); fi
+          done
+          nio2=$(find "$s" -maxdepth 4 -type d -name "NIOCore*" 2>/dev/null | grep -c .)
+          new=$(find "$s" -maxdepth 1 -mindepth 1 -mmin -15 2>/dev/null | grep -c .)
+          home=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          echo "r=n${n}-totmb${tot}-bigmb${big}-niojson${nio}-niodirs${nio2}-new15m${new}-homemb${home}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: look
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "SO sum ${{ needs.look.outputs.r }}"
