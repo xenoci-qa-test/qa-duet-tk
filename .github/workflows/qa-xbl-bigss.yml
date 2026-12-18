@@ -1,0 +1,59 @@
+name: qa-xbl-bigss
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 25
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          W=$HOME/.xenoci-disk/home/qa-ss
+          rm -rf "$W"
+          t0=$(date +%s)
+          git clone -q https://github.com/swiftlang/swift-syntax "$W"
+          t1=$(date +%s)
+          mb=$(du -sm "$W/.git" | cut -f1)
+          n=$(git -C "$W" rev-list --count HEAD)
+          cd "$W"
+          swift build > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t2=$(date +%s)
+          echo "r=clone$((t1-t0))s-git${mb}mb-commits${n}-build$((t2-t1))s-rc$rc" >> "$GITHUB_OUTPUT"
+          tail -3 "$RUNNER_TEMP/b.log"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 25
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          W=$HOME/.xenoci-disk/home/qa-ss
+          have=0; [ -d "$W/.git" ] && have=1
+          t0=$(date +%s)
+          git -C "$W" fetch -q
+          t1=$(date +%s)
+          cd "$W"
+          swift build > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t2=$(date +%s)
+          echo "r=have$have-fetch$((t1-t0))s-build$((t2-t1))s-rc$rc" >> "$GITHUB_OUTPUT"
+          tail -3 "$RUNNER_TEMP/b.log"
+  clean:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          H=$HOME/.xenoci-disk/home
+          before=$(du -sm "$H" | cut -f1)
+          rm -rf "$H/qa-ss" "$H"/swiftpm-scratch/*
+          after=$(du -sm "$H" | cut -f1)
+          echo "SS sum j1=${{ needs.j1.result }} ${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }} ${{ needs.j2.outputs.r }} home${before}to${after}mb"
