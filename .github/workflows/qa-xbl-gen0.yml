@@ -1,0 +1,58 @@
+name: qa-xbl-gen0
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          mb=$(du -sm ~/.xenoci-disk/home 2>/dev/null | head -1 | cut -f1)
+          echo "r=sc${n}-mb${mb}" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          mb=$(du -sm ~/.xenoci-disk/home 2>/dev/null | head -1 | cut -f1)
+          echo "r=sc${n}-mb${mb}" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          mb=$(du -sm ~/.xenoci-disk/home 2>/dev/null | head -1 | cut -f1)
+          echo "r=sc${n}-mb${mb}" >> "$GITHUB_OUTPUT"
+  d:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          mb=$(du -sm ~/.xenoci-disk/home 2>/dev/null | head -1 | cut -f1)
+          echo "r=sc${n}-mb${mb}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c, d]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "G0 sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }} d=${{ needs.d.outputs.r }}"
