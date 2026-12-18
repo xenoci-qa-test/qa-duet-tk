@@ -1,0 +1,48 @@
+name: qa-xbl-cache300
+on: workflow_dispatch
+jobs:
+  save:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.u2.outputs.r }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/c3"
+          dd if=/dev/urandom of="$RUNNER_TEMP/c3/big.bin" bs=1m count=300 2>/dev/null
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/c3
+          key: qa-c300-${{ github.run_id }}
+      - id: u2
+        run: echo "r=save$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  load:
+    needs: save
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - id: rs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/c3
+          key: qa-c300-${{ github.run_id }}
+      - id: c
+        run: |
+          set +e +o pipefail
+          dt=$(( $(date +%s) - T0 ))
+          mb=$(( $(stat -f %z "$RUNNER_TEMP/c3/big.bin" 2>/dev/null || echo 0) / 1048576 ))
+          echo "r=load${dt}s-mb${mb}-hit${{ steps.rs.outputs.cache-hit }}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [save, load]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "C300 sum ${{ needs.load.result }} ${{ needs.save.outputs.r }} ${{ needs.load.outputs.r }}"
