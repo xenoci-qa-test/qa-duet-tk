@@ -1,0 +1,52 @@
+name: qa-xbl-cbt3
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); swift build > "$RUNNER_TEMP/b" 2>&1; rb=$?; tb=$(( $(date +%s) - t ))
+          t=$(date +%s); swift test > "$RUNNER_TEMP/t" 2>&1; rt=$?; tt=$(( $(date +%s) - t ))
+          lk=0; [ -L .build ] && lk=1
+          echo "r=rb${rb}-tb${tb}-rt${rt}-tt${tt}-lk${lk}" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); swift build > "$RUNNER_TEMP/b" 2>&1; rb=$?; tb=$(( $(date +%s) - t ))
+          t=$(date +%s); swift test > "$RUNNER_TEMP/t" 2>&1; rt=$?; tt=$(( $(date +%s) - t ))
+          lk=0; [ -L .build ] && lk=1
+          echo "r=rb${rb}-tb${tb}-rt${rt}-tt${tt}-lk${lk}" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); swift build > "$RUNNER_TEMP/b" 2>&1; rb=$?; tb=$(( $(date +%s) - t ))
+          t=$(date +%s); swift test > "$RUNNER_TEMP/t" 2>&1; rt=$?; tt=$(( $(date +%s) - t ))
+          lk=0; [ -L .build ] && lk=1
+          echo "r=rb${rb}-tb${tb}-rt${rt}-tt${tt}-lk${lk}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "CBT3 sum a=${{ needs.a.result }} ${{ needs.a.outputs.r }} b=${{ needs.b.result }} ${{ needs.b.outputs.r }} c=${{ needs.c.result }} ${{ needs.c.outputs.r }}"
