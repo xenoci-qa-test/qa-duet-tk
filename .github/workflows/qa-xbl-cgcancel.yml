@@ -1,0 +1,43 @@
+name: qa-xbl-cgcancel
+on: workflow_dispatch
+jobs:
+  c1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    concurrency:
+      group: qa-cc-${{ github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - run: |
+          set +e +o pipefail
+          D=$HOME/.xenoci-disk/home
+          touch "$D/.qa-cc-${{ github.run_id }}-c1"
+          echo "c1 start $(date -u +%H%M%S)"
+          sleep 90
+          echo "c1 end $(date -u +%H%M%S)"
+  c2:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    concurrency:
+      group: qa-cc-${{ github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - run: |
+          set +e +o pipefail
+          D=$HOME/.xenoci-disk/home
+          touch "$D/.qa-cc-${{ github.run_id }}-c2"
+          echo "c2 start $(date -u +%H%M%S)"
+          sleep 90
+          echo "c2 end $(date -u +%H%M%S)"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: [c1, c2]
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          D=$HOME/.xenoci-disk/home
+          S=$(ls -a "$D" 2>/dev/null | grep "qa-cc-${{ github.run_id }}" | sed 's/.*-//' | tr '\n' '+')
+          rm -f "$D"/.qa-cc-*
+          echo "CC sum c1=${{ needs.c1.result }} c2=${{ needs.c2.result }} seen=${S:-none}"
