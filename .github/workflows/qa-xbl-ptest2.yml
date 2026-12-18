@@ -1,0 +1,52 @@
+name: qa-xbl-ptest2
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          w="$RUNNER_TEMP/PT"
+          mkdir -p "$w/Sources/PT" "$w/Tests/PTTests"
+          cd "$w"
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "PT",
+            products: [.library(name: "PT", targets: ["PT"])],
+            targets: [
+              .target(name: "PT"),
+              .testTarget(name: "PTTests", dependencies: ["PT"])
+            ]
+          )
+          EOF
+          echo 'public func ptValue() -> Int { 7 }' > Sources/PT/PT.swift
+          for i in 1 2 3 4 5 6; do
+            printf 'import XCTest\nimport PT\nfinal class Slow%sTests: XCTestCase {\n  func testSlow%s() { Thread.sleep(forTimeInterval: 4); XCTAssertEqual(ptValue(), 7) }\n}\n' "$i" "$i" > "Tests/PTTests/Slow$i.swift"
+          done
+          s=$(date +%s)
+          timeout 400 xcodebuild test -scheme PT -destination 'platform=macOS' -parallel-testing-enabled NO > "$RUNNER_TEMP/s.log" 2>&1
+          rs=$?
+          ts=$(( $(date +%s) - s ))
+          s=$(date +%s)
+          timeout 400 xcodebuild test -scheme PT -destination 'platform=macOS' -parallel-testing-enabled YES -parallel-testing-worker-count 3 > "$RUNNER_TEMP/p.log" 2>&1
+          rp=$?
+          tp=$(( $(date +%s) - s ))
+          ps=$(grep -c "passed" "$RUNNER_TEMP/s.log")
+          pp=$(grep -c "passed" "$RUNNER_TEMP/p.log")
+          tail -3 "$RUNNER_TEMP/p.log"
+          echo "r=ser-rc${rs}-t${ts}-pass${ps}-par-rc${rp}-t${tp}-pass${pp}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "PT2 sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
