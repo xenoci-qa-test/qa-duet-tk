@@ -1,0 +1,46 @@
+name: qa-xbl-hang5
+on: workflow_dispatch
+jobs:
+  j:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [h1, h2, h3, h4, h5]
+    outputs:
+      h1: ${{ steps.p.outputs.h1 }}
+      h2: ${{ steps.p.outputs.h2 }}
+      h3: ${{ steps.p.outputs.h3 }}
+      h4: ${{ steps.p.outputs.h4 }}
+      h5: ${{ steps.p.outputs.h5 }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild build -scheme Hello -destination 'platform=macOS' > "$RUNNER_TEMP/b.log" 2>&1 &
+          pid=$!
+          hang=0
+          while kill -0 $pid 2>/dev/null; do
+            el=$(( $(date +%s) - s ))
+            if [ $el -ge 150 ]; then hang=1; kill -9 $pid; break; fi
+            if [ $(( el % 30 )) -lt 5 ]; then echo "hb t${el} log$(wc -c < "$RUNNER_TEMP/b.log")"; fi
+            sleep 5
+          done
+          wait $pid; rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'SwiftCompile' "$RUNNER_TEMP/b.log")
+          git status >/dev/null 2>&1 && g=ok || g=bad
+          echo "${{ matrix.n }}=rc${rc}-t${t}-sc${c}-hang${hang}-git${g}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: j
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "H5 sum ${{ needs.j.result }} ${{ needs.j.outputs.h1 }} ${{ needs.j.outputs.h2 }} ${{ needs.j.outputs.h3 }} ${{ needs.j.outputs.h4 }} ${{ needs.j.outputs.h5 }}"
