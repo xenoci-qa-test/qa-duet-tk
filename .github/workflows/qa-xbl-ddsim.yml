@@ -1,0 +1,41 @@
+name: qa-xbl-ddsim
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1; rc=$?
+          s=$(( $(date +%s) - t ))
+          sc=$(grep -c "SwiftCompile" "$RUNNER_TEMP/x" | head -1)
+          echo "r=rc${rc}-s${s}-sc${sc}" >> "$GITHUB_OUTPUT"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1; rc=$?
+          s=$(( $(date +%s) - t ))
+          sc=$(grep -c "SwiftCompile" "$RUNNER_TEMP/x" | head -1)
+          echo "r=rc${rc}-s${s}-sc${sc}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [j1, j2]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "DDS sum j1=${{ needs.j1.result }} ${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }} ${{ needs.j2.outputs.r }}"
