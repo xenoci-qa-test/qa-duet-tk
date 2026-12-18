@@ -1,0 +1,22 @@
+name: qa-xbl-tmo3
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [s, t, k]
+    steps:
+      - if: matrix.k == 's'
+        timeout-minutes: 1
+        run: sleep 120
+      - if: matrix.k == 't'
+        run: |
+          echo "qa tmo3 term"
+          kill -TERM $$
+      - if: matrix.k == 'k'
+        run: |
+          echo "qa tmo3 kill"
+          kill -KILL $$
