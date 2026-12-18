@@ -1,0 +1,58 @@
+name: qa-xbl-spec4
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1; rc=$?
+          echo "r=c$(sysctl -n hw.ncpu | head -1)-m$(( $(sysctl -n hw.memsize | head -1) / 1073741824 ))-rc${rc}-s$(( $(date +%s) - t ))" >> "$GITHUB_OUTPUT"
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1; rc=$?
+          echo "r=c$(sysctl -n hw.ncpu | head -1)-m$(( $(sysctl -n hw.memsize | head -1) / 1073741824 ))-rc${rc}-s$(( $(date +%s) - t ))" >> "$GITHUB_OUTPUT"
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1; rc=$?
+          echo "r=c$(sysctl -n hw.ncpu | head -1)-m$(( $(sysctl -n hw.memsize | head -1) / 1073741824 ))-rc${rc}-s$(( $(date +%s) - t ))" >> "$GITHUB_OUTPUT"
+  d:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        run: |
+          set +e +o pipefail
+          t=$(date +%s); xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1; rc=$?
+          echo "r=c$(sysctl -n hw.ncpu | head -1)-m$(( $(sysctl -n hw.memsize | head -1) / 1073741824 ))-rc${rc}-s$(( $(date +%s) - t ))" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [a, b, c, d]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "SP4 sum a=${{ needs.a.outputs.r }} b=${{ needs.b.outputs.r }} c=${{ needs.c.outputs.r }} d=${{ needs.d.outputs.r }}"
