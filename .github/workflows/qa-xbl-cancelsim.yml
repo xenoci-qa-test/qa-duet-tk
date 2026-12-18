@@ -1,0 +1,42 @@
+name: qa-xbl-cancelsim
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "start $(date -u +%H:%M:%S)"
+          d=$(xcrun simctl list devices available | grep -m1 "iPhone 17 (" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$d"
+          echo "booted $(date -u +%H:%M:%S)"
+          mkdir -p "$HOME/.xenoci-disk/home"
+          echo cancel > "$HOME/.xenoci-disk/home/.qa-cancelsim"
+          sleep 300
+  b:
+    needs: a
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          booted=$(xcrun simctl list devices | grep -c "(Booted)")
+          mark=0
+          [ -f "$HOME/.xenoci-disk/home/.qa-cancelsim" ] && mark=1
+          rm -f "$HOME/.xenoci-disk/home/.qa-cancelsim"
+          echo "r=aresult-${{ needs.a.result }}-booted${booted}-mark${mark}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: b
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "CSM sum ${{ needs.b.outputs.r }}"
