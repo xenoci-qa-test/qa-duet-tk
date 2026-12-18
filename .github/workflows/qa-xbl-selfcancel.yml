@@ -4,32 +4,16 @@ permissions:
   actions: write
   contents: read
 jobs:
-  work:
+  t:
     runs-on: xenobox-macos-latest
-    outputs:
-      r: ${{ steps.p.outputs.r }}
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - id: p
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+      - uses: actions/checkout@v4
+      - run: |
           set +e +o pipefail
-          echo "r=started=y" >> "$GITHUB_OUTPUT"
-          sleep 20
-          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel")
-          echo "r=started=y cancel_http=$code" >> "$GITHUB_OUTPUT"
-          i=0
-          while [ $i -lt 24 ]; do i=$((i+1)); echo "alive $i"; sleep 5; done
-          echo "r=started=y cancel_http=$code survived=y" >> "$GITHUB_OUTPUT"
-  report:
-    needs: work
-    if: always()
-    runs-on: xenobox-macos-latest
-    steps:
-      - shell: bash
-        run: |
-          echo "SC sum work[${{ needs.work.result }} ${{ needs.work.outputs.r }}]"
+          ( sleep 20; gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" ) &
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1
+          sleep 120
+          echo "SC sum not cancelled"
