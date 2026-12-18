@@ -1,0 +1,48 @@
+name: qa-xbl-stale
+on: workflow_dispatch
+jobs:
+  j:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [s1, s2]
+    outputs:
+      s1: ${{ steps.p.outputs.s1 }}
+      s2: ${{ steps.p.outputs.s2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          set +e +o pipefail
+          mk="$HOME/.xenoci-disk/home/.qa-st-$GITHUB_RUN_ID"
+          tag="QASTALE${GITHUB_RUN_ID}Z"
+          f=$(ls Sources/*/*.swift | head -1)
+          if [ "${{ matrix.n }}" = "s1" ]; then
+            echo "public let qaStaleMarker = \"$tag\"" >> "$f"
+            touch "$mk"; seen=na
+          else
+            [ -f "$mk" ] && seen=1 || seen=0
+            rm -f "$mk"
+          fi
+          src=$(grep -c "$tag" "$f")
+          s=$(date +%s)
+          timeout 150 xcodebuild build -scheme Hello -destination 'platform=macOS' > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          c=$(grep -c 'SwiftCompile' "$RUNNER_TEMP/b.log")
+          dd=$(ls -d "$HOME"/Library/Developer/Xcode/DerivedData/Hello-* 2>/dev/null | head -1)
+          bin=$(grep -rla "$tag" "$dd/Build" 2>/dev/null | wc -l | tr -d ' ')
+          git checkout -- "$f"
+          echo "${{ matrix.n }}=mk${seen}-src${src}-rc${rc}-t${t}-sc${c}-bin${bin}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: j
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "STL sum ${{ needs.j.result }} ${{ needs.j.outputs.s1 }} ${{ needs.j.outputs.s2 }}"
