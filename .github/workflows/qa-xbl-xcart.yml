@@ -1,0 +1,75 @@
+name: qa-xbl-xcart
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      r: ${{ steps.p.outputs.r }}
+      u: ${{ steps.u2.outputs.u }}
+    steps:
+      - id: p
+        run: |
+          set +e +o pipefail
+          w="$RUNNER_TEMP/xa"
+          mkdir -p "$w/Sources/XA" "$w/Tests/XATests"
+          cd "$w"
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "XA",
+            products: [.library(name: "XA", targets: ["XA"])],
+            targets: [
+              .target(name: "XA"),
+              .testTarget(name: "XATests", dependencies: ["XA"])
+            ]
+          )
+          EOF
+          echo 'public func xaValue() -> Int { 7 }' > Sources/XA/XA.swift
+          for i in 1 2 3; do
+            printf 'import XCTest\nimport XA\nfinal class Ok%sTests: XCTestCase {\n  func testOk%s() { XCTAssertEqual(xaValue(), 7) }\n}\n' "$i" "$i" > "Tests/XATests/Ok$i.swift"
+          done
+          xcodebuild test -scheme XA -destination 'platform=macOS' -resultBundlePath "$RUNNER_TEMP/r.xcresult" > "$RUNNER_TEMP/x.log" 2>&1
+          rc=$?
+          kb=$(du -sk "$RUNNER_TEMP/r.xcresult" | cut -f1)
+          n=$(find "$RUNNER_TEMP/r.xcresult" -type f | wc -l | tr -d ' ')
+          echo "r=rc${rc}-kb${kb}-files${n}" >> "$GITHUB_OUTPUT"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xcres
+          path: ${{ runner.temp }}/r.xcresult
+      - id: u2
+        run: echo "u=up$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  d:
+    needs: t
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    outputs:
+      r: ${{ steps.c.outputs.r }}
+    steps:
+      - id: a
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: xcres
+          path: ${{ runner.temp }}/got
+      - id: c
+        run: |
+          set +e +o pipefail
+          dt=$(( $(date +%s) - T0 ))
+          kb=$(du -sk "$RUNNER_TEMP/got" | cut -f1)
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/got" > "$RUNNER_TEMP/s.json" 2>&1
+          ok=$?
+          pc=$(grep -o '"passedTests" *: *[0-9]*' "$RUNNER_TEMP/s.json" | grep -o '[0-9]*$')
+          echo "r=down${dt}s-kb${kb}-tool${ok}-passed${pc:-na}" >> "$GITHUB_OUTPUT"
+  report:
+    needs: [t, d]
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "XA sum ${{ needs.d.result }} ${{ needs.t.outputs.r }} ${{ needs.t.outputs.u }} ${{ needs.d.outputs.r }}"
