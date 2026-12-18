@@ -1,0 +1,27 @@
+name: qa-xbl-qtmo
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d, e, f, g, h, i, j]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 20
+  report:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" -q '[.jobs[] | select(.name|startswith("w")) | .conclusion] | group_by(.) | map("\(.[0])=\(length)") | join(",")' | head -1)
+          echo "QT sum ${r}"
