@@ -1,0 +1,27 @@
+name: qa-xbl-fail4
+on: workflow_dispatch
+jobs:
+  f:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d]
+    steps:
+      - run: |
+          set +o pipefail
+          w="$RUNNER_TEMP/p"
+          mkdir -p "$w/Sources/P" "$w/Tests/PTests"
+          cd "$w"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "P", targets: [.target(name: "P"), .testTarget(name: "PTests", dependencies: ["P"])])\n' > Package.swift
+          echo 'public func pv() -> Int { 1 }' > Sources/P/P.swift
+          echo 'import XCTest' > Tests/PTests/T.swift
+          echo 'import P' >> Tests/PTests/T.swift
+          echo 'final class T: XCTestCase { func testOk() { XCTAssertEqual(pv(), 1) } }' >> Tests/PTests/T.swift
+          case "${{ matrix.k }}" in
+            a) echo 'let qaBad: Int = "x"' >> Sources/P/P.swift; swift build ;;
+            b) echo 'final class F: XCTestCase { func testBad() { XCTAssertEqual(pv(), 2, "qa fail4 on purpose") } }' >> Tests/PTests/T.swift; swift test ;;
+            c) qa_no_such_tool --version ;;
+            d) sleep 300 ;;
+          esac
