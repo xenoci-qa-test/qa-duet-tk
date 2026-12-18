@@ -1,0 +1,28 @@
+name: qa-xbl-scclean
+on: workflow_dispatch
+jobs:
+  c1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - id: e
+        run: |
+          set +e +o pipefail
+          S=~/.xenoci-disk/home/swiftpm-scratch
+          n=$(ls "$S" 2>/dev/null | wc -l | tr -d ' ')
+          mb=$(du -sm "$S" 2>/dev/null | head -1 | cut -f1)
+          rm -rf "$S"/* 2> "$RUNNER_TEMP/e"
+          echo "r=n${n}-mb${mb}-rmerr$(wc -l < "$RUNNER_TEMP/e" | tr -d ' ')" >> "$GITHUB_OUTPUT"
+  c2:
+    needs: c1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          S=~/.xenoci-disk/home/swiftpm-scratch
+          n=$(ls "$S" 2>/dev/null | wc -l | tr -d ' ')
+          tot=$(du -sm ~/.xenoci-disk 2>/dev/null | head -1 | cut -f1)
+          echo "SCC sum c1=${{ needs.c1.result }} ${{ needs.c1.outputs.r }} after_n=${n} tot=${tot}MB"
