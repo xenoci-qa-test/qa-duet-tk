@@ -1,0 +1,48 @@
+name: qa-xbl-cgserial2
+on: workflow_dispatch
+jobs:
+  w1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    concurrency:
+      group: qa-cg2-${{ github.run_id }}
+      cancel-in-progress: false
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D=$HOME/.xenoci-disk/home
+          M=0; [ -d "$D" ] && M=1
+          S=$(ls -a "$D" 2>/dev/null | grep -c "qa-cg2-${{ github.run_id }}")
+          touch "$D/.qa-cg2-${{ github.run_id }}-w1"
+          sleep 20
+          echo "r=w1-m$M-seen$S-end$(date -u +%H%M%S)" >> "$GITHUB_OUTPUT"
+  w2:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    concurrency:
+      group: qa-cg2-${{ github.run_id }}
+      cancel-in-progress: false
+    outputs:
+      r: ${{ steps.s.outputs.r }}
+    steps:
+      - id: s
+        run: |
+          set +e +o pipefail
+          D=$HOME/.xenoci-disk/home
+          M=0; [ -d "$D" ] && M=1
+          ST=$(date -u +%H%M%S)
+          S=$(ls -a "$D" 2>/dev/null | grep -c "qa-cg2-${{ github.run_id }}")
+          rm -f "$D"/.qa-cg-* "$D"/.qa-cg2-*
+          echo "r=w2-m$M-seen$S-start$ST" >> "$GITHUB_OUTPUT"
+  report:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    needs: [w1, w2]
+    if: always()
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "CGS2 sum ${{ needs.w1.result }} ${{ needs.w1.outputs.r }} ${{ needs.w2.result }} ${{ needs.w2.outputs.r }}"
