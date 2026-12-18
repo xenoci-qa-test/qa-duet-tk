@@ -1,20 +1,33 @@
 name: qa-xbl-iosfail
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 jobs:
-  test:
+  t:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.p.outputs.r }}
     steps:
-      - shell: bash
+      - uses: actions/checkout@v4
+      - id: p
         run: |
           set +e +o pipefail
-          d="$RUNNER_TEMP/iof"
-          mkdir -p "$d/Sources/IOF" "$d/Tests/IOFTests"
-          cd "$d"
-          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "IOF", platforms: [.iOS(.v17)], products: [.library(name: "IOF", targets: ["IOF"])], targets: [.target(name: "IOF"), .testTarget(name: "IOFTests", dependencies: ["IOF"])])' > Package.swift
-          printf '%s\n' 'public func twice(_ v: Int) -> Int { v * 2 }' > Sources/IOF/IOF.swift
-          printf '%s\n' 'import XCTest' '@testable import IOF' 'final class IOFTests: XCTestCase {' '  func testGood() { XCTAssertEqual(twice(2), 4) }' '  func testBad() { XCTAssertEqual(twice(2), 5, "twice is wrong on purpose") }' '}' > Tests/IOFTests/IOFTests.swift
+          printf 'import XCTest\nfinal class QAFailTests: XCTestCase {\n  func testQAFails() {\n    XCTAssertEqual(1, 2, "qa-iosfail on purpose")\n  }\n}\n' > Tests/HelloTests/QAFailTests.swift
           s=$(date +%s)
-          xcodebuild test -scheme IOF -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' 2>&1 | tail -n 60
-          rc=${PIPESTATUS[0]}
-          echo "IOF sum rc=$rc s=$(( $(date +%s) - s ))"
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          t=$(( $(date +%s) - s ))
+          fail=$(grep -c "error: -\[" "$RUNNER_TEMP/t.log")
+          pass=$(grep -c "' passed (" "$RUNNER_TEMP/t.log")
+          grep "error: -\[" "$RUNNER_TEMP/t.log" | head -2
+          echo "r=rc${rc}-t${t}-fail${fail}-pass${pass}" >> "$GITHUB_OUTPUT"
           exit $rc
+  report:
+    needs: t
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          echo "IOF sum ${{ needs.t.result }} ${{ needs.t.outputs.r }}"
