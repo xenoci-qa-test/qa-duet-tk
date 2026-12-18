@@ -1,0 +1,20 @@
+name: qa-xbl-spmwhere
+on: workflow_dispatch
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/sw/Sources/SW" && cd "$RUNNER_TEMP/sw"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "SW", dependencies: [.package(url: "https://github.com/apple/swift-log", from: "1.5.0")], targets: [.executableTarget(name: "SW", dependencies: [.product(name: "Logging", package: "swift-log")])])\n' > Package.swift
+          echo 'import Logging' > Sources/SW/main.swift
+          swift package resolve > r.log 2>&1
+          out=""
+          for d in "$HOME/Library/Caches/org.swift.swiftpm" "$HOME/Library/org.swift.swiftpm" "$HOME/.swiftpm" "$HOME/.cache/org.swift.swiftpm"; do
+            mb=$(du -sm "$d" 2>/dev/null | head -1 | cut -f1); lk=0; [ -L "$d" ] && lk=1
+            out="${out}$(basename "$(dirname "$d")")/$(basename "$d"):${mb:-none}MB-lk${lk},"
+          done
+          bl=0; [ -L .build ] && bl=1
+          echo "SW sum ${out} build_link=${bl}"
