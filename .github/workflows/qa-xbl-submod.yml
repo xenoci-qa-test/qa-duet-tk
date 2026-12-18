@@ -1,0 +1,18 @@
+name: qa-xbl-submod
+on: workflow_dispatch
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP"
+          git init -q parent && cd parent
+          git -c user.email=q@q -c user.name=q commit -q --allow-empty -m init
+          t=$(date +%s); git submodule add -q https://github.com/apple/swift-argument-parser sap > ../a.log 2>&1; ra=$?; sa=$(( $(date +%s) - t ))
+          git -c user.email=q@q -c user.name=q commit -q -am sub
+          cd ..
+          t=$(date +%s); git clone -q --recurse-submodules "file://$PWD/parent" copy > c.log 2>&1; rc=$?; sc=$(( $(date +%s) - t ))
+          n=$(ls copy/sap 2>/dev/null | wc -l | tr -d ' ')
+          echo "SM sum add_rc=${ra} add_s=${sa} clone_rc=${rc} clone_s=${sc} files=${n}"
