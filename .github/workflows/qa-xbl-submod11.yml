@@ -1,0 +1,14 @@
+name: qa-xbl-submod11
+on: workflow_dispatch
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e
+          T0=$(date +%s)
+          git -c http.version=HTTP/1.1 clone -q --depth 1 --recurse-submodules --shallow-submodules https://github.com/openssl/openssl "$RUNNER_TEMP/os"
+          rc=$?
+          echo "SM11 sum rc=$rc secs=$(( $(date +%s) - T0 )) mb=$(du -sm "$RUNNER_TEMP/os" | cut -f1) subs=$(git -C "$RUNNER_TEMP/os" submodule status | wc -l | tr -d ' ')"
+          rm -rf "$RUNNER_TEMP/os"
