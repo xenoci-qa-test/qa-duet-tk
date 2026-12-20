@@ -1,0 +1,18 @@
+name: qa-xbl-fan8dev
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          rt=$(xcrun simctl list runtimes | grep -c 'iOS 27.1')
+          all=$(xcrun simctl list devices 'iOS 27.1' | grep -c '(')
+          av=$(xcrun simctl list devices available 'iOS 27.1' | grep -c '(')
+          why=$(xcrun simctl list devices 'iOS 27.1' | grep -m 1 -i 'unavailable' | sed 's/.*(unavailable, //' | tr -d ')' | cut -c1-60)
+          echo "FD sum n=${{ matrix.n }} rt=$rt all=$all avail=$av why=[$why]"
