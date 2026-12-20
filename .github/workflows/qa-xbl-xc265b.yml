@@ -1,0 +1,18 @@
+name: qa-xbl-xc265b
+on: workflow_dispatch
+jobs:
+  x:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d, e, f]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d=/Applications/Xcode_26.5.app/Contents/Developer; have=0; [ -d "$d" ] && have=1
+          v=$(DEVELOPER_DIR="$d" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+          n=$(ls -d /Applications/Xcode*.app 2>/dev/null | wc -l | tr -d ' ')
+          c=$(sysctl -n hw.ncpu)
+          echo "X2 sum k=${{ matrix.k }} have=${have} build=${v:-none} xcodes=${n} ncpu=${c}"
