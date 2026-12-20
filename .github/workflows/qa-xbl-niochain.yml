@@ -1,60 +1,36 @@
 name: qa-xbl-niochain
 on: workflow_dispatch
-concurrency:
-  group: qa-xbl-niochain
 jobs:
-  j1:
+  one:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     outputs:
       r: ${{ steps.b.outputs.r }}
     steps:
       - id: b
         run: |
-          set +e +o pipefail
-          d=/tmp/qa-nio
-          rm -rf "$d"
-          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
-          cd "$d"
-          pre=0; [ -e .build ] && pre=1
-          s=$(date +%s)
-          swift build > /tmp/b.log 2>&1
+          set +e
+          git clone -q --depth 1 https://github.com/apple/swift-nio "$RUNNER_TEMP/nio"
+          cd "$RUNNER_TEMP/nio"
+          T0=$(date +%s)
+          swift build --product NIOEchoServer >/tmp/b.log 2>&1
           rc=$?
-          t=$(( $(date +%s) - s ))
-          c=$(grep -c 'Compiling' /tmp/b.log)
-          tail -3 /tmp/b.log
-          echo "r=pre${pre}_rc${rc}_t${t}s_comp${c}" >> "$GITHUB_OUTPUT"
-          echo "J1 pre=$pre rc=$rc t=$t comp=$c"
-  j2:
-    needs: j1
-    if: always()
+          echo "r=rc$rc:$(( $(date +%s) - T0 ))s:compiles$(grep -c 'Compiling' /tmp/b.log):link$( [ -L .build ] && echo y || echo n)" >> "$GITHUB_OUTPUT"
+          cd /tmp
+          rm -rf "$RUNNER_TEMP/nio"
+  two:
+    needs: one
     runs-on: xenobox-macos-latest
-    timeout-minutes: 30
-    outputs:
-      r: ${{ steps.b.outputs.r }}
-    steps:
-      - id: b
-        run: |
-          set +e +o pipefail
-          d=/tmp/qa-nio
-          rm -rf "$d"
-          git clone --depth 1 -q https://github.com/apple/swift-nio "$d"
-          cd "$d"
-          pre=0; [ -e .build ] && pre=1
-          s=$(date +%s)
-          swift build > /tmp/b.log 2>&1
-          rc=$?
-          t=$(( $(date +%s) - s ))
-          c=$(grep -c 'Compiling' /tmp/b.log)
-          tail -3 /tmp/b.log
-          echo "r=pre${pre}_rc${rc}_t${t}s_comp${c}" >> "$GITHUB_OUTPUT"
-          echo "J2 pre=$pre rc=$rc t=$t comp=$c"
-  report:
-    needs: [j1, j2]
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - run: |
-          set +e +o pipefail
-          echo "NC sum j1=${{ needs.j1.result }}_${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }}_${{ needs.j2.outputs.r }}"
+          set +e
+          git clone -q --depth 1 https://github.com/apple/swift-nio "$RUNNER_TEMP/nio"
+          cd "$RUNNER_TEMP/nio"
+          T0=$(date +%s)
+          swift build --product NIOEchoServer >/tmp/b.log 2>&1
+          rc=$?
+          r2="rc$rc:$(( $(date +%s) - T0 ))s:compiles$(grep -c 'Compiling' /tmp/b.log):link$( [ -L .build ] && echo y || echo n)"
+          echo "NC sum one=${{ needs.one.outputs.r }} two=$r2"
+          cd /tmp
+          rm -rf "$RUNNER_TEMP/nio"
