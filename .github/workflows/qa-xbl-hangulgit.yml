@@ -1,0 +1,20 @@
+name: qa-xbl-hangulgit
+on: workflow_dispatch
+jobs:
+  g:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          src="$RUNNER_TEMP/hgsrc"; rm -rf "$src"; mkdir -p "$src"; cd "$src"
+          git init -q . && git config user.email q@x && git config user.name q
+          name=$(printf '\355\225\234\352\270\200.txt')
+          echo hi > "$name" && git add -A && git commit -qm a
+          dst="$GITHUB_WORKSPACE/hgdst"; rm -rf "$dst"
+          git clone -q "$src" "$dst"; cd "$dst"
+          st=$(git status --porcelain | wc -l | tr -d ' ')
+          pre=$(git config --get core.precomposeunicode)
+          hex=$(ls | head -1 | tr -d '\n' | xxd -p)
+          cd "$GITHUB_WORKSPACE" && rm -rf "$dst" "$src"
+          echo "HGG sum dirty=${st} precompose=${pre:-unset} seen_hex=${hex}"
