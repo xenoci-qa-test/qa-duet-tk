@@ -1,0 +1,14 @@
+name: qa-xbl-submod2
+on: workflow_dispatch
+jobs:
+  s:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e
+          T0=$(date +%s)
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules https://github.com/openssl/openssl "$RUNNER_TEMP/os" 2>"$RUNNER_TEMP/err.txt"
+          rc=$?
+          echo "SM2 sum rc=$rc secs=$(( $(date +%s) - T0 )) mb=$(du -sm "$RUNNER_TEMP/os" | cut -f1) subs=$(git -C "$RUNNER_TEMP/os" submodule status | wc -l | tr -d ' ') h2err=$(grep -c HTTP2 "$RUNNER_TEMP/err.txt") fatal=$(grep -c fatal "$RUNNER_TEMP/err.txt")"
+          rm -rf "$RUNNER_TEMP/os"
