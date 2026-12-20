@@ -1,0 +1,30 @@
+name: qa-xbl-concgrp
+on:
+  workflow_dispatch:
+    inputs:
+      depth:
+        default: '0'
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: qa-xbl-concgrp
+  cancel-in-progress: true
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e
+          echo "CG start depth=${{ inputs.depth }} run=${{ github.run_id }} t=$(date +%s) runner=$RUNNER_NAME"
+          if [ "${{ inputs.depth }}" = "0" ]; then
+            gh workflow run qa-xbl-concgrp.yml -R ${{ github.repository }} -f depth=1
+            echo "CG dispatched t=$(date +%s)"
+            sleep 120
+            echo "CG depth0 not cancelled"
+          else
+            echo "CG sum depth=1 ok t=$(date +%s)"
+          fi
