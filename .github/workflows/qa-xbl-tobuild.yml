@@ -1,0 +1,25 @@
+name: qa-xbl-tobuild
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          git clone --depth 1 -q https://github.com/apple/swift-nio.git "$HOME/.xenoci-disk/home/qa-tb"
+          cd "$HOME/.xenoci-disk/home/qa-tb" && swift build
+  check:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          left=0; [ -d "$HOME/.xenoci-disk/home/qa-tb" ] && left=1
+          rm -rf "$HOME/.xenoci-disk/home/qa-tb"
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          echo "TB sum j1=${{ needs.j1.result }} qa_tb_left=${left} rc=${rc} swiftcompile=$(grep -c 'SwiftCompile' b.log | head -1)"
