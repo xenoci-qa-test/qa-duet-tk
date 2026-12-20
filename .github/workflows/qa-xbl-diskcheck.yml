@@ -1,0 +1,15 @@
+name: qa-xbl-diskcheck
+on: workflow_dispatch
+jobs:
+  d:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          H=~/.xenoci-disk/home
+          dd=$(ls ~/Library/Developer/Xcode/DerivedData 2>/dev/null | wc -l | tr -d ' ')
+          sc=$(ls "$H/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          mb=$(du -sm "$H" 2>/dev/null | cut -f1)
+          mnt=$(mount | grep -c xenoci-disk)
+          echo "DKC sum mnt=$mnt dd=$dd scratch=$sc home_mb=$mb markers=$(ls -a $H | grep -c '^\.qa-')"
