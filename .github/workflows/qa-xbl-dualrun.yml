@@ -1,0 +1,38 @@
+name: qa-xbl-dualrun
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        default: main
+permissions:
+  actions: write
+  contents: read
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e
+          if [ "${{ inputs.role }}" = "main" ]; then
+            gh workflow run qa-xbl-dualrun.yml -R ${{ github.repository }} -f role=other
+          fi
+          touch ~/.xenoci-disk/home/.qa-dr-${{ inputs.role }}
+          echo "DR write role=${{ inputs.role }} t=$(date +%s)"
+          sleep 20
+  v:
+    needs: w
+    if: inputs.role == 'main'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          sleep 50
+          H=~/.xenoci-disk/home
+          m=$(ls -a $H | grep -c '^\.qa-dr-main$')
+          o=$(ls -a $H | grep -c '^\.qa-dr-other$')
+          rm -f $H/.qa-dr-*
+          echo "DR sum main=$m other=$o"
