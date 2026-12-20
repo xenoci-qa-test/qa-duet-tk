@@ -1,0 +1,16 @@
+name: qa-xbl-branchdisk4
+on:
+  push:
+    branches: [qa-bd2]
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          mnt=0; [ -d "$h" ] && mnt=1
+          scr=$(ls "$h/swiftpm-scratch" 2>/dev/null | wc -l | tr -d ' ')
+          dd=$(ls "$HOME/Library/Developer/Xcode/DerivedData" 2>/dev/null | wc -l | tr -d ' ')
+          echo "BD4 sum ref=${GITHUB_REF_NAME} mnt=${mnt} scratch_items=${scr} dd_items=${dd} home_mb=$(du -sm "$h" 2>/dev/null | cut -f1)"
