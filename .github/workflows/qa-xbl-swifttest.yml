@@ -1,0 +1,17 @@
+name: qa-xbl-swifttest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          swift test --enable-code-coverage > t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          cov=$(swift test --show-codecov-path 2>/dev/null)
+          pct=$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d['data'][0]['totals']['lines']['percent'])" "$cov" 2>/dev/null)
+          echo "ST sum rc=${rc} secs=${e} passed=$(grep -ci 'passed' t.log) cov_pct=${pct:-na} build_link=$(readlink .build | head -c 40)"
+          exit $rc
