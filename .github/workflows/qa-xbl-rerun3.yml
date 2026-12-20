@@ -1,27 +1,26 @@
 name: qa-xbl-rerun3
 on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
 jobs:
-  flaky:
+  r:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
-    outputs:
-      r: ${{ steps.p.outputs.r }}
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
     steps:
-      - id: p
-        run: |
-          set +e +o pipefail
-          h="$HOME/.xenoci-disk/home"
-          m=0; [ -d "$h" ] && m=1
-          prev=$(ls "$h"/.qa-rr3-${GITHUB_RUN_ID}-* 2>/dev/null | wc -l | tr -d ' ')
-          touch "$h/.qa-rr3-${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" 2>/dev/null
-          echo "r=att${GITHUB_RUN_ATTEMPT}_mnt${m}_prev${prev}" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then echo "failing attempt 1 on purpose"; exit 1; fi
-          rm -f "$h"/.qa-rr3-* 2>/dev/null
-          echo "attempt ${GITHUB_RUN_ATTEMPT} ok"
-  report:
-    needs: flaky
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 3
-    steps:
-      - run: echo "RR3 sum flaky=${{ needs.flaky.result }} r=${{ needs.flaky.outputs.r }} attempt=${{ github.run_attempt }}"
+      - run: |
+          set +e
+          gh run rerun 50633077903 --failed -R "$R"
+          rc=$?
+          T0=$(date +%s)
+          st=""
+          for i in $(seq 1 40); do
+            sleep 10
+            st=$(gh run view 50633077903 -R "$R" --json status,conclusion,attempt -q '.status+"/"+(.conclusion//"")+"/a"+(.attempt|tostring)')
+            case "$st" in completed*) break;; esac
+          done
+          jobs=$(gh run view 50633077903 -R "$R" --json jobs -q '[.jobs[]|.name+":"+.conclusion]|join(",")')
+          echo "RR3 sum rerun_rc=$rc state=$st waited=$(( $(date +%s) - T0 ))s jobs=$jobs"
