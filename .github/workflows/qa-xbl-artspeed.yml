@@ -1,0 +1,27 @@
+name: qa-xbl-artspeed
+on: workflow_dispatch
+jobs:
+  up:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/art" && dd if=/dev/urandom of="$RUNNER_TEMP/art/r.bin" bs=1m count=100 2>/dev/null
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-art
+          path: ${{ runner.temp }}/art/r.bin
+          retention-days: 1
+      - run: echo "AS1 sum up_secs=$(( $(date +%s) - T0 ))"
+  down:
+    needs: up
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-art
+          path: ${{ runner.temp }}/dl
+      - run: echo "AS2 sum down_secs=$(( $(date +%s) - T0 )) mb=$(du -sm "$RUNNER_TEMP/dl" | cut -f1)"
