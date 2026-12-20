@@ -1,0 +1,30 @@
+name: qa-xbl-hangtest
+on: workflow_dispatch
+jobs:
+  h:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          set +e
+          P="$RUNNER_TEMP/hang"
+          mkdir -p "$P/Sources/HangLib" "$P/Tests/HangTests"
+          cat > "$P/Package.swift" <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "HangLib",
+            targets: [.target(name: "HangLib"),
+                      .testTarget(name: "HangTests", dependencies: ["HangLib"])])
+          EOF
+          echo 'public func one() -> Int { 1 }' > "$P/Sources/HangLib/Lib.swift"
+          cat > "$P/Tests/HangTests/HangTests.swift" <<'EOF'
+          import XCTest
+          @testable import HangLib
+          final class HangTests: XCTestCase {
+            func testOk() { XCTAssertEqual(one(), 1) }
+            func testHang() { while true { sleep(1) } }
+          }
+          EOF
+          cd "$P"
+          echo "HG start t=$(date +%s)"
+          swift test
