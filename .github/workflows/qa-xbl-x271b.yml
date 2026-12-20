@@ -1,0 +1,21 @@
+name: qa-xbl-x271b
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          X=$(ls -d /Applications/Xcode_27.1*.app | head -n 1)
+          export DEVELOPER_DIR="$X/Contents/Developer"
+          ver=$(xcodebuild -version | head -n 1 | tr -d ' ')
+          rt=$(xcrun simctl list runtimes | grep -c 'iOS 27.1')
+          T0=$(date +%s)
+          xcodebuild build -scheme Hello -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' > /tmp/b.log 2>&1
+          echo "XB sum n=${{ matrix.n }} ver=$ver rt271=$rt rc=$? secs=$(( $(date +%s) - T0 ))"
