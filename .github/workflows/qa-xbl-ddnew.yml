@@ -1,0 +1,26 @@
+name: qa-xbl-ddnew
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          t=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          s=$(( $(date +%s) - t )); sc=$(grep -c 'SwiftCompile' b.log | head -1)
+          echo "DN sum j=1 rc=${rc} secs=${s} swiftcompile=${sc}"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          t=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          s=$(( $(date +%s) - t )); sc=$(grep -c 'SwiftCompile' b.log | head -1)
+          echo "DN sum j=2 rc=${rc} secs=${s} swiftcompile=${sc}"
