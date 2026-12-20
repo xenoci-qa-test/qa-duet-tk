@@ -1,0 +1,31 @@
+name: qa-xbl-waittmo
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$HOME/.xenoci-disk/home"
+          dd if=/dev/urandom of="$HOME/.xenoci-disk/home/qa-wt.bin" bs=1m count=800 2>/dev/null
+          echo "WT sum j=1 rc=$? mb=$(du -sm "$HOME/.xenoci-disk/home/qa-wt.bin" | awk '{print $1}')"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - run: |
+          s=$(date -u +%H:%M:%S); sleep 30
+          echo "WT sum j=2 start=${s} end=$(date -u +%H:%M:%S)"
+  clean:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          f="$HOME/.xenoci-disk/home/qa-wt.bin"; had=0; [ -f "$f" ] && had=1
+          rm -f "$f"
+          echo "WT sum clean had=${had} j2=${{ needs.j2.result }}"
