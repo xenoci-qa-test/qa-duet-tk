@@ -1,0 +1,9 @@
+name: qa-xbl-noruntime
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.0'
