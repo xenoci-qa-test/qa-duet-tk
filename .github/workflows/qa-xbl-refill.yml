@@ -1,0 +1,34 @@
+name: qa-xbl-refill
+on: workflow_dispatch
+jobs:
+  cold:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    outputs:
+      r: ${{ steps.b.outputs.r }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: b
+        run: |
+          set +e
+          dd0=$(ls ~/Library/Developer/Xcode/DerivedData 2>/dev/null | wc -l | tr -d ' ')
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1
+          rc=$?
+          echo "r=rc$rc:$(( $(date +%s) - T0 ))s:dd$dd0to$(ls ~/Library/Developer/Xcode/DerivedData | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+  warm:
+    needs: cold
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          dd0=$(ls ~/Library/Developer/Xcode/DerivedData 2>/dev/null | wc -l | tr -d ' ')
+          T0=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/b.log 2>&1
+          rc=$?
+          w="rc$rc:$(( $(date +%s) - T0 ))s:dd$dd0"
+          n=$(ls ~/.xenoci-disk/home/swiftpm-scratch 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf ~/.xenoci-disk/home/swiftpm-scratch/*
+          echo "RF sum cold=${{ needs.cold.outputs.r }} warm=$w scratch_removed=$n"
