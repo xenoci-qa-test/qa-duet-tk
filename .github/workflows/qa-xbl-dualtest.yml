@@ -1,0 +1,19 @@
+name: qa-xbl-dualtest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        dest: ["platform=macOS", "platform=iOS Simulator,name=iPhone 17"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination '${{ matrix.dest }}' > t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "DT sum dest=${{ matrix.dest }} rc=${rc} secs=${e} passed=$(grep -c 'passed' t.log) failed=$(grep -c ' failed ' t.log) locked=$(grep -ci 'database is locked' t.log)"
+          exit $rc
