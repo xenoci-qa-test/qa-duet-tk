@@ -1,0 +1,15 @@
+name: qa-xbl-swifttest2
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          swift test --enable-code-coverage > t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "ST2 sum rc=${rc} secs=${e} compiling=$(grep -c 'Compiling' t.log) passed=$(grep -ci 'passed' t.log)"
+          exit $rc
