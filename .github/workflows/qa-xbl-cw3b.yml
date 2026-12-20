@@ -1,0 +1,27 @@
+name: qa-xbl-cw3b
+on: workflow_dispatch
+jobs:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [w1, w2, w3]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$HOME/.xenoci-disk/home"
+          echo "${{ matrix.k }}" > "$HOME/.xenoci-disk/home/.qa-cwb-${{ matrix.k }}"
+          echo "CWB write k=${{ matrix.k }} rc=$?"
+  check:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          seen=$(ls -a "$HOME/.xenoci-disk/home/" 2>/dev/null | grep -o 'qa-cw[3b]-w[0-9]' | tr '\n' ',')
+          rm -f "$HOME/.xenoci-disk/home/".qa-cw3-* "$HOME/.xenoci-disk/home/".qa-cwb-*
+          echo "CWB sum seen=${seen:-none}"
