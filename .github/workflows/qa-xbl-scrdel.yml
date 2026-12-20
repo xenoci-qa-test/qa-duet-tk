@@ -1,0 +1,19 @@
+name: qa-xbl-scrdel
+on: workflow_dispatch
+jobs:
+  del:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          for e in "$d"/*; do
+            [ -e "$e" ] || continue
+            sub=$(ls "$e" | head -5 | tr '\n' ',')
+            mods=$(find "$e" -maxdepth 4 -type d -name Modules 2>/dev/null | head -1)
+            names=$(ls "$mods" 2>/dev/null | grep swiftmodule | head -4 | tr '\n' ',')
+            echo "SD item $(basename "$e") sub=${sub} mods=${names}"
+            rm -rf "$e"
+          done
+          echo "SD sum after_items=$(ls "$d" 2>/dev/null | wc -l | tr -d ' ') home_mb=$(du -sm "$HOME/.xenoci-disk/home" | cut -f1)"
