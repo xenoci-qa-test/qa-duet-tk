@@ -1,0 +1,21 @@
+name: qa-xbl-bundler
+on: workflow_dispatch
+jobs:
+  b1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: &bstep |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/bu"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          printf 'source "https://rubygems.org"\ngem "rake", "13.2.1"\ngem "nokogiri", "1.16.7"\n' > Gemfile
+          s=$(date +%s)
+          bundle config set --local path vendor/bundle > /dev/null
+          bundle install > b.log 2>&1; rc=$?
+          echo "BU sum job=${{ github.job }} rc=${rc} secs=$(( $(date +%s) - s )) mirror_lines=$(grep -ci mirror b.log) last=$(tail -1 b.log | tr ' ' '_' | head -c 60)"
+  b2:
+    needs: b1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: *bstep
