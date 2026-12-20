@@ -1,0 +1,20 @@
+name: qa-xbl-xcfind
+on: workflow_dispatch
+jobs:
+  f:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d, e, f]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          hit=none; n=0
+          for app in /Applications/Xcode*.app; do
+            n=$((n+1))
+            b=$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | tail -1 | awk '{print $NF}')
+            [ "$b" = "17F42" ] && hit=$(basename "$app")
+          done
+          echo "XF sum k=${{ matrix.k }} apps=${n} found_17F42=${hit}"
