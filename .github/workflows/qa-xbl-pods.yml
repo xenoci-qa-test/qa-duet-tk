@@ -1,20 +1,20 @@
 name: qa-xbl-pods
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
-  d:
+  p1:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
     steps:
-      - shell: bash
-        run: |
+      - run: &podstep |
           set +e +o pipefail
-          t0=$(date +%s)
-          pod spec cat Alamofire > /tmp/spec.txt 2>&1; prc=$?
-          pv=$(grep -m1 '"version"' /tmp/spec.txt | tr -dc '0-9.')
-          t1=$(date +%s)
-          p=/tmp/af; rm -rf $p; mkdir -p $p/Sources/AF; cd $p
-          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "AF", dependencies: [.package(url: "https://github.com/Alamofire/Alamofire.git", from: "5.9.0")], targets: [.executableTarget(name: "AF", dependencies: ["Alamofire"])])' > Package.swift
-          echo 'import Alamofire; print("af")' > Sources/AF/main.swift
-          swift build > /tmp/b.log 2>&1; brc=$?
-          t2=$(date +%s)
-          echo "PD sum pod_rc=$prc pod_ver=${pv:-none} pod_s=$((t1-t0)) spm_rc=$brc spm_s=$((t2-t1)) err=$(grep -m1 'error' /tmp/b.log | cut -c1-60)"
+          d="$RUNNER_TEMP/pd"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          printf 'platform :ios, "16.0"\ninstall! "cocoapods", :integrate_targets => false\ntarget "X" do\n  pod "Alamofire", "5.9.1"\nend\n' > Podfile
+          s=$(date +%s)
+          pod install > p.log 2>&1; rc=$?
+          echo "PD sum job=${{ github.job }} rc=${rc} secs=$(( $(date +%s) - s )) cache_mb=$(du -sm "$HOME/Library/Caches/CocoaPods" 2>/dev/null | cut -f1) link=$(readlink "$HOME/Library/Caches/CocoaPods" | head -c 40)"
+  p2:
+    needs: p1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: *podstep
