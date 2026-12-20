@@ -1,0 +1,15 @@
+name: qa-xbl-live3
+on: workflow_dispatch
+jobs:
+  s:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "LV start k=${{ matrix.k }} $(date -u +%H:%M:%S)"
+          sleep 90
+          echo "LV sum k=${{ matrix.k }} end=$(date -u +%H:%M:%S)"
