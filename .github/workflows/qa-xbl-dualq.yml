@@ -1,0 +1,31 @@
+name: qa-xbl-dualq
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        default: main
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: qa-xbl-dualq
+  cancel-in-progress: false
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e
+          H=~/.xenoci-disk/home
+          if [ "${{ inputs.role }}" = "main" ]; then
+            gh workflow run qa-xbl-dualq.yml -R ${{ github.repository }} -f role=other
+            touch $H/.qa-dq-main
+            sleep 20
+          else
+            m=$(ls -a $H | grep -c '^\.qa-dq-main$')
+            rm -f $H/.qa-dq-*
+            echo "DQ sum other_saw_main=$m t=$(date +%s)"
+          fi
