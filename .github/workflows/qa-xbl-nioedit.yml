@@ -1,0 +1,23 @@
+name: qa-xbl-nioedit
+on: workflow_dispatch
+jobs:
+  e:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set +e
+          git clone -q --depth 1 https://github.com/apple/swift-nio "$RUNNER_TEMP/nio"
+          cd "$RUNNER_TEMP/nio"
+          f=$(ls Sources/NIOEchoServer/*.swift | head -n 1)
+          echo "// qa edit" >> "$f"
+          T0=$(date +%s)
+          swift build --product NIOEchoServer >/tmp/b.log 2>&1
+          rc=$?
+          secs=$(( $(date +%s) - T0 ))
+          scr=$(readlink .build)
+          mb=$(du -sm -L .build | cut -f1)
+          cd /tmp
+          rm -rf "$scr" "$RUNNER_TEMP/nio"
+          left=$( [ -e "$scr" ] && echo y || echo n)
+          echo "NE sum rc=$rc secs=$secs scratch_mb=$mb scratch_left=$left lines=$(wc -l < /tmp/b.log | tr -d ' ')"
