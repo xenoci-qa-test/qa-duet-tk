@@ -1,0 +1,12 @@
+name: qa-xbl-tmpco
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          T0=$(date +%s)
+          git clone -q --depth 1 https://github.com/apple/swift "$RUNNER_TEMP/sw"
+          echo "TCO sum secs=$(( $(date +%s) - T0 )) mb=$(du -sm "$RUNNER_TEMP/sw" | cut -f1)"
+          rm -rf "$RUNNER_TEMP/sw"
