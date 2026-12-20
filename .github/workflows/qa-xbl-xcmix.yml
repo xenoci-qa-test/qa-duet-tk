@@ -1,68 +1,21 @@
 name: qa-xbl-xcmix
 on: workflow_dispatch
-concurrency:
-  group: qa-xbl-xcmix
-env:
-  PROBE: |
-    set +e +o pipefail
-    export DEVELOPER_DIR=/Applications/Xcode_26.4.app/Contents/Developer
-    v=$(xcodebuild -version 2>/dev/null | tail -1 | awk '{print $3}')
-    cpu=$(sysctl -n machdep.cpu.brand_string | awk '{print $2}')
-    xcodebuild -scheme Hello -destination 'platform=macOS' build > /tmp/x.log 2>&1
-    rc=$?
-    c=$(grep -c 'SwiftCompile' /tmp/x.log)
-    e=$(grep -c 'error:' /tmp/x.log)
-    echo "r=${v}_${cpu}_rc${rc}_comp${c}_err${e}" >> "$GITHUB_OUTPUT"
-    echo "X v=$v cpu=$cpu rc=$rc comp=$c err=$e"
 jobs:
-  j1:
+  b:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 15
-    outputs:
-      r: ${{ steps.p.outputs.r }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        xc: ["Xcode_27.2", "Xcode_26.6"]
     steps:
       - uses: actions/checkout@v4
-      - id: p
-        run: bash -c "$PROBE"
-  j2:
-    needs: j1
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 15
-    outputs:
-      r: ${{ steps.p.outputs.r }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: p
-        run: bash -c "$PROBE"
-  j3:
-    needs: j2
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 15
-    outputs:
-      r: ${{ steps.p.outputs.r }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: p
-        run: bash -c "$PROBE"
-  j4:
-    needs: j3
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 15
-    outputs:
-      r: ${{ steps.p.outputs.r }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: p
-        run: bash -c "$PROBE"
-  report:
-    needs: [j1, j2, j3, j4]
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    steps:
       - run: |
           set +e +o pipefail
-          echo "XM sum j1=${{ needs.j1.outputs.r }} j2=${{ needs.j2.outputs.r }} j3=${{ needs.j3.outputs.r }} j4=${{ needs.j4.outputs.r }}"
+          export DEVELOPER_DIR="/Applications/${{ matrix.xc }}.app/Contents/Developer"
+          ver=$(xcodebuild -version | tr '\n' ' ')
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "XM sum xc=${{ matrix.xc }} ver=${ver} rc=${rc} secs=${e} swiftcompile=$(grep -c 'SwiftCompile' b.log)"
+          exit $rc
