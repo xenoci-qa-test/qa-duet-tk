@@ -1,0 +1,29 @@
+name: qa-xbl-bt2
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [ok, fail]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.k == 'fail'
+        run: |
+          cat > Tests/HelloTests/QABT2FailTests.swift <<'EOF'
+          import XCTest
+          final class QABT2FailTests: XCTestCase {
+              func testQABT2Fails() { XCTAssertEqual(2 + 2, 5, "qa-bt2 fails on purpose") }
+          }
+          EOF
+      - run: |
+          set +e +o pipefail
+          t=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > t.log 2>&1; rc=$?
+          s=$(( $(date +%s) - t ))
+          p=$(grep -c "passed (" t.log | head -1); f=$(grep -c "failed (" t.log | head -1)
+          echo "BT2 sum k=${{ matrix.k }} rc=${rc} secs=${s} passed_lines=${p} failed_lines=${f}"
+          grep -m1 "error:" t.log
+          exit $rc
