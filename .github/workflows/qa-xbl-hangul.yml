@@ -1,0 +1,26 @@
+name: qa-xbl-hangul
+on: workflow_dispatch
+jobs:
+  put:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-hg"; rm -rf "$d"; mkdir -p "$d"
+          name=$(printf '\355\225\234\352\270\200.txt')
+          echo hi > "$d/$name"
+          echo "HG1 sum wrote_hex=$(printf '%s' "$name" | xxd -p) seen_hex=$(ls "$d" | head -1 | tr -d '\n' | xxd -p)"
+  get:
+    needs: put
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-hg"
+          cnt=$(ls "$d" 2>/dev/null | wc -l | tr -d ' ')
+          hex=$(ls "$d" 2>/dev/null | head -1 | tr -d '\n' | xxd -p)
+          cd "$d" 2>/dev/null && git init -q . && git add -A && st=$(git status --porcelain | wc -l | tr -d ' ')
+          rm -rf "$d"
+          echo "HG2 sum count=${cnt} seen_hex=${hex} git_entries=${st:-na}"
