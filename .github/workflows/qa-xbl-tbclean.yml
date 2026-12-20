@@ -1,0 +1,23 @@
+name: qa-xbl-tbclean
+on: workflow_dispatch
+jobs:
+  clean:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          left=0; [ -d "$HOME/.xenoci-disk/home/qa-tb" ] && left=1
+          sz=$(du -sm "$HOME/.xenoci-disk/home/qa-tb" 2>/dev/null | cut -f1)
+          rm -rf "$HOME/.xenoci-disk/home/qa-tb"
+          echo "TC1 sum left=${left} mb=${sz:-0}"
+          sleep 30
+  verify:
+    needs: clean
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          left=0; [ -d "$HOME/.xenoci-disk/home/qa-tb" ] && left=1
+          echo "TC2 sum left=${left} home_mb=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)"
