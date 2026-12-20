@@ -1,0 +1,25 @@
+name: qa-xbl-ffrace
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: true
+      matrix:
+        n: [a, b]
+    steps:
+      - run: |
+          if [ "${{ matrix.n }}" = "a" ]; then sleep 5; exit 1; fi
+          touch "$HOME/.xenoci-disk/home/qa-ff-${{ github.run_id }}"
+          sleep 40
+  after:
+    needs: m
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          seen=0; [ -f "$HOME/.xenoci-disk/home/qa-ff-${{ github.run_id }}" ] && seen=1
+          rm -f "$HOME"/.xenoci-disk/home/qa-ff-*
+          echo "FF sum m=${{ needs.m.result }} seen=${seen}"
