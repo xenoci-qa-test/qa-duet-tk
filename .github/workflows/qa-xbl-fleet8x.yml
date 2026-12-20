@@ -1,0 +1,18 @@
+name: qa-xbl-fleet8x
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          n=$(ls -d /Applications/Xcode*.app | wc -l | tr -d ' ')
+          has271=$(ls -d /Applications/Xcode_27.1*.app 2>/dev/null | wc -l | tr -d ' ')
+          has270=$(ls -d /Applications/Xcode_27.0*.app 2>/dev/null | wc -l | tr -d ' ')
+          has264=$(ls -d /Applications/Xcode_26.4*.app 2>/dev/null | wc -l | tr -d ' ')
+          echo "FX sum n=${{ matrix.n }} xcodes=$n x271=$has271 x270=$has270 x264=$has264 rts=$(xcrun simctl list runtimes | grep -c '^iOS')"
