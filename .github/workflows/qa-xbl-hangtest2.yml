@@ -1,0 +1,35 @@
+name: qa-xbl-hangtest2
+on: workflow_dispatch
+jobs:
+  h:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - run: |
+          set +e
+          P="$RUNNER_TEMP/hang"
+          mkdir -p "$P/Sources/HangLib" "$P/Tests/HangTests"
+          cat > "$P/Package.swift" <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "HangLib",
+            products: [.library(name: "HangLib", targets: ["HangLib"])],
+            targets: [.target(name: "HangLib"),
+                      .testTarget(name: "HangTests", dependencies: ["HangLib"])])
+          EOF
+          echo 'public func one() -> Int { 1 }' > "$P/Sources/HangLib/Lib.swift"
+          cat > "$P/Tests/HangTests/HangTests.swift" <<'EOF'
+          import XCTest
+          @testable import HangLib
+          final class HangTests: XCTestCase {
+            func testOk() { XCTAssertEqual(one(), 1) }
+            func testHang() { while true { sleep(1) } }
+          }
+          EOF
+          cd "$P"
+          T0=$(date +%s)
+          xcodebuild test -scheme HangLib -destination 'platform=macOS' -test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 60 > /tmp/t.log 2>&1
+          rc=$?
+          grep -iE "Test Case|exceeded|error:" /tmp/t.log | head -n 8
+          echo "HG2 sum rc=$rc secs=$(( $(date +%s) - T0 ))"
+          exit $rc
