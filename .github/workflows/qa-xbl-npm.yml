@@ -1,0 +1,21 @@
+name: qa-xbl-npm
+on: workflow_dispatch
+jobs:
+  n1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: &nstep |
+          set +e +o pipefail
+          d="$RUNNER_TEMP/np"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          printf '{"name":"q","version":"1.0.0","dependencies":{"lodash":"4.17.21","express":"4.21.2"}}\n' > package.json
+          npm install --package-lock-only > /dev/null 2>&1
+          s=$(date +%s)
+          npm ci > n.log 2>&1; rc=$?
+          echo "NP sum job=${{ github.job }} rc=${rc} secs=$(( $(date +%s) - s )) npm_link=$(readlink "$HOME/.npm" | head -c 40) cache_mb=$(du -smL "$HOME/.npm" 2>/dev/null | cut -f1)"
+  n2:
+    needs: n1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: *nstep
