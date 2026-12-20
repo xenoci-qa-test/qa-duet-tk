@@ -1,0 +1,19 @@
+name: qa-xbl-rtguard
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          if ! xcrun simctl list runtimes 2>/dev/null | grep -q "iOS 27.0"; then
+            echo "::error::iOS 27.0 simulator runtime is not on this runner"
+            echo "RG sum k=${{ matrix.k }} has27=0"
+            exit 1
+          fi
+          echo "RG sum k=${{ matrix.k }} has27=1"
