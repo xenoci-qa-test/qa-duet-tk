@@ -1,0 +1,14 @@
+name: qa-xbl-tzko
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          utc=$(date -u +%H)
+          kst=$(TZ=Asia/Seoul date +%H)
+          ko=$(locale -a | grep -c '^ko_KR')
+          day=$(LC_ALL=ko_KR.UTF-8 date +%A)
+          echo "TZ sum utc_h=${utc} kst_h=${kst} ko_locales=${ko} weekday_ko=${day}"
