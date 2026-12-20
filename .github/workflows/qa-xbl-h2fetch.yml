@@ -1,0 +1,22 @@
+name: qa-xbl-h2fetch
+on: workflow_dispatch
+jobs:
+  h:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e
+          out=""
+          for v in HTTP/2 HTTP/1.1 HTTP/2 HTTP/1.1; do
+            d="$RUNNER_TEMP/g$RANDOM"
+            git init -q "$d"
+            git -C "$d" remote add origin https://github.com/gost-engine/engine
+            T0=$(date +%s)
+            git -C "$d" -c http.version=$v fetch -q --depth 1 origin 74b1f4fddbc2d6de969815b1992ddc1ae7c643fe 2>"$d.err"
+            rc=$?
+            e=$(grep -c HTTP2 "$d.err")
+            out="$out $v:rc$rc:$(( $(date +%s) - T0 ))s:h2err$e"
+            rm -rf "$d" "$d.err"
+          done
+          echo "H2 sum$out"
