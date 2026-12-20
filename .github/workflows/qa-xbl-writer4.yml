@@ -1,0 +1,16 @@
+name: qa-xbl-writer4
+on: workflow_dispatch
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [a, b, c, d]
+    steps:
+      - run: |
+          set +e +o pipefail
+          chip=$(sysctl -n machdep.cpu.brand_string | tr ' ' '_')
+          echo "W4 sum n=${{ matrix.n }} chip=${chip} ncpu=$(sysctl -n hw.ncpu) runner=${RUNNER_NAME}"
+          sleep 20
