@@ -4,16 +4,22 @@ permissions:
   actions: write
   contents: read
 jobs:
-  t:
+  long:
     runs-on: xenobox-macos-latest
     timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
       - run: |
-          set +e +o pipefail
-          ( sleep 20; gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" ) &
-          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > "$RUNNER_TEMP/x" 2>&1
-          sleep 120
-          echo "SC sum not cancelled"
+          echo "SCL start $(date +%s)"
+          sleep 240
+          echo "SCL never"
+  killer:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 45
+          echo "SCK cancel $(date +%s)"
+          gh run cancel ${{ github.run_id }} -R ${{ github.repository }}
+          sleep 30
