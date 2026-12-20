@@ -1,0 +1,14 @@
+name: qa-xbl-co6
+on: workflow_dispatch
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [a, b, c, d, e, f]
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - run: echo "CO6 sum n=${{ matrix.n }} co_secs=$(( $(date +%s) - T0 )) mem_gb=$(( $(sysctl -n hw.memsize) / 1073741824 )) ncpu=$(sysctl -n hw.ncpu)"
