@@ -1,0 +1,12 @@
+name: qa-xbl-tailgap6
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [a, b, c, d, e, f]
+    steps:
+      - run: echo "TG sum n=${{ matrix.n }} chip=$(sysctl -n machdep.cpu.brand_string | tr ' ' '_') end=$(date -u +%H:%M:%S)"
