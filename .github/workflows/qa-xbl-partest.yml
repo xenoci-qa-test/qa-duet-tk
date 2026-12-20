@@ -1,26 +1,16 @@
 name: qa-xbl-partest
 on: workflow_dispatch
 jobs:
-  t:
+  par:
     runs-on: xenobox-macos-latest
-    outputs:
-      r: ${{ steps.b.outputs.r }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - id: b
-        run: |
+      - run: |
           set +e +o pipefail
           s=$(date +%s)
-          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled YES -parallel-testing-worker-count 2 > /tmp/t.log 2>&1; rc=$?
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled YES -parallel-testing-worker-count 3 > t.log 2>&1; rc=$?
           e=$(( $(date +%s) - s ))
-          clones=$(grep -ci 'clone' /tmp/t.log)
-          passed=$(grep -ciE "test case .* passed" /tmp/t.log)
-          failed=$(grep -ciE "test case .* failed" /tmp/t.log)
-          err=$(grep -m1 -iE 'error|failed' /tmp/t.log | cut -c1-120 | tr -d '\r')
-          echo "r=rc=$rc secs=$e clone_lines=$clones passed=$passed failed=$failed first_err=${err:-none}" >> "$GITHUB_OUTPUT"
-  report:
-    needs: t
-    if: always()
-    runs-on: xenobox-macos-latest
-    steps:
-      - run: echo "PT sum ${{ needs.t.outputs.r }}"
+          clones=$(grep -ci 'clone' t.log)
+          echo "PT sum rc=${rc} secs=${e} passed=$(grep -c 'passed' t.log) clones=${clones} swiftcompile=$(grep -c 'SwiftCompile' t.log)"
+          exit $rc
