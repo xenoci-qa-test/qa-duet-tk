@@ -1,0 +1,16 @@
+name: qa-xbl-crash2
+on: workflow_dispatch
+jobs:
+  c:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/cr/Sources/CR" && cd "$RUNNER_TEMP/cr"
+          printf 'let a: Int? = nil\nprint(a!)\n' > Sources/CR/main.swift
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "CR", targets: [.executableTarget(name: "CR")])
+          EOF
+          swift run
