@@ -1,36 +1,31 @@
 name: qa-xbl-cancelbuild
 on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
 jobs:
-  cut:
+  j1:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 1
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: build then get cut
-        run: |
-          cd "$RUNNER_TEMP"
-          git clone -q --depth 1 https://github.com/Alamofire/Alamofire.git af
-          cd af
-          touch "$HOME/.xenoci-disk/home/.qa-cb-$GITHUB_RUN_ID" 2>/dev/null
-          for i in 1 2 3 4 5 6; do
-            xcodebuild clean build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /dev/null 2>&1
-          done
-  after:
-    needs: cut
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          ( sleep 8; gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" ) &
+          git clone --depth 1 -q https://github.com/apple/swift-collections.git "$HOME/.xenoci-disk/home/qa-cb"
+          cd "$HOME/.xenoci-disk/home/qa-cb" && swift build
+  check:
+    needs: j1
     if: always()
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
-      - name: build again
-        run: |
+      - uses: actions/checkout@v4
+      - run: |
           set +e +o pipefail
-          d="$HOME/.xenoci-disk/home"
-          seen=0; [ -e "$d/.qa-cb-$GITHUB_RUN_ID" ] && seen=1
-          rm -f "$d"/.qa-cb-*
-          cd "$RUNNER_TEMP"
-          git clone -q --depth 1 https://github.com/Alamofire/Alamofire.git af
-          cd af
-          s=$(date +%s)
-          xcodebuild build -project Alamofire.xcodeproj -scheme "Alamofire iOS" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > /tmp/b.log 2>&1; rc=$?
-          e=$(( $(date +%s) - s ))
-          err=$(grep -m1 'error:' /tmp/b.log | cut -c1-120)
-          echo "CB sum cut_result=${{ needs.cut.result }} marker_seen=$seen build_rc=$rc secs=$e err=${err:-none}"
+          left=0; [ -d "$HOME/.xenoci-disk/home/qa-cb" ] && left=1
+          rm -rf "$HOME/.xenoci-disk/home/qa-cb"
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          echo "CB sum j1=${{ needs.j1.result }} qa_cb_left=${left} rc=${rc} swiftcompile=$(grep -c 'SwiftCompile' b.log | head -1)"
