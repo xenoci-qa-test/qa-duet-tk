@@ -1,0 +1,21 @@
+name: qa-xbl-ios270b
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [a, b, c, d]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          n=$(xcrun simctl list runtimes 2>/dev/null | grep -c "iOS ")
+          t=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' > t.log 2>&1; rc=$?
+          s=$(( $(date +%s) - t ))
+          echo "I27 sum k=${{ matrix.k }} runtimes=${n} rc=${rc} secs=${s}"
+          grep -m1 "error:" t.log
+          exit $rc
