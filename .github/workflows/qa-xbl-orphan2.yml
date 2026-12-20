@@ -1,0 +1,23 @@
+name: qa-xbl-orphan2
+on: workflow_dispatch
+jobs:
+  o:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          echo x > "$HOME/.xenoci-disk/home/qa-or2-${{ github.run_id }}"
+          cd /tmp
+          nohup sleep 300 > /dev/null 2>&1 &
+          nohup bash -c 'while true; do sleep 1; done' > /dev/null 2>&1 &
+          echo "OR2 sum left=2 cwd=/tmp"
+  check:
+    needs: o
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          sleep 30
+          seen=0; [ -f "$HOME/.xenoci-disk/home/qa-or2-${{ github.run_id }}" ] && seen=1
+          rm -f "$HOME"/.xenoci-disk/home/qa-or2-*
+          echo "OR2C sum seen=${seen}"
