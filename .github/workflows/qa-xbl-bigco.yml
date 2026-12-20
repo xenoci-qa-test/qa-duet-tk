@@ -1,49 +1,16 @@
 name: qa-xbl-bigco
 on: workflow_dispatch
 jobs:
-  j1:
+  b:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 20
-    outputs:
-      r: ${{ steps.e.outputs.r }}
+    timeout-minutes: 15
     steps:
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          repository: swiftlang/swift
+          repository: apple/swift
+          path: sw
           fetch-depth: 1
-          path: bigswift
-      - id: e
-        run: |
-          set +e +o pipefail
-          mb=$(du -sm bigswift | cut -f1)
-          n=$(find bigswift -type f | wc -l | tr -d ' ')
-          echo "r=co$(( $(date +%s) - T0 ))s-mb${mb}-files${n}" >> "$GITHUB_OUTPUT"
-  j2:
-    needs: j1
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 20
-    outputs:
-      r: ${{ steps.e.outputs.r }}
-    steps:
       - run: |
-          have=0; [ -d bigswift/.git ] && have=1
-          echo "HAVE=$have" >> "$GITHUB_ENV"
-          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          repository: swiftlang/swift
-          fetch-depth: 1
-          path: bigswift
-      - id: e
-        run: echo "r=have${HAVE}-co$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
-  clean:
-    needs: [j1, j2]
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          set +e +o pipefail
-          rm -rf bigswift 2> "$RUNNER_TEMP/e"
-          echo "BCO sum j1=${{ needs.j1.result }} ${{ needs.j1.outputs.r }} j2=${{ needs.j2.result }} ${{ needs.j2.outputs.r }} rmerr=$(wc -l < "$RUNNER_TEMP/e" | tr -d ' ')"
+          echo "BCO sum secs=$(( $(date +%s) - T0 )) mb=$(du -sm sw | cut -f1) files=$(git -C sw ls-files | wc -l | tr -d ' ')"
+          rm -rf sw
