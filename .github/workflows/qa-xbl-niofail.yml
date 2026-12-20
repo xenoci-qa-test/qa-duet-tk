@@ -1,0 +1,22 @@
+name: qa-xbl-niofail
+on: workflow_dispatch
+jobs:
+  f:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set +e
+          git clone -q --depth 1 https://github.com/apple/swift-nio "$RUNNER_TEMP/nio"
+          cd "$RUNNER_TEMP/nio"
+          f=$(ls Sources/NIOEchoServer/*.swift | head -n 1)
+          echo 'let qaBad: Int = "not a number"' >> "$f"
+          T0=$(date +%s)
+          swift build --product NIOEchoServer > /tmp/b.log 2>&1
+          rc=$?
+          grep -m 3 'error:' /tmp/b.log
+          scr=$(readlink .build)
+          cd /tmp
+          rm -rf "$scr" "$RUNNER_TEMP/nio"
+          echo "NF sum rc=$rc secs=$(( $(date +%s) - T0 )) errs=$(grep -c 'error:' /tmp/b.log)"
+          exit $rc
