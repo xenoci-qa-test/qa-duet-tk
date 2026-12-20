@@ -1,0 +1,29 @@
+name: qa-xbl-failbuild
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          f=$(ls Sources/Hello/*.swift | head -1)
+          echo 'let qaBroken: Int = "oops"' >> "$f"
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          echo "FB sum j=1 rc=${rc} errors=$(grep -c 'error:' b.log | head -1)"
+          grep -m1 "error:" b.log
+          exit $rc
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          t=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          s=$(( $(date +%s) - t ))
+          echo "FB sum j=2 rc=${rc} secs=${s} swiftcompile=$(grep -c 'SwiftCompile' b.log | head -1)"
