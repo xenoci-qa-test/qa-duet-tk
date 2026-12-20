@@ -1,0 +1,28 @@
+name: qa-xbl-cw3
+on: workflow_dispatch
+jobs:
+  w:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [w1, w2, w3]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$HOME/.xenoci-disk/home"
+          echo "${{ matrix.k }}" > "$HOME/.xenoci-disk/home/.qa-cw3-${{ matrix.k }}"
+          ok=0; [ -f "$HOME/.xenoci-disk/home/.qa-cw3-${{ matrix.k }}" ] && ok=1
+          echo "CW3 write k=${{ matrix.k }} ok=${ok}"
+  check:
+    needs: w
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          seen=$(ls "$HOME/.xenoci-disk/home/" 2>/dev/null | grep -o 'qa-cw3-w[0-9]' | tr '\n' ',')
+          rm -f "$HOME/.xenoci-disk/home/".qa-cw3-*
+          echo "CW3 sum seen=${seen:-none}"
