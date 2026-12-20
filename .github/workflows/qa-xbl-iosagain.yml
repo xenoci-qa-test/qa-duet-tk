@@ -1,0 +1,15 @@
+name: qa-xbl-iosagain
+on: workflow_dispatch
+jobs:
+  ios:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' > t.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "IG sum rc=${rc} secs=${e} swiftcompile=$(grep -c 'SwiftCompile' t.log) passed=$(grep -c 'passed' t.log)"
+          exit $rc
