@@ -1,0 +1,34 @@
+name: qa-xbl-art1g
+on: workflow_dispatch
+jobs:
+  up:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    outputs:
+      r: ${{ steps.e.outputs.r }}
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/a"
+          dd if=/dev/urandom of="$RUNNER_TEMP/a/big.bin" bs=1m count=1024 2>/dev/null
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: big1g
+          path: ${{ runner.temp }}/a/big.bin
+          compression-level: 0
+          retention-days: 1
+      - id: e
+        run: echo "r=up$(( $(date +%s) - T0 ))s" >> "$GITHUB_OUTPUT"
+  down:
+    needs: up
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 20
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: big1g
+          path: ${{ runner.temp }}/d
+      - run: |
+          echo "A1G sum ${{ needs.up.outputs.r }} down$(( $(date +%s) - T0 ))s mb=$(du -sm "$RUNNER_TEMP/d" | cut -f1)"
+          rm -rf "$RUNNER_TEMP/d"
