@@ -1,0 +1,12 @@
+name: qa-xbl-badsim
+on: workflow_dispatch
+jobs:
+  bad:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          xcrun simctl boot "iPhone 99" 2>&1 | tail -3; rc=${PIPESTATUS[0]}
+          echo "BS sum rc=${rc}"
+          exit $rc
