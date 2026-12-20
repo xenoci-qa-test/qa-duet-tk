@@ -1,0 +1,29 @@
+name: qa-xbl-ss2clean
+on: workflow_dispatch
+jobs:
+  c1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          mnt=0; mount | grep -q xenocisticky && mnt=1
+          before=$(du -sm "$h/" 2>/dev/null | awk '{print $1}')
+          rm -rf "$h/qa-ss2" 2> /tmp/rm.log
+          rm -rf "$h/swiftpm-scratch/"* 2>> /tmp/rm.log
+          e=$(wc -l < /tmp/rm.log | tr -d ' ')
+          after=$(du -sm "$h/" 2>/dev/null | awk '{print $1}')
+          echo "SC2 sum j=c1 mounted=${mnt} before=${before:-0}MB rm_errors=${e} after=${after:-0}MB"
+  c2:
+    needs: c1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          mnt=0; mount | grep -q xenocisticky && mnt=1
+          ss=0; [ -d "$h/qa-ss2" ] && ss=1
+          tot=$(du -sm "$h/" 2>/dev/null | awk '{print $1}')
+          echo "SC2 sum j=c2 mounted=${mnt} qa_ss2_left=${ss} home=${tot:-0}MB"
