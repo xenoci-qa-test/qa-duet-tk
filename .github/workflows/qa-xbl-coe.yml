@@ -1,40 +1,23 @@
 name: qa-xbl-coe
-on:
-  workflow_dispatch:
+on: workflow_dispatch
 jobs:
-  put:
+  w:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - run: |
-          set +e +o pipefail
-          echo coe > "$HOME/.xenoci-disk/home/qa-coe-marker.txt"
+      - run: touch ~/.xenoci-disk/home/.qa-coe-mark
       - continue-on-error: true
         run: |
-          set +e +o pipefail
-          echo failing on purpose
+          echo "COE failing step on purpose"
           exit 3
-  get:
-    needs: put
-    if: always()
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 10
-    outputs:
-      r: ${{ steps.g.outputs.r }}
-    steps:
-      - id: g
-        run: |
-          set +e +o pipefail
-          f="$HOME/.xenoci-disk/home/qa-coe-marker.txt"
-          if [ -e "$f" ]; then s=1; else s=0; fi
-          rm -f "$f"
-          echo "r=put_result_${{ needs.put.result }}_marker_seen_${s}_${RUNNER_NAME}" >> "$GITHUB_OUTPUT"
-  report:
-    needs: [put, get]
-    if: always()
+      - run: echo "COE after failed step"
+  r:
+    needs: w
     runs-on: xenobox-macos-latest
     timeout-minutes: 5
     steps:
       - run: |
-          set +e +o pipefail
-          echo "COE sum ${{ needs.get.outputs.r }}"
+          set +e
+          seen=$(ls -a ~/.xenoci-disk/home | grep -c '^\.qa-coe-mark$')
+          rm -f ~/.xenoci-disk/home/.qa-coe-mark
+          echo "COE sum w_result=${{ needs.w.result }} seen=$seen"
