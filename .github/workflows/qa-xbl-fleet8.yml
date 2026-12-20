@@ -1,0 +1,17 @@
+name: qa-xbl-fleet8
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          rts=$(xcrun simctl list runtimes | grep -o 'iOS [0-9]*\.[0-9]*' | awk '{print $2}' | tr '\n' ',')
+          xc=$(ls -d /Applications/Xcode*.app 2>/dev/null | wc -l | tr -d ' ')
+          ndev=$(xcrun simctl list devices available | grep -c '(')
+          echo "FL sum n=${{ matrix.n }} ios=[$rts] xcodes=$xc devs=$ndev mem=$(( $(sysctl -n hw.memsize) / 1073741824 )) cpu=$(sysctl -n hw.ncpu)"
