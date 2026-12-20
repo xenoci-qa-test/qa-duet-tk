@@ -1,0 +1,24 @@
+name: qa-xbl-guardrerun
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+jobs:
+  go:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          R=50606140249
+          gh run rerun "$R" --failed -R "$GITHUB_REPOSITORY"; echo "rerun rc=$?"
+          s=""
+          for i in $(seq 1 30); do
+            sleep 10
+            s=$(gh run view "$R" -R "$GITHUB_REPOSITORY" --json status,attempt -q '"\(.status) \(.attempt)"')
+            case "$s" in completed*) [ "${s#* }" != "1" ] && break;; esac
+          done
+          r=$(gh run view "$R" -R "$GITHUB_REPOSITORY" --json jobs -q '[.jobs[] | "\(.name)=\(.conclusion)"] | join(",")')
+          echo "GR sum state=${s} jobs=${r}"
