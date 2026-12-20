@@ -1,0 +1,16 @@
+name: qa-xbl-xcafter
+on: workflow_dispatch
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          ver=$(xcodebuild -version | tr '\n' ' ')
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build > b.log 2>&1; rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "XA sum ver=${ver} rc=${rc} secs=${e} swiftcompile=$(grep -c 'SwiftCompile' b.log)"
+          exit $rc
