@@ -1,0 +1,18 @@
+name: qa-xbl-bigclone2
+on: workflow_dispatch
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set +e +o pipefail
+          free0=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')
+          s=$(date +%s)
+          git clone --depth 1 -q https://github.com/apple/swift.git "$RUNNER_TEMP/sw"; rc=$?
+          e=$(( $(date +%s) - s ))
+          mb=$(du -sm "$RUNNER_TEMP/sw" 2>/dev/null | cut -f1)
+          files=$(git -C "$RUNNER_TEMP/sw" ls-files 2>/dev/null | wc -l | tr -d ' ')
+          free1=$(df -g "$RUNNER_TEMP" | awk 'NR==2{print $4}')
+          rm -rf "$RUNNER_TEMP/sw"
+          echo "BG sum rc=${rc} secs=${e} mb=${mb} files=${files} free_gb=${free0}->${free1}"
