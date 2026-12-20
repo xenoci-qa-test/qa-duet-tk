@@ -1,0 +1,20 @@
+name: qa-xbl-swtfail
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/sw/Sources/SW" "$RUNNER_TEMP/sw/Tests/SWTests" && cd "$RUNNER_TEMP/sw"
+          printf 'public let v = 1\n' > Sources/SW/SW.swift
+          {
+            printf 'import Testing\n@testable import SW\n'
+            for i in 1 2 3; do printf '@Test func bad%s() { #expect(v == %s) }\n' $i $((i+1)); done
+          } > Tests/SWTests/SWTests.swift
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(name: "SW", targets: [.target(name: "SW"), .testTarget(name: "SWTests", dependencies: ["SW"])])
+          EOF
+          swift test
