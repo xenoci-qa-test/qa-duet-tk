@@ -1,0 +1,20 @@
+name: qa-xbl-scrorphan
+on: workflow_dispatch
+jobs:
+  list:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/swiftpm-scratch"
+          n=0
+          for e in "$d"/*; do
+            [ -e "$e" ] || continue
+            n=$((n+1))
+            mb=$(du -sm "$e" | cut -f1)
+            dt=$(stat -f %Sm -t %m%d "$e")
+            mods=$(ls "$e"/debug/Modules 2>/dev/null | head -3 | tr '\n' ',')
+            echo "SO item $(basename "$e") mb=${mb} date=${dt} mods=${mods}"
+          done
+          echo "SO sum items=${n} total_mb=$(du -sm "$d" 2>/dev/null | cut -f1) home_mb=$(du -sm "$HOME/.xenoci-disk/home" | cut -f1)"
