@@ -1,0 +1,30 @@
+name: qa-xbl-cancelw
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          mkdir -p "$HOME/.xenoci-disk/home"
+          dd if=/dev/urandom of="$HOME/.xenoci-disk/home/qa-cw.bin" bs=1m count=300 2>/dev/null
+          echo "CXW step j1 wrote=$(du -sm "$HOME/.xenoci-disk/home/qa-cw.bin" | awk '{print $1}')MB"
+          gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY"
+          sleep 60
+  check:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          f="$HOME/.xenoci-disk/home/qa-cw.bin"; had=0; [ -f "$f" ] && had=1
+          rm -f "$f"
+          echo "CXW sum had=${had} j1=${{ needs.j1.result }}"
