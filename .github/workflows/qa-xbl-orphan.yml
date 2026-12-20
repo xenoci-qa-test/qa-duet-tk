@@ -1,0 +1,11 @@
+name: qa-xbl-orphan
+on: workflow_dispatch
+jobs:
+  o:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          nohup sleep 300 > /dev/null 2>&1 &
+          nohup bash -c 'while true; do sleep 1; done' > /dev/null 2>&1 &
+          echo "OR sum left=2 end=$(date -u +%H:%M:%S)"
