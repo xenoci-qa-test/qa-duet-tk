@@ -1,0 +1,21 @@
+name: qa-xbl-cancelrace
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - run: |
+          touch "$HOME/.xenoci-disk/home/qa-cr-${{ github.run_id }}"
+          sleep 50
+          echo "CR1 sum wrote=1"
+  j2:
+    needs: j1
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          seen=0; [ -f "$HOME/.xenoci-disk/home/qa-cr-${{ github.run_id }}" ] && seen=1
+          rm -f "$HOME"/.xenoci-disk/home/qa-cr-*
+          echo "CR2 sum j1=${{ needs.j1.result }} seen=${seen}"
