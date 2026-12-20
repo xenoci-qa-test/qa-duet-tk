@@ -1,0 +1,16 @@
+name: qa-xbl-java
+on: workflow_dispatch
+jobs:
+  j:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: |
+          set +e
+          v=$(java -version 2>&1 | head -n 1 | tr -d '"')
+          echo "JV sum secs=$(( $(date +%s) - T0 )) ver=$v home=$JAVA_HOME"
