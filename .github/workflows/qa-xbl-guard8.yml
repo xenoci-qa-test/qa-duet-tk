@@ -1,0 +1,23 @@
+name: qa-xbl-guard8
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: need iOS 27.1
+        run: |
+          if ! xcrun simctl list runtimes | grep -q 'iOS 27.1'; then
+            echo "::error::GD sum n=${{ matrix.n }} no iOS 27.1 runtime on this Mac"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          dev=$(xcrun simctl list devices available 'iOS 27.1' | grep -m 1 'iPhone' | sed -E 's/^ *(.*) \([0-9A-F-]{36}\).*/\1/')
+          xcodebuild test -scheme Hello -destination "platform=iOS Simulator,name=$dev,OS=27.1" -destination-timeout 10 > /tmp/t.log 2>&1
+          echo "GD sum n=${{ matrix.n }} rc=$?"
