@@ -1,0 +1,19 @@
+name: qa-xbl-fan8rt
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          rts=$(xcrun simctl list runtimes | grep -c 'iOS 27.1')
+          T0=$(date +%s)
+          xcodebuild test -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.1' -destination-timeout 10 > /tmp/t.log 2>&1
+          rc=$?
+          echo "F8R sum n=${{ matrix.n }} has271=$rts rc=$rc secs=$(( $(date +%s) - T0 )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
