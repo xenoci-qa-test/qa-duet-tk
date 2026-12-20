@@ -1,0 +1,20 @@
+name: qa-xbl-baddep
+on: workflow_dispatch
+jobs:
+  bad:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/bd/Sources/BD" && cd "$RUNNER_TEMP/bd"
+          printf 'print("hi")\n' > Sources/BD/main.swift
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(
+            name: "BD",
+            dependencies: [.package(url: "https://github.com/xenoci-qa-test/qa-no-such-repo-xyz.git", from: "1.0.0")],
+            targets: [.executableTarget(name: "BD")]
+          )
+          EOF
+          swift build
