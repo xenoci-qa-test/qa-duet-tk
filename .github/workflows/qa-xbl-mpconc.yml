@@ -1,0 +1,32 @@
+name: qa-xbl-mpconc
+on: workflow_dispatch
+jobs:
+  m:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [c1, c2, c3]
+    concurrency:
+      group: qa-mpc-${{ github.run_id }}
+      cancel-in-progress: false
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"; mkdir -p "$h"
+          prev=$(ls -a "$h" 2>/dev/null | grep -o 'qa-mpc-c[0-9]' | tr '\n' ',')
+          echo "${{ matrix.k }}" > "$h/.qa-mpc-${{ matrix.k }}"
+          echo "MPC step k=${{ matrix.k }} saw=${prev:-none}"
+  check:
+    needs: m
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          seen=$(ls -a "$h" 2>/dev/null | grep -o 'qa-mp[bc]-[mc][0-9]' | tr '\n' ',')
+          rm -f "$h"/.qa-mpc-* "$h"/.qa-mpb-*
+          echo "MPC sum seen=${seen:-none} m_result=${{ needs.m.result }}"
