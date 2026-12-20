@@ -1,0 +1,16 @@
+name: qa-xbl-oldios
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          rts=$(xcrun simctl list runtimes | grep -o 'iOS [0-9.]*' | tr ' ' '_' | tr '\n' ',')
+          v=$(xcrun simctl list runtimes | grep -o 'iOS 26\.[0-9]*' | tail -1 | cut -d' ' -f2)
+          s=$(date +%s)
+          xcodebuild test -scheme Hello -destination "platform=iOS Simulator,name=iPhone 17,OS=${v}" > t.log 2>&1; rc=$?
+          echo "OI sum runtimes=${rts} picked=${v:-none} rc=${rc} secs=$(( $(date +%s) - s )) err=$(grep -m1 -o 'Unable to find a destination[^.]*' t.log | tr ' ' '_')"
+          exit $rc
