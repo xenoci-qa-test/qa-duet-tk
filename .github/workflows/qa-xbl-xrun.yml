@@ -1,0 +1,41 @@
+name: qa-xbl-xrun
+on:
+  workflow_dispatch:
+    inputs:
+      child:
+        default: "0"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  p1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"; mkdir -p "$h"
+          if [ "${{ inputs.child }}" = "0" ]; then
+            gh workflow run qa-xbl-xrun.yml -R "$GITHUB_REPOSITORY" --ref main -f child=1
+            echo parent > "$h/.qa-xr-parent"
+            sleep 40
+            echo "XR step role=parent wrote=1"
+          else
+            echo child > "$h/.qa-xr-child"
+            echo "XR step role=child wrote=1"
+          fi
+  p2:
+    needs: p1
+    if: inputs.child == '0'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          sleep 30
+          h="$HOME/.xenoci-disk/home"
+          seen=$(ls -a "$h" 2>/dev/null | grep -o 'qa-xr-[a-z]*' | tr '\n' ',')
+          rm -f "$h"/.qa-xr-* "$h"/.qa-mpc-*
+          echo "XR sum seen=${seen:-none}"
