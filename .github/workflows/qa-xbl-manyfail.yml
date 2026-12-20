@@ -1,0 +1,21 @@
+name: qa-xbl-manyfail
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/mf/Sources/MF" "$RUNNER_TEMP/mf/Tests/MFTests" && cd "$RUNNER_TEMP/mf"
+          printf 'public let v = 1\n' > Sources/MF/MF.swift
+          {
+            printf 'import XCTest\n@testable import MF\nfinal class MFTests: XCTestCase {\n'
+            for i in 1 2 3 4 5; do printf '  func testBad%s() { XCTAssertEqual(v, %s) }\n' $i $((i+1)); done
+            printf '}\n'
+          } > Tests/MFTests/MFTests.swift
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "MF", targets: [.target(name: "MF"), .testTarget(name: "MFTests", dependencies: ["MF"])])
+          EOF
+          swift test
