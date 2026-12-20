@@ -1,0 +1,39 @@
+name: qa-xbl-bigss2
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-ss2"; rm -rf "$d"
+          t=$(date +%s); git clone --depth 1 -q https://github.com/swiftlang/swift-syntax.git "$d"; cr=$?
+          c=$(( $(date +%s) - t )); cd "$d" || exit 0
+          t=$(date +%s); swift build > /tmp/b.log 2>&1; br=$?; b=$(( $(date +%s) - t ))
+          echo "BS2 sum j=1 clone_rc=${cr} clone=${c}s build_rc=${br} build=${b}s"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-ss2"; have=0; [ -d "$d/.git" ] && have=1
+          cd "$d" 2>/dev/null || { echo "BS2 sum j=2 have=0"; exit 0; }
+          t=$(date +%s); swift build > /tmp/b.log 2>&1; br=$?; b=$(( $(date +%s) - t ))
+          echo "BS2 sum j=2 have=${have} build_rc=${br} build=${b}s"
+  clean:
+    needs: j2
+    if: always()
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set +e +o pipefail
+          h="$HOME/.xenoci-disk/home"
+          rm -rf "$h/qa-ss2" 2> /tmp/rm.log
+          rm -rf "$h/swiftpm-scratch/"* 2>> /tmp/rm.log
+          e=$(wc -l < /tmp/rm.log | tr -d ' ')
+          left=$(du -sm "$h/" 2>/dev/null | awk '{print $1}')
+          echo "BS2 sum clean rm_errors=${e} home_left=${left}MB"
