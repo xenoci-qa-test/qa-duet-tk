@@ -1,0 +1,35 @@
+name: qa-xbl-splittest
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild build-for-testing -scheme Hello -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath "$RUNNER_TEMP/dd" > b.log 2>&1; rc=$?
+          echo "SPB sum rc=${rc} secs=$(( $(date +%s) - s )) xctestrun=$(ls "$RUNNER_TEMP/dd/Build/Products" | grep -c xctestrun)"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-products
+          path: ${{ runner.temp }}/dd/Build/Products
+          retention-days: 1
+  test:
+    needs: build
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-products
+          path: ${{ runner.temp }}/prod
+      - run: |
+          set +e +o pipefail
+          f=$(ls "$RUNNER_TEMP"/prod/*.xctestrun | head -1)
+          s=$(date +%s)
+          xcodebuild test-without-building -xctestrun "$f" -destination 'platform=iOS Simulator,name=iPhone 17' > t.log 2>&1; rc=$?
+          echo "SPT sum rc=${rc} secs=$(( $(date +%s) - s )) passed=$(grep -c 'passed' t.log)"
+          exit $rc
