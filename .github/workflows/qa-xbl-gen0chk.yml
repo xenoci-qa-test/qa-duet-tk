@@ -1,0 +1,27 @@
+name: qa-xbl-gen0chk
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk
+          t=$(du -sm "$d/" 2>/dev/null | awk '{print $1}')
+          old=$(find "$d/" -type f -not -newermt "2026-12-20" 2>/dev/null | wc -l | tr -d ' ')
+          top=$(du -sm "$d"/*/ 2>/dev/null | sort -rn | head -4 | awk '{printf "%s:%s ", $2, $1}')
+          mkdir -p "$d/home" && date -u +%s > "$d/home/.qa-g0-mark"
+          echo "G0C sum j=1 total=${t}MB old_files=${old} top=${top}"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e +o pipefail
+          d=$HOME/.xenoci-disk
+          t=$(du -sm "$d/" 2>/dev/null | awk '{print $1}')
+          m=0; [ -f "$d/home/.qa-g0-mark" ] && m=1
+          rm -f "$d/home/.qa-g0-mark"
+          echo "G0C sum j=2 total=${t}MB mark=${m}"
