@@ -20,6 +20,7 @@ public struct HabitListView: View {
                     }
                 }
                 ForEach(habits) { habit in
+                    let done = CheckIn.isChecked(habit.checkIns, on: .now)
                     NavigationLink {
                         HabitDetailView(habit: habit)
                     } label: {
@@ -28,10 +29,20 @@ public struct HabitListView: View {
                                 .fill(HabitColor.resolve(habit.colorName).color)
                                 .frame(width: 10, height: 10)
                             Text(habit.name)
+                            if done {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(HabitColor.resolve(habit.colorName).color)
+                            }
                             Spacer()
                             Text("\(Streak.current(checkIns: habit.checkIns, today: .now))일")
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button(done ? "취소" : "체크") {
+                            toggle(habit)
+                        }
+                        .tint(done ? .gray : HabitColor.resolve(habit.colorName).color)
                     }
                 }
                 .onDelete(perform: delete)
@@ -53,6 +64,12 @@ public struct HabitListView: View {
                 refreshWidget(habits)
             }
         }
+    }
+
+    private func toggle(_ habit: Habit) {
+        habit.checkIns = CheckIn.toggleToday(habit.checkIns, now: .now)
+        try? context.save()
+        refreshWidget(habits)
     }
 
     private func renumberIfNeeded() {

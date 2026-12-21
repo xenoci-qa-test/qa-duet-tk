@@ -14,4 +14,11 @@ public enum CheckIn {
     public static func removeToday(_ checkIns: [Date], now: Date, calendar: Calendar = .current) -> [Date] {
         checkIns.filter { !calendar.isDate($0, inSameDayAs: now) }
     }
+
+    /// 목록 스와이프용: 오늘 했으면 취소, 안 했으면 체크
+    public static func toggleToday(_ checkIns: [Date], now: Date, calendar: Calendar = .current) -> [Date] {
+        isChecked(checkIns, on: now, calendar: calendar)
+            ? removeToday(checkIns, now: now, calendar: calendar)
+            : addToday(checkIns, now: now, calendar: calendar)
+    }
 }
