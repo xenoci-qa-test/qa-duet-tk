@@ -1,0 +1,20 @@
+name: habit-ci
+on:
+  push:
+    paths:
+      - 'HabitApp/**'
+      - '.github/workflows/habit-ci.yml'
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: HabitApp
+    steps:
+      - uses: actions/checkout@v4
+      - name: unit tests
+        run: swift test
+      - name: iOS simulator build
+        run: xcodebuild build -scheme HabitCore -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
