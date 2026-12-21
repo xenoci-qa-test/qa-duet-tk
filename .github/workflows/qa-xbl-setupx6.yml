@@ -1,0 +1,21 @@
+name: qa-xbl-setupx6
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - id: sx
+        continue-on-error: true
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '27.1'
+      - run: |
+          set +e
+          ver=$(xcodebuild -version | head -n 1 | tr -d ' ')
+          rt=$(xcrun simctl list runtimes | grep -c 'iOS 27.1')
+          echo "SX sum n=${{ matrix.n }} action=${{ steps.sx.outcome }} ver=$ver rt271=$rt sel=$(xcode-select -p | cut -d/ -f3)"
