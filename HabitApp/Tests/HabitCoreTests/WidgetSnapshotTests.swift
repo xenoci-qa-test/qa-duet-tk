@@ -47,4 +47,25 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(s.done, 1)
         XCTAssertEqual(s.total, 3)
     }
+
+    func testStoreAfterDeleteLowersTotal() {
+        let d = freshDefaults()
+        let now = at("2026-12-21T12:00:00Z")
+        WidgetSnapshot.store(checkIns: [[now], [], []], today: now, to: d, calendar: cal)
+        XCTAssertEqual(WidgetSnapshot.label(WidgetSnapshot.load(from: d), today: now, calendar: cal), "1/3")
+        WidgetSnapshot.store(checkIns: [[now], []], today: now, to: d, calendar: cal)
+        XCTAssertEqual(WidgetSnapshot.label(WidgetSnapshot.load(from: d), today: now, calendar: cal), "1/2")
+    }
+
+    func testDeletingLastHabitShowsNoHabits() {
+        let d = freshDefaults()
+        let now = at("2026-12-21T12:00:00Z")
+        WidgetSnapshot.store(checkIns: [], today: now, to: d, calendar: cal)
+        XCTAssertEqual(WidgetSnapshot.label(WidgetSnapshot.load(from: d), today: now, calendar: cal), "습관 없음")
+    }
+
+    func testDoubleSwipeSkipsOutOfRange() {
+        XCTAssertEqual(WidgetSnapshot.safeDeleteIndices(IndexSet([0, 2, 5]), count: 3), [2, 0])
+        XCTAssertEqual(WidgetSnapshot.safeDeleteIndices(IndexSet([0]), count: 0), [])
+    }
 }

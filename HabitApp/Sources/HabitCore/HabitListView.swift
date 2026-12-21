@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import WidgetKit
 
 public struct HabitListView: View {
     @Query(sort: \Habit.createdAt) private var habits: [Habit]
@@ -30,8 +31,10 @@ public struct HabitListView: View {
                         }
                     }
                 }
+                .onDelete(perform: delete)
             }
             .navigationTitle("습관")
+            .onAppear { refreshWidget(habits) }
         }
     }
 
@@ -39,5 +42,24 @@ public struct HabitListView: View {
         guard let name = HabitName.normalize(newName) else { return }
         context.insert(Habit(name: name))
         newName = ""
+        refreshWidget(habits + [])
+    }
+
+    private func delete(_ offsets: IndexSet) {
+        let current = habits
+        let indices = WidgetSnapshot.safeDeleteIndices(offsets, count: current.count)
+        var remaining = current
+        for i in indices {
+            context.delete(current[i])
+            remaining.remove(at: i)
+        }
+        try? context.save()
+        refreshWidget(remaining)
+    }
+
+    private func refreshWidget(_ list: [Habit]) {
+        WidgetSnapshot.store(checkIns: list.map(\.checkIns), today: .now,
+                             to: UserDefaults(suiteName: WidgetSnapshot.appGroup))
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }
