@@ -52,6 +52,18 @@ public enum WeekRate {
     }
 }
 
+public enum TodaySummary {
+    /// 오늘 한 번이라도 체크한 습관 수
+    public static func checkedCount(_ habitsCheckIns: [[Date]], today: Date, calendar: Calendar = .current) -> Int {
+        habitsCheckIns.filter { ins in ins.contains { calendar.isDate($0, inSameDayAs: today) } }.count
+    }
+
+    /// 위젯에 보일 글자
+    public static func label(done: Int, total: Int) -> String {
+        total == 0 ? "습관 없음" : "\(min(done, total))/\(total)"
+    }
+}
+
 public enum HabitName {
     /// 제로폭 공백 제거, 앞뒤 공백 제거, NFC 정규화. 빈 이름이면 nil
     public static func normalize(_ raw: String) -> String? {

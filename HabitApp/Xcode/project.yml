@@ -1,0 +1,44 @@
+name: HabitTracker
+options:
+  bundleIdPrefix: dev.minjun
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  HabitCore:
+    path: ..
+targets:
+  HabitTracker:
+    type: application
+    platform: iOS
+    sources: [App]
+    scheme: {}
+    dependencies:
+      - package: HabitCore
+      - target: HabitWidget
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 습관
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker
+        SWIFT_VERSION: "5.9"
+  HabitWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget]
+    dependencies:
+      - package: HabitCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: 습관 위젯
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.widget
+        SWIFT_VERSION: "5.9"
