@@ -1,0 +1,35 @@
+name: qa-xbl-savedsec
+on: workflow_dispatch
+jobs:
+  cold:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cold build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          before=$(ls -d "$dd"/Hello-* 2>/dev/null | wc -l | tr -d ' ')
+          rm -rf "$dd"/Hello-*
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build -quiet > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "SV sum role=cold rc=$rc secs=$e removed=$before"
+  warm:
+    needs: cold
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: warm build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          have=$(ls -d "$dd"/Hello-* 2>/dev/null | wc -l | tr -d ' ')
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build -quiet > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          e=$(( $(date +%s) - s ))
+          echo "SV sum role=warm rc=$rc secs=$e had=$have"
