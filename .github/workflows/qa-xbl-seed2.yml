@@ -1,0 +1,16 @@
+name: qa-xbl-seed2
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: mark
+        shell: bash
+        run: echo "SD1 sum at=$(date +%s)"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: mark
+        shell: bash
+        run: echo "SD2 sum at=$(date +%s)"
