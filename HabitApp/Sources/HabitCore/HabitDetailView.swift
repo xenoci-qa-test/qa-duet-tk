@@ -59,6 +59,10 @@ public struct HabitDetailView: View {
                     }
                 }
             }
+            NavigationLink("월간 보기") {
+                MonthCalendarView(habit: habit)
+            }
+            .font(.callout)
             VStack(spacing: 6) {
                 Text(WeeklyGoal.label(done: doneWeek, goal: habit.weeklyGoal))
                     .font(.headline)
