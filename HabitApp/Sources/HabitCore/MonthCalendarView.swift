@@ -1,9 +1,12 @@
 import SwiftUI
+import SwiftData
 
 public struct MonthCalendarView: View {
     let habit: Habit
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
     @State private var month: Date = .now
+    @Environment(\.modelContext) private var context
+    @Query private var allHabits: [Habit]
 
     public init(habit: Habit) { self.habit = habit }
 
@@ -15,6 +18,7 @@ public struct MonthCalendarView: View {
 
     public var body: some View {
         let cal = calendar
+        let today = Date.now
         let cells = MonthGrid.cells(month, calendar: cal)
         let checked = Set(habit.checkIns.map { cal.startOfDay(for: $0) })
         let tint = HabitColor.resolve(habit.colorName).color
@@ -45,20 +49,41 @@ public struct MonthCalendarView: View {
                 ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
                     if let day {
                         let on = checked.contains(cal.startOfDay(for: day))
-                        Text("\(cal.component(.day, from: day))")
-                            .font(.caption)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                            .background(on ? tint.opacity(0.85) : Color.gray.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 6))
-                            .foregroundStyle(on ? Color.white : Color.primary)
+                        let allowed = DayToggle.canToggle(day, today: today, calendar: cal)
+                        Button {
+                            toggle(day, today: today, calendar: cal)
+                        } label: {
+                            Text("\(cal.component(.day, from: day))")
+                                .font(.caption)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .background(on ? tint.opacity(0.85) : Color.gray.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .foregroundStyle(on ? Color.white : Color.primary)
+                                .opacity(allowed ? 1 : 0.35)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!allowed)
+                        .accessibilityLabel("\(cal.component(.month, from: day))월 \(cal.component(.day, from: day))일")
+                        .accessibilityValue(on ? "체크함" : "안 함")
                     } else {
                         Color.clear.frame(minHeight: 32)
                     }
                 }
             }
+            Text("지난날을 눌러 체크하거나 지울 수 있어요")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Spacer()
         }
         .padding()
         .navigationTitle("\(habit.name) 월간")
+    }
+
+    private func toggle(_ day: Date, today: Date, calendar: Calendar) {
+        let updated = DayToggle.toggle(habit.checkIns, day: day, today: today, calendar: calendar)
+        guard updated != habit.checkIns else { return }
+        habit.checkIns = updated
+        try? context.save()
+        WidgetRefresh.run(habits: allHabits, storedWeekStart: weekStartRaw)
     }
 }
