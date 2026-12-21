@@ -1,0 +1,33 @@
+name: qa-xbl-wsspeed3
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: ws write
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); dd if=/dev/zero of="$RUNNER_TEMP/../qa-x" bs=1m count=1 2>/dev/null; rm -f "$RUNNER_TEMP/../qa-x"
+          s=$(date +%s); dd if=/dev/zero of=qa-ws3.bin bs=1m count=256 2>/dev/null; sync; w=$(( $(date +%s) - s )); rm -f qa-ws3.bin
+          echo "W3A sum ws_secs=$w mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: ws write
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); dd if=/dev/zero of=qa-ws3.bin bs=1m count=256 2>/dev/null; sync; w=$(( $(date +%s) - s )); rm -f qa-ws3.bin
+          echo "W3B sum ws_secs=$w mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: ws write
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); dd if=/dev/zero of=qa-ws3.bin bs=1m count=256 2>/dev/null; sync; w=$(( $(date +%s) - s )); rm -f qa-ws3.bin
+          echo "W3C sum ws_secs=$w mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
