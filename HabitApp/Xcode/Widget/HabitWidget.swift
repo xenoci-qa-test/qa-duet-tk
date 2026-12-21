@@ -4,23 +4,28 @@ import HabitCore
 
 struct HabitEntry: TimelineEntry {
     let date: Date
-    let done: Int
-    let total: Int
+    let text: String
 }
 
 struct HabitProvider: TimelineProvider {
     func placeholder(in context: Context) -> HabitEntry {
-        HabitEntry(date: .now, done: 2, total: 3)
+        HabitEntry(date: .now, text: "2/3")
     }
 
     func getSnapshot(in context: Context, completion: @escaping (HabitEntry) -> Void) {
-        completion(placeholder(in: context))
+        completion(current())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HabitEntry>) -> Void) {
-        // App Group 연결 전이라 아직 고정 값
-        let entry = HabitEntry(date: .now, done: 0, total: 0)
-        completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(3600))))
+        let entry = current()
+        // 자정이 지나면 완료 수가 0 으로 바뀌어야 해서 다음 날 0시에 다시 그림
+        let midnight = Calendar.current.startOfDay(for: Date().addingTimeInterval(86_400))
+        completion(Timeline(entries: [entry], policy: .after(midnight)))
+    }
+
+    private func current() -> HabitEntry {
+        let snapshot = WidgetSnapshot.load(from: UserDefaults(suiteName: WidgetSnapshot.appGroup))
+        return HabitEntry(date: .now, text: WidgetSnapshot.label(snapshot, today: .now))
     }
 }
 
@@ -32,7 +37,7 @@ struct HabitWidgetView: View {
             Text("오늘 습관")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(TodaySummary.label(done: entry.done, total: entry.total))
+            Text(entry.text)
                 .font(.title2.bold())
         }
         .containerBackground(.fill.tertiary, for: .widget)

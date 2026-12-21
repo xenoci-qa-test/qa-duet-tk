@@ -20,6 +20,11 @@ targets:
       properties:
         CFBundleDisplayName: 습관
         UILaunchScreen: {}
+    entitlements:
+      path: App/HabitTracker.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.minjun.habittracker
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker
@@ -38,6 +43,11 @@ targets:
         CFBundleDisplayName: 습관 위젯
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/HabitWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.minjun.habittracker
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.widget
