@@ -23,6 +23,12 @@ public struct HabitListView: View {
                             .disabled(HabitName.normalize(newName) == nil)
                     }
                 }
+                if let tip = FirstRun.message(activeCount: visible.count, archivedCount: habits.count - visible.count) {
+                    Section {
+                        Text(tip)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 ForEach(visible) { habit in
                     let done = CheckIn.isChecked(habit.checkIns, on: .now)
                     let hc = HabitColor.resolve(habit.colorName)
