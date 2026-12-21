@@ -36,4 +36,10 @@ public enum LongestIdle {
         guard let item else { return "모든 습관을 오늘 했어요" }
         return "\(item.name) · \(item.days)일째 쉬는 중"
     }
+
+    public static func restLabel(days: Int) -> String? {
+        if days <= 0 { return nil }
+        if days == 1 { return "어제 마지막으로 했어요" }
+        return "\(days)일째 쉬는 중"
+    }
 }

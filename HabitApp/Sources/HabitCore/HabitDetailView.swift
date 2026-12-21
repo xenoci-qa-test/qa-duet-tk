@@ -76,6 +76,11 @@ public struct HabitDetailView: View {
             }
             Text("연속 \(Streak.current(checkIns: habit.checkIns, today: .now, calendar: calendar))일")
                 .foregroundStyle(.secondary)
+            if let rest = LongestIdle.restLabel(days: LongestIdle.daysSince(checkIns: habit.checkIns, createdAt: habit.createdAt, today: .now, calendar: calendar)) {
+                Text(rest)
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
             Button(checkedToday ? "오늘 완료" : "오늘 체크") {
                 update(CheckIn.addToday(habit.checkIns, now: .now, calendar: calendar))
             }
