@@ -1,0 +1,25 @@
+name: qa-xbl-rerunc
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+jobs:
+  r:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: rerun cancelled job and poll
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          R=50798126377
+          gh run rerun $R --failed -R "$GITHUB_REPOSITORY"; rc=$?
+          s=$(date +%s); st=""; cc=""
+          for i in $(seq 1 30); do
+            sleep 6
+            st=$(gh run view $R -R "$GITHUB_REPOSITORY" --json status -q .status)
+            cc=$(gh run view $R -R "$GITHUB_REPOSITORY" --json conclusion -q .conclusion)
+            [ "$st" = "completed" ] && break
+          done
+          echo "RC sum rc=$rc status=$st conclusion=$cc secs=$(( $(date +%s) - s ))"
