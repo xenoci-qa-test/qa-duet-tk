@@ -6,11 +6,13 @@ public final class Habit {
     public var name: String
     public var checkIns: [Date]
     public var createdAt: Date
+    public var sortIndex: Int = 0
 
-    public init(name: String, checkIns: [Date] = [], createdAt: Date = .now) {
+    public init(name: String, checkIns: [Date] = [], createdAt: Date = .now, sortIndex: Int = 0) {
         self.name = name
         self.checkIns = checkIns
         self.createdAt = createdAt
+        self.sortIndex = sortIndex
     }
 }
 

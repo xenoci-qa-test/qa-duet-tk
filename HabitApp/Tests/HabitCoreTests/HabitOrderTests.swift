@@ -35,4 +35,18 @@ final class HabitOrderTests: XCTestCase {
         XCTAssertEqual(HabitOrder.sortIndices(count: 3), [0, 1, 2])
         XCTAssertEqual(HabitOrder.sortIndices(count: 0), [])
     }
+
+    func testNextIndex() {
+        XCTAssertEqual(HabitOrder.nextIndex(existing: []), 0)
+        XCTAssertEqual(HabitOrder.nextIndex(existing: [0, 0, 0]), 1)
+        XCTAssertEqual(HabitOrder.nextIndex(existing: [2, 0, 5]), 6)
+    }
+
+    func testMovedHabitsGetNewIndices() {
+        let habits = [Habit(name: "물", sortIndex: 0), Habit(name: "산책", sortIndex: 1), Habit(name: "독서", sortIndex: 2)]
+        let reordered = HabitOrder.moved(habits, from: [2], to: 0)
+        for (i, h) in reordered.enumerated() { h.sortIndex = i }
+        XCTAssertEqual(reordered.map(\.name), ["독서", "물", "산책"])
+        XCTAssertEqual(reordered.map(\.sortIndex), [0, 1, 2])
+    }
 }

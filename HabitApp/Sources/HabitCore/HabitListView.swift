@@ -3,7 +3,7 @@ import SwiftData
 import WidgetKit
 
 public struct HabitListView: View {
-    @Query(sort: \Habit.createdAt) private var habits: [Habit]
+    @Query(sort: [SortDescriptor(\Habit.sortIndex), SortDescriptor(\Habit.createdAt)]) private var habits: [Habit]
     @Environment(\.modelContext) private var context
     @State private var newName = ""
 
@@ -32,17 +32,30 @@ public struct HabitListView: View {
                     }
                 }
                 .onDelete(perform: delete)
+                .onMove(perform: move)
             }
             .navigationTitle("습관")
+            #if os(iOS)
+            .toolbar { EditButton() }
+            #endif
             .onAppear { refreshWidget(habits) }
         }
     }
 
     private func add() {
         guard let name = HabitName.normalize(newName) else { return }
-        context.insert(Habit(name: name))
+        let index = HabitOrder.nextIndex(existing: habits.map(\.sortIndex))
+        context.insert(Habit(name: name, sortIndex: index))
         newName = ""
         refreshWidget(habits + [])
+    }
+
+    private func move(_ source: IndexSet, _ destination: Int) {
+        let reordered = HabitOrder.moved(habits, from: source, to: destination)
+        for (i, habit) in reordered.enumerated() where habit.sortIndex != i {
+            habit.sortIndex = i
+        }
+        try? context.save()
     }
 
     private func delete(_ offsets: IndexSet) {

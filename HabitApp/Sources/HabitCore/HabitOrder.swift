@@ -21,4 +21,9 @@ public enum HabitOrder {
     public static func sortIndices(count: Int) -> [Int] {
         Array(0..<max(0, count))
     }
+
+    /// 새 습관이 받을 순번: 지금 가장 큰 순번 + 1, 없으면 0.
+    public static func nextIndex(existing: [Int]) -> Int {
+        (existing.max() ?? -1) + 1
+    }
 }
