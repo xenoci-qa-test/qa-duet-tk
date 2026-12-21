@@ -73,6 +73,9 @@ public struct HabitListView: View {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink("설정") { SettingsView() }
                 }
+                ToolbarItem(placement: .secondaryAction) {
+                    NavigationLink("내보내기") { ExportView() }
+                }
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()
