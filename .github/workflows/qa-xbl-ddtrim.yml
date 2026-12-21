@@ -1,0 +1,16 @@
+name: qa-xbl-ddtrim
+on: workflow_dispatch
+jobs:
+  trim:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: write 1GB then delete in workspace
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s)
+          dd if=/dev/zero of=qa-trim.bin bs=1m count=1024 2>/dev/null
+          rc=$?
+          mb=$(du -sm qa-trim.bin 2>/dev/null | cut -f1)
+          rm -f qa-trim.bin
+          echo "DT sum rc=$rc secs=$(( $(date +%s) - s )) mb=${mb:-0} left=$(ls qa-trim.bin 2>/dev/null | wc -l | tr -d ' ')"
