@@ -3,6 +3,7 @@ import SwiftUI
 public struct HabitDetailView: View {
     let habit: Habit
     private let calendar = Calendar.current
+    @State private var showRename = false
 
     public init(habit: Habit) { self.habit = habit }
 
@@ -38,5 +39,13 @@ public struct HabitDetailView: View {
         }
         .padding()
         .navigationTitle(habit.name)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("이름 바꾸기") { showRename = true }
+            }
+        }
+        .sheet(isPresented: $showRename) {
+            HabitRenameView(habit: habit)
+        }
     }
 }
