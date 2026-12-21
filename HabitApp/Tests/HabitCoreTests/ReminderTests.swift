@@ -8,8 +8,8 @@ final class ReminderTests: XCTestCase {
         return c
     }()
 
-    func d(_ y: Int, _ m: Int, _ day: Int, _ h: Int, _ min: Int = 0) -> Date {
-        cal.date(from: DateComponents(year: y, month: m, day: day, hour: h, minute: min))!
+    func d(_ y: Int, _ m: Int, _ day: Int, _ h: Int, _ min: Int = 0, _ s: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: y, month: m, day: day, hour: h, minute: min, second: s))!
     }
 
     func testClampFoldsIntoOneDay() {
@@ -33,6 +33,16 @@ final class ReminderTests: XCTestCase {
     func testPassedTimeFiresTomorrow() {
         let next = Reminder.nextFire(after: d(2026, 12, 21, 21, 30), minutes: 21 * 60, calendar: cal)
         XCTAssertEqual(next, d(2026, 12, 22, 21))
+    }
+
+    func testExactlyOnTheMinuteGoesToTomorrow() {
+        let next = Reminder.nextFire(after: d(2026, 12, 21, 21, 0, 0), minutes: 21 * 60, calendar: cal)
+        XCTAssertEqual(next, d(2026, 12, 22, 21))
+    }
+
+    func testOneSecondBeforeFiresToday() {
+        let next = Reminder.nextFire(after: d(2026, 12, 21, 20, 59, 59), minutes: 21 * 60, calendar: cal)
+        XCTAssertEqual(next, d(2026, 12, 21, 21))
     }
 
     func testYearEndRollsOver() {

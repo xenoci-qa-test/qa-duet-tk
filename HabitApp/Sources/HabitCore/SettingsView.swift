@@ -1,10 +1,14 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 public struct SettingsView: View {
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
     @AppStorage(Reminder.onKey) private var reminderOn: Bool = false
     @AppStorage(Reminder.minutesKey) private var reminderMinutes: Int = Reminder.defaultMinutes
     @State private var permissionDenied = false
+    @Environment(\.openURL) private var openURL
 
     public init() {}
 
@@ -46,7 +50,16 @@ public struct SettingsView: View {
                 }
             } footer: {
                 if permissionDenied {
-                    Text("알림 권한이 꺼져 있어요. 기기 설정에서 알림을 켜 주세요.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("알림 권한이 꺼져 있어요. 기기 설정에서 알림을 켜 주세요.")
+                        #if os(iOS)
+                        Button("설정 열기") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(url)
+                            }
+                        }
+                        #endif
+                    }
                 }
             }
         }
@@ -68,7 +81,6 @@ public struct SettingsView: View {
             if !ok { reminderOn = false }
         } else {
             Reminder.cancel()
-            permissionDenied = false
         }
     }
 }
