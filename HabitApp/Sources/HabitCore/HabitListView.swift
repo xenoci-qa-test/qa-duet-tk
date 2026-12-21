@@ -11,6 +11,7 @@ public struct HabitListView: View {
     public init() {}
 
     private var weekStart: WeekStart { WeekStart.resolve(stored: weekStartRaw) }
+    private var visible: [Habit] { HabitArchive.active(habits) }
 
     public var body: some View {
         NavigationStack {
@@ -22,7 +23,7 @@ public struct HabitListView: View {
                             .disabled(HabitName.normalize(newName) == nil)
                     }
                 }
-                ForEach(habits) { habit in
+                ForEach(visible) { habit in
                     let done = CheckIn.isChecked(habit.checkIns, on: .now)
                     let hc = HabitColor.resolve(habit.colorName)
                     let goal = WeeklyGoal.clamp(habit.weeklyGoal)
@@ -76,6 +77,9 @@ public struct HabitListView: View {
                 ToolbarItem(placement: .secondaryAction) {
                     NavigationLink("내보내기") { ExportView() }
                 }
+                ToolbarItem(placement: .secondaryAction) {
+                    NavigationLink("보관함") { ArchiveView() }
+                }
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()
@@ -84,7 +88,7 @@ public struct HabitListView: View {
             }
             .onAppear {
                 renumberIfNeeded()
-                refreshWidget(habits)
+                refreshWidget(visible)
             }
         }
     }
@@ -92,12 +96,13 @@ public struct HabitListView: View {
     private func toggle(_ habit: Habit) {
         habit.checkIns = CheckIn.toggleToday(habit.checkIns, now: .now)
         try? context.save()
-        refreshWidget(habits)
+        refreshWidget(visible)
     }
 
     private func renumberIfNeeded() {
-        guard HabitOrder.needsRenumber(habits.map(\.sortIndex)) else { return }
-        for (i, habit) in habits.enumerated() where habit.sortIndex != i {
+        let list = visible
+        guard HabitOrder.needsRenumber(list.map(\.sortIndex)) else { return }
+        for (i, habit) in list.enumerated() where habit.sortIndex != i {
             habit.sortIndex = i
         }
         try? context.save()
@@ -105,16 +110,17 @@ public struct HabitListView: View {
 
     private func add() {
         guard let name = HabitName.normalize(newName) else { return }
-        let index = HabitOrder.nextIndex(existing: habits.map(\.sortIndex))
+        let list = visible
+        let index = HabitOrder.nextIndex(existing: list.map(\.sortIndex))
         let habit = Habit(name: name, sortIndex: index)
         context.insert(habit)
         try? context.save()
         newName = ""
-        refreshWidget(habits + [habit])
+        refreshWidget(list + [habit])
     }
 
     private func move(_ source: IndexSet, _ destination: Int) {
-        let reordered = HabitOrder.moved(habits, from: source, to: destination)
+        let reordered = HabitOrder.moved(visible, from: source, to: destination)
         for (i, habit) in reordered.enumerated() where habit.sortIndex != i {
             habit.sortIndex = i
         }
@@ -122,7 +128,7 @@ public struct HabitListView: View {
     }
 
     private func delete(_ offsets: IndexSet) {
-        let current = habits
+        let current = visible
         let indices = WidgetSnapshot.safeDeleteIndices(offsets, count: current.count)
         var remaining = current
         for i in indices {

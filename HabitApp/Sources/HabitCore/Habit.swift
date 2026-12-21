@@ -11,15 +11,18 @@ public final class Habit {
     public var colorName: String = "green"
     /// 주 목표 횟수(1~7). 예전 습관은 매일(7)
     public var weeklyGoal: Int = 7
+    /// 보관한 습관은 목록·위젯에서 빠짐. 예전 습관은 보관 안 됨
+    public var isArchived: Bool = false
 
     public init(name: String, checkIns: [Date] = [], createdAt: Date = .now, sortIndex: Int = 0,
-                colorName: String = "green", weeklyGoal: Int = 7) {
+                colorName: String = "green", weeklyGoal: Int = 7, isArchived: Bool = false) {
         self.name = name
         self.checkIns = checkIns
         self.createdAt = createdAt
         self.sortIndex = sortIndex
         self.colorName = colorName
         self.weeklyGoal = weeklyGoal
+        self.isArchived = isArchived
     }
 }
 

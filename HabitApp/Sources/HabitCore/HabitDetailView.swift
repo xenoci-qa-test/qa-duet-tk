@@ -7,6 +7,7 @@ public struct HabitDetailView: View {
     @State private var showRename = false
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
     @Query private var allHabits: [Habit]
 
     public init(habit: Habit) { self.habit = habit }
@@ -102,6 +103,9 @@ public struct HabitDetailView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button("이름 바꾸기") { showRename = true }
             }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("보관") { archive() }
+            }
         }
         .sheet(isPresented: $showRename) {
             HabitRenameView(habit: habit)
@@ -113,6 +117,13 @@ public struct HabitDetailView: View {
         habit.checkIns = newCheckIns
         try? context.save()
         // 앱을 닫고 바로 위젯을 봐도 체크·취소가 반영돼 있게
-        WidgetRefresh.run(habits: allHabits, storedWeekStart: weekStartRaw)
+        WidgetRefresh.run(habits: HabitArchive.active(allHabits), storedWeekStart: weekStartRaw)
+    }
+
+    private func archive() {
+        HabitArchive.archive(habit)
+        try? context.save()
+        WidgetRefresh.run(habits: HabitArchive.active(allHabits), storedWeekStart: weekStartRaw)
+        dismiss()
     }
 }
