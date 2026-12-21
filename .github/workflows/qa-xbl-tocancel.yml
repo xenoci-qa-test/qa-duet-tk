@@ -1,0 +1,28 @@
+name: qa-xbl-tocancel
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 1
+    steps:
+      - name: write then hang
+        shell: bash
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home"
+          [ -d "$d" ] && echo "$GITHUB_RUN_ID" > "$d/.qa-tc-a"
+          echo "TC sum role=a wrote=1"
+          sleep 90
+  b:
+    needs: a
+    if: always()
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: check and clean
+        shell: bash
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home"
+          seen=0; [ "$(cat "$d/.qa-tc-a" 2>/dev/null)" = "$GITHUB_RUN_ID" ] && seen=1
+          rm -f "$d"/.qa-tc-*
+          echo "TC sum role=b seen=$seen a_result=${{ needs.a.result }}"
