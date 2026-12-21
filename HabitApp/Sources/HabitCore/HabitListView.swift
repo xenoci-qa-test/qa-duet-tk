@@ -2,12 +2,15 @@ import SwiftUI
 import SwiftData
 
 public struct HabitListView: View {
-    @Query(sort: [SortDescriptor(\Habit.sortIndex), SortDescriptor(\Habit.createdAt)]) private var habits: [Habit]
+    @Query(sort: [SortDescriptor(\Habit.sortIndex), SortDescriptor(\Habit.createdAt)])
+    private var habits: [Habit]
     @Environment(\.modelContext) private var context
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
     @State private var newName = ""
 
     public init() {}
+
+    private var weekStart: WeekStart { WeekStart.resolve(stored: weekStartRaw) }
 
     public var body: some View {
         NavigationStack {
@@ -22,6 +25,8 @@ public struct HabitListView: View {
                 ForEach(habits) { habit in
                     let done = CheckIn.isChecked(habit.checkIns, on: .now)
                     let hc = HabitColor.resolve(habit.colorName)
+                    let goal = WeeklyGoal.clamp(habit.weeklyGoal)
+                    let doneWeek = WeeklyGoal.doneThisWeek(checkIns: habit.checkIns, today: .now, weekStart: weekStart)
                     NavigationLink {
                         HabitDetailView(habit: habit)
                     } label: {
@@ -35,8 +40,22 @@ public struct HabitListView: View {
                                     .foregroundStyle(hc.color)
                             }
                             Spacer()
-                            Text("\(Streak.current(checkIns: habit.checkIns, today: .now))일")
-                                .foregroundStyle(.secondary)
+                            if goal < WeeklyGoal.range.upperBound {
+                                HStack(spacing: 2) {
+                                    if GoalBadge.shows(done: doneWeek, goal: goal) {
+                                        Image(systemName: GoalBadge.symbol)
+                                            .foregroundStyle(.yellow)
+                                    }
+                                    Text("\(doneWeek)/\(goal)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(GoalBadge.accessibilityLabel(done: doneWeek, goal: goal))
+                            } else {
+                                Text("\(Streak.current(checkIns: habit.checkIns, today: .now))일")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .swipeActions(edge: .leading, allowsFullSwipe: SwipePolicy.allowsFullSwipe(done: done)) {
