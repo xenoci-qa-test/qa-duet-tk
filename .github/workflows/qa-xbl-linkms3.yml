@@ -1,0 +1,41 @@
+name: qa-xbl-linkms3
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build -quiet > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          echo "LM sum role=a rc=$rc secs=$(( $(date +%s) - s )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build -quiet > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          echo "LM sum role=b rc=$rc secs=$(( $(date +%s) - s )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          s=$(date +%s)
+          xcodebuild -scheme Hello -destination 'platform=macOS' build -quiet > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          echo "LM sum role=c rc=$rc secs=$(( $(date +%s) - s )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
