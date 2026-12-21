@@ -7,12 +7,15 @@ public final class Habit {
     public var checkIns: [Date]
     public var createdAt: Date
     public var sortIndex: Int = 0
+    /// 예전 버전에서 만든 습관은 이 칸이 없으니 기본값 초록으로 열림
+    public var colorName: String = "green"
 
-    public init(name: String, checkIns: [Date] = [], createdAt: Date = .now, sortIndex: Int = 0) {
+    public init(name: String, checkIns: [Date] = [], createdAt: Date = .now, sortIndex: Int = 0, colorName: String = "green") {
         self.name = name
         self.checkIns = checkIns
         self.createdAt = createdAt
         self.sortIndex = sortIndex
+        self.colorName = colorName
     }
 }
 

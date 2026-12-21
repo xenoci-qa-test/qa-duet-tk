@@ -21,16 +21,27 @@ public struct HabitDetailView: View {
         CheckIn.isChecked(habit.checkIns, on: .now, calendar: calendar)
     }
 
+    private var habitColor: Binding<HabitColor> {
+        Binding(
+            get: { HabitColor.resolve(habit.colorName) },
+            set: { newValue in
+                habit.colorName = newValue.rawValue
+                try? context.save()
+            }
+        )
+    }
+
     public var body: some View {
         let days = WeekRate.recentDays(today: .now, calendar: calendar)
         let rate = WeekStart.rate(checkIns: habit.checkIns, createdAt: habit.createdAt, today: .now,
                                   weekStart: weekStart, calendar: calendar)
+        let tint = HabitColor.resolve(habit.colorName).color
         VStack(spacing: 24) {
             HStack(spacing: 8) {
                 ForEach(days, id: \.self) { day in
                     VStack(spacing: 4) {
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(checkedDays.contains(day) ? Color.green : Color.gray.opacity(0.2))
+                            .fill(checkedDays.contains(day) ? tint : Color.gray.opacity(0.2))
                             .frame(width: 32, height: 32)
                         Text(day, format: .dateTime.weekday(.narrow))
                             .font(.caption2)
@@ -45,6 +56,7 @@ public struct HabitDetailView: View {
                 update(CheckIn.addToday(habit.checkIns, now: .now, calendar: calendar))
             }
             .buttonStyle(.borderedProminent)
+            .tint(tint)
             .disabled(checkedToday)
             if checkedToday {
                 Button("체크 취소", role: .destructive) {
@@ -52,6 +64,12 @@ public struct HabitDetailView: View {
                 }
                 .buttonStyle(.bordered)
             }
+            Picker("색", selection: habitColor) {
+                ForEach(HabitColor.allCases) { c in
+                    Text(c.label).tag(c)
+                }
+            }
+            .pickerStyle(.segmented)
         }
         .padding()
         .navigationTitle(habit.name)

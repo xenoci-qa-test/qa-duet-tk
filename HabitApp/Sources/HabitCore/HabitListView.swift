@@ -24,6 +24,9 @@ public struct HabitListView: View {
                         HabitDetailView(habit: habit)
                     } label: {
                         HStack {
+                            Circle()
+                                .fill(HabitColor.resolve(habit.colorName).color)
+                                .frame(width: 10, height: 10)
                             Text(habit.name)
                             Spacer()
                             Text("\(Streak.current(checkIns: habit.checkIns, today: .now))일")
