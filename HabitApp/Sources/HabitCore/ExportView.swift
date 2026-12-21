@@ -12,20 +12,21 @@ public struct ExportView: View {
     }
 
     public var body: some View {
-        let csv = HabitExport.csv(rows)
+        let shared = HabitExport.csv(rows, withBOM: true)
+        let preview = HabitExport.csv(rows)
         let count = HabitExport.recordCount(rows)
         List {
             Section {
                 Text("습관 \(habits.count)개, 기록 \(count)줄")
-                ShareLink(item: csv, subject: Text("습관 기록"), preview: SharePreview(HabitExport.fileName)) {
+                ShareLink(item: shared, subject: Text("습관 기록"), preview: SharePreview(HabitExport.fileName)) {
                     Label("CSV 로 내보내기", systemImage: "square.and.arrow.up")
                 }
                 .disabled(count == 0)
             } footer: {
-                Text("습관 이름과 체크한 날짜만 담겨요. 다른 앱(엑셀, 숫자)에서 열 수 있어요.")
+                Text("습관 이름과 체크한 날짜만 담겨요. 엑셀이나 넘버스에서 한글이 깨지지 않게 열려요.")
             }
             Section("미리 보기") {
-                Text(csv.split(separator: "\n").prefix(6).joined(separator: "\n"))
+                Text(preview.split(separator: "\n").prefix(6).joined(separator: "\n"))
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
             }
