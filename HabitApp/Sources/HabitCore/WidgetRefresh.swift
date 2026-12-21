@@ -9,6 +9,7 @@ public enum WidgetRefresh {
                                 calendar: Calendar = .current) -> WidgetSnapshot {
         WidgetSnapshot.make(checkIns: habits.map(\.checkIns),
                             createdAts: habits.map(\.createdAt),
+                            colorNames: habits.map(\.colorName),
                             today: today,
                             weekStart: WeekStart.resolve(stored: storedWeekStart, calendar: calendar),
                             calendar: calendar)
