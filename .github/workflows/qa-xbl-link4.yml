@@ -1,0 +1,22 @@
+name: qa-xbl-link4
+on: workflow_dispatch
+jobs:
+  j1:
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "LK4 sum role=j1 mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  j2:
+    needs: j1
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "LK4 sum role=j2 mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  j3:
+    needs: j2
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "LK4 sum role=j3 mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  j4:
+    needs: j3
+    runs-on: xenobox-macos-latest
+    steps:
+      - run: echo "LK4 sum role=j4 mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
