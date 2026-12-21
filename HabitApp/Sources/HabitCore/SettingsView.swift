@@ -1,9 +1,11 @@
 import SwiftUI
+import SwiftData
 #if os(iOS)
 import UIKit
 #endif
 
 public struct SettingsView: View {
+    @Query private var habits: [Habit]
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
     @AppStorage(Reminder.onKey) private var reminderOn: Bool = false
     @AppStorage(Reminder.minutesKey) private var reminderMinutes: Int = Reminder.defaultMinutes
@@ -64,6 +66,10 @@ public struct SettingsView: View {
             }
         }
         .navigationTitle("설정")
+        .onChange(of: weekStartRaw) { _, newValue in
+            // 요일을 바꾸면 위젯도 그 자리에서 새 기준으로 다시 저장
+            WidgetRefresh.run(habits: habits, storedWeekStart: newValue)
+        }
         .onChange(of: reminderOn) { _, on in
             Task { await apply(on: on) }
         }

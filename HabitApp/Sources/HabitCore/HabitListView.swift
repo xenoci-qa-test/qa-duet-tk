@@ -1,10 +1,10 @@
 import SwiftUI
 import SwiftData
-import WidgetKit
 
 public struct HabitListView: View {
     @Query(sort: [SortDescriptor(\Habit.sortIndex), SortDescriptor(\Habit.createdAt)]) private var habits: [Habit]
     @Environment(\.modelContext) private var context
+    @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
     @State private var newName = ""
 
     public init() {}
@@ -63,9 +63,11 @@ public struct HabitListView: View {
     private func add() {
         guard let name = HabitName.normalize(newName) else { return }
         let index = HabitOrder.nextIndex(existing: habits.map(\.sortIndex))
-        context.insert(Habit(name: name, sortIndex: index))
+        let habit = Habit(name: name, sortIndex: index)
+        context.insert(habit)
+        try? context.save()
         newName = ""
-        refreshWidget(habits + [])
+        refreshWidget(habits + [habit])
     }
 
     private func move(_ source: IndexSet, _ destination: Int) {
@@ -89,8 +91,6 @@ public struct HabitListView: View {
     }
 
     private func refreshWidget(_ list: [Habit]) {
-        WidgetSnapshot.store(checkIns: list.map(\.checkIns), today: .now,
-                             to: UserDefaults(suiteName: WidgetSnapshot.appGroup))
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetRefresh.run(habits: list, storedWeekStart: weekStartRaw)
     }
 }
