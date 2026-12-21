@@ -1,0 +1,21 @@
+name: qa-xbl-xmap6b
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          : > /tmp/m.txt
+          for X in /Applications/Xcode_*.app; do
+            want=$(basename "$X" .app | sed 's/^Xcode_//')
+            got=$(DEVELOPER_DIR="$X/Contents/Developer" xcodebuild -version 2>/dev/null | head -n 1 | awk '{print $2}')
+            case "$got" in "$want"*) echo "same:$got" >> /tmp/m.txt;; *) echo "sub:$got" >> /tmp/m.txt;; esac
+          done
+          grp=$(sort /tmp/m.txt | uniq -c | awk '{printf "%s=%s ", $2, $1}')
+          echo "XM6 sum n=${{ matrix.n }} rts=$(xcrun simctl list runtimes | grep -c '^iOS') $grp"
