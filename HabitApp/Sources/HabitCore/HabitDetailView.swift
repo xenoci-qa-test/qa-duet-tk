@@ -42,10 +42,16 @@ public struct HabitDetailView: View {
             Text("연속 \(Streak.current(checkIns: habit.checkIns, today: .now, calendar: calendar))일")
                 .foregroundStyle(.secondary)
             Button(checkedToday ? "오늘 완료" : "오늘 체크") {
-                checkToday()
+                update(CheckIn.addToday(habit.checkIns, now: .now, calendar: calendar))
             }
             .buttonStyle(.borderedProminent)
             .disabled(checkedToday)
+            if checkedToday {
+                Button("체크 취소", role: .destructive) {
+                    update(CheckIn.removeToday(habit.checkIns, now: .now, calendar: calendar))
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .padding()
         .navigationTitle(habit.name)
@@ -59,12 +65,11 @@ public struct HabitDetailView: View {
         }
     }
 
-    private func checkToday() {
-        let updated = CheckIn.addToday(habit.checkIns, now: .now, calendar: calendar)
-        guard updated.count != habit.checkIns.count else { return }
-        habit.checkIns = updated
+    private func update(_ newCheckIns: [Date]) {
+        guard newCheckIns != habit.checkIns else { return }
+        habit.checkIns = newCheckIns
         try? context.save()
-        // 앱을 닫고 바로 위젯을 봐도 체크가 반영돼 있게
+        // 앱을 닫고 바로 위젯을 봐도 체크·취소가 반영돼 있게
         WidgetRefresh.run(habits: allHabits, storedWeekStart: weekStartRaw)
     }
 }
