@@ -44,6 +44,18 @@ final class StreakTests: XCTestCase {
         XCTAssertEqual(Streak.current(checkIns: ins, today: now, calendar: cal("America/New_York")), 2)
     }
 
+    func testDSTSpringForward23HourDay() {
+        let ins = [at("2027-03-13T12:00:00-05:00"), at("2027-03-14T12:00:00-04:00")]
+        let now = at("2027-03-14T20:00:00-04:00")
+        XCTAssertEqual(Streak.current(checkIns: ins, today: now, calendar: cal("America/New_York")), 2)
+    }
+
+    func testDSTFallBack25HourDay() {
+        let ins = [at("2027-11-06T12:00:00-04:00"), at("2027-11-07T12:00:00-05:00")]
+        let now = at("2027-11-07T22:00:00-05:00")
+        XCTAssertEqual(Streak.current(checkIns: ins, today: now, calendar: cal("America/New_York")), 2)
+    }
+
     func testWeekRateFirstDay() {
         let now = at("2026-12-21T12:00:00Z")
         XCTAssertEqual(WeekRate.rate(checkIns: [now], createdAt: at("2026-12-21T08:00:00Z"), today: now, calendar: cal()), 1.0)
@@ -60,6 +72,13 @@ final class StreakTests: XCTestCase {
         let ins = [at("2026-12-14T09:00:00Z"), at("2026-12-18T09:00:00Z"), at("2026-12-20T09:00:00Z"), now]
         let r = WeekRate.rate(checkIns: ins, createdAt: at("2026-12-14T08:00:00Z"), today: now, calendar: cal())
         XCTAssertEqual(r, 3.0 / 7.0, accuracy: 0.0001)
+    }
+
+    func testWeekRateCreatedTomorrowDoesNotDivideByZero() {
+        let now = at("2026-12-21T12:00:00Z")
+        let tomorrow = at("2026-12-22T09:00:00Z")
+        XCTAssertEqual(WeekRate.rate(checkIns: [], createdAt: tomorrow, today: now, calendar: cal()), 0.0)
+        XCTAssertEqual(WeekRate.rate(checkIns: [now], createdAt: tomorrow, today: now, calendar: cal()), 1.0)
     }
 
     func testNameNormalization() {
