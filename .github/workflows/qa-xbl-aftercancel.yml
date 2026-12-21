@@ -1,0 +1,14 @@
+name: qa-xbl-aftercancel
+on: workflow_dispatch
+jobs:
+  w:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: mark
+        shell: bash
+        run: |
+          set +e
+          f="$HOME/.xenoci-disk/home/.qa-ac"
+          seen=0; [ -e "$f" ] && seen=1
+          echo x > "$f"; rm -f "$f"
+          echo "AC sum seen=$seen at=$(date +%s)"
