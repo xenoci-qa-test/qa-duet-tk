@@ -1,0 +1,24 @@
+name: qa-xbl-wsspeed
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: write speed workspace vs temp
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); dd if=/dev/zero of=qa-ws.bin bs=1m count=256 2>/dev/null; sync; w=$(( $(date +%s) - s )); rm -f qa-ws.bin
+          s=$(date +%s); dd if=/dev/zero of="$RUNNER_TEMP/qa-tmp.bin" bs=1m count=256 2>/dev/null; sync; t=$(( $(date +%s) - s )); rm -f "$RUNNER_TEMP/qa-tmp.bin"
+          echo "WS1 sum ws_secs=$w tmp_secs=$t mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: write speed workspace vs temp
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); dd if=/dev/zero of=qa-ws.bin bs=1m count=256 2>/dev/null; sync; w=$(( $(date +%s) - s )); rm -f qa-ws.bin
+          s=$(date +%s); dd if=/dev/zero of="$RUNNER_TEMP/qa-tmp.bin" bs=1m count=256 2>/dev/null; sync; t=$(( $(date +%s) - s )); rm -f "$RUNNER_TEMP/qa-tmp.bin"
+          echo "WS2 sum ws_secs=$w tmp_secs=$t mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
