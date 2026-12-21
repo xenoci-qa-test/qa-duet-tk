@@ -1,0 +1,14 @@
+name: qa-xbl-aftersave
+on: workflow_dispatch
+jobs:
+  v:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: look
+        shell: bash
+        run: |
+          set +e
+          ws3=0; [ -e qa-ws3.bin ] && ws3=$(( $(stat -f %z qa-ws3.bin) / 1048576 ))
+          home=$(du -sm "$HOME/.xenoci-disk/home" 2>/dev/null | cut -f1)
+          rm -f qa-ws3.bin
+          echo "AS sum ws3_mb=$ws3 home_mb=$home"
