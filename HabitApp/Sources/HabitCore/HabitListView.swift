@@ -80,6 +80,9 @@ public struct HabitListView: View {
                 ToolbarItem(placement: .secondaryAction) {
                     NavigationLink("보관함") { ArchiveView() }
                 }
+                ToolbarItem(placement: .secondaryAction) {
+                    NavigationLink("통계") { StatsView() }
+                }
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()

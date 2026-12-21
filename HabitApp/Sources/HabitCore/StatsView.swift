@@ -10,9 +10,7 @@ public struct StatsView: View {
         let active = HabitArchive.active(habits)
         let today = Date()
         let calendar = Calendar.current
-        let doneToday = active.filter { h in
-            h.checkIns.contains { calendar.isDate($0, inSameDayAs: today) }
-        }.count
+        let doneToday = StatsSummary.doneToday(active.map(\.checkIns), today: today, calendar: calendar)
         let entries: [LongestIdle.Entry] = active.map {
             (name: $0.name, checkIns: $0.checkIns, createdAt: $0.createdAt)
         }
@@ -20,6 +18,7 @@ public struct StatsView: View {
 
         return List {
             Section("오늘") {
+                Text(StatsSummary.line(total: active.count, done: doneToday))
                 LabeledContent("습관", value: "\(active.count)개")
                 LabeledContent("오늘 한 습관", value: "\(doneToday)개")
             }
