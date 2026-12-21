@@ -1,0 +1,16 @@
+name: qa-xbl-bigco2
+on: workflow_dispatch
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: clone then delete in workspace
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s)
+          git clone --depth 1 -q https://github.com/apple/swift-nio.git nio
+          rc=$?
+          mb=$(du -sm nio 2>/dev/null | cut -f1)
+          rm -rf nio
+          echo "BC2 sum rc=$rc secs=$(( $(date +%s) - s )) mb=${mb:-0} left=$(ls -d nio 2>/dev/null | wc -l | tr -d ' ')"
