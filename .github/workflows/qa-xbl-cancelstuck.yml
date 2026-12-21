@@ -1,0 +1,25 @@
+name: qa-xbl-cancelstuck
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
+jobs:
+  k:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: cancel stuck run and poll job c
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          R=50798126377
+          gh run cancel $R -R "$GITHUB_REPOSITORY"; rc=$?
+          s=$(date +%s); st=""; cc=""
+          for i in $(seq 1 24); do
+            st=$(gh run view $R -R "$GITHUB_REPOSITORY" --json status -q .status)
+            cc=$(gh run view $R -R "$GITHUB_REPOSITORY" --json conclusion -q .conclusion)
+            [ "$st" = "completed" ] && break
+            sleep 5
+          done
+          echo "CS sum rc=$rc status=$st conclusion=$cc secs=$(( $(date +%s) - s ))"
