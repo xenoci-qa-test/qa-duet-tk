@@ -1,0 +1,21 @@
+name: qa-xbl-xmap8
+on: workflow_dispatch
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          set +e
+          tot=0; mis=0; first=none
+          for X in /Applications/Xcode_*.app; do
+            tot=$((tot+1))
+            want=$(basename "$X" .app | sed 's/^Xcode_//')
+            got=$(DEVELOPER_DIR="$X/Contents/Developer" xcodebuild -version 2>/dev/null | head -n 1 | awk '{print $2}')
+            case "$got" in "$want"*) ;; *) mis=$((mis+1)); [ "$first" = none ] && first="$want>$got";; esac
+          done
+          echo "XM sum n=${{ matrix.n }} folders=$tot mismatch=$mis first=$first rts=$(xcrun simctl list runtimes | grep -c '^iOS')"
