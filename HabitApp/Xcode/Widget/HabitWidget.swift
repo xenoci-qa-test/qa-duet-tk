@@ -5,11 +5,12 @@ import HabitCore
 struct HabitEntry: TimelineEntry {
     let date: Date
     let text: String
+    let week: String?
 }
 
 struct HabitProvider: TimelineProvider {
     func placeholder(in context: Context) -> HabitEntry {
-        HabitEntry(date: .now, text: "2/3")
+        HabitEntry(date: .now, text: "2/3", week: "이번 주 60%")
     }
 
     func getSnapshot(in context: Context, completion: @escaping (HabitEntry) -> Void) {
@@ -18,14 +19,16 @@ struct HabitProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HabitEntry>) -> Void) {
         let entry = current()
-        // 자정이 지나면 완료 수가 0 으로 바뀌어야 해서 다음 날 0시에 다시 그림
+        // 자정이 지나면 완료 수가 0 으로 바뀌고 주간 줄은 앱을 열 때까지 숨겨야 해서 다음 날 0시에 다시 그림
         let midnight = Calendar.current.startOfDay(for: Date().addingTimeInterval(86_400))
         completion(Timeline(entries: [entry], policy: .after(midnight)))
     }
 
     private func current() -> HabitEntry {
         let snapshot = WidgetSnapshot.load(from: UserDefaults(suiteName: WidgetSnapshot.appGroup))
-        return HabitEntry(date: .now, text: WidgetSnapshot.label(snapshot, today: .now))
+        return HabitEntry(date: .now,
+                          text: WidgetSnapshot.label(snapshot, today: .now),
+                          week: WidgetSnapshot.weekLabel(snapshot, today: .now))
     }
 }
 
@@ -39,6 +42,11 @@ struct HabitWidgetView: View {
                 .foregroundStyle(.secondary)
             Text(entry.text)
                 .font(.title2.bold())
+            if let week = entry.week {
+                Text(week)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
         .containerBackground(.fill.tertiary, for: .widget)
     }
@@ -51,7 +59,7 @@ struct HabitWidget: Widget {
             HabitWidgetView(entry: entry)
         }
         .configurationDisplayName("오늘 습관")
-        .description("오늘 체크한 습관 수")
+        .description("오늘 체크한 습관 수와 이번 주 달성률")
         .supportedFamilies([.systemSmall])
     }
 }
