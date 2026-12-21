@@ -1,0 +1,14 @@
+name: qa-xbl-fail2
+on: workflow_dispatch
+jobs:
+  f:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: check habit data
+        shell: bash
+        run: |
+          echo "FAIL sum role=f start"
+          if [ ! -f HabitApp/data/seed.json ]; then
+            echo "error: HabitApp/data/seed.json not found. Add the seed file before running the import check." >&2
+            exit 2
+          fi
