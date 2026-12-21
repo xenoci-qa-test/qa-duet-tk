@@ -1,0 +1,20 @@
+name: qa-xbl-trimwait2
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: write 1GB then delete
+        shell: bash
+        run: |
+          set +e
+          dd if=/dev/zero of=qa-tw2.bin bs=1m count=1024 2>/dev/null
+          rm -f qa-tw2.bin
+          echo "TWB1 sum done=$(date +%s)"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start time
+        shell: bash
+        run: echo "TWB2 sum start=$(date +%s)"
