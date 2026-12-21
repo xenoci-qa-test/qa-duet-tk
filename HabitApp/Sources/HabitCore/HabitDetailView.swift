@@ -1,10 +1,13 @@
 import SwiftUI
+import SwiftData
 
 public struct HabitDetailView: View {
     let habit: Habit
     private let calendar = Calendar.current
     @State private var showRename = false
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
+    @Environment(\.modelContext) private var context
+    @Query private var allHabits: [Habit]
 
     public init(habit: Habit) { self.habit = habit }
 
@@ -13,6 +16,10 @@ public struct HabitDetailView: View {
     }
 
     private var weekStart: WeekStart { WeekStart.resolve(stored: weekStartRaw) }
+
+    private var checkedToday: Bool {
+        CheckIn.isChecked(habit.checkIns, on: .now, calendar: calendar)
+    }
 
     public var body: some View {
         let days = WeekRate.recentDays(today: .now, calendar: calendar)
@@ -34,12 +41,11 @@ public struct HabitDetailView: View {
                 .font(.headline)
             Text("연속 \(Streak.current(checkIns: habit.checkIns, today: .now, calendar: calendar))일")
                 .foregroundStyle(.secondary)
-            Button(checkedDays.contains(calendar.startOfDay(for: .now)) ? "오늘 완료" : "오늘 체크") {
-                if !checkedDays.contains(calendar.startOfDay(for: .now)) {
-                    habit.checkIns.append(.now)
-                }
+            Button(checkedToday ? "오늘 완료" : "오늘 체크") {
+                checkToday()
             }
             .buttonStyle(.borderedProminent)
+            .disabled(checkedToday)
         }
         .padding()
         .navigationTitle(habit.name)
@@ -51,5 +57,14 @@ public struct HabitDetailView: View {
         .sheet(isPresented: $showRename) {
             HabitRenameView(habit: habit)
         }
+    }
+
+    private func checkToday() {
+        let updated = CheckIn.addToday(habit.checkIns, now: .now, calendar: calendar)
+        guard updated.count != habit.checkIns.count else { return }
+        habit.checkIns = updated
+        try? context.save()
+        // 앱을 닫고 바로 위젯을 봐도 체크가 반영돼 있게
+        WidgetRefresh.run(habits: allHabits, storedWeekStart: weekStartRaw)
     }
 }
