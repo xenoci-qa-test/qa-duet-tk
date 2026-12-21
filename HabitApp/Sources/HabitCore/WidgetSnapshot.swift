@@ -3,6 +3,11 @@ import Foundation
 public struct WidgetDot: Equatable {
     public let color: HabitColor
     public let done: Bool
+
+    public init(color: HabitColor, done: Bool) {
+        self.color = color
+        self.done = done
+    }
 }
 
 public struct WidgetSnapshot: Codable, Equatable {
