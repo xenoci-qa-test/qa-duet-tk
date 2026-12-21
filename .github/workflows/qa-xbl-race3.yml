@@ -1,0 +1,37 @@
+name: qa-xbl-race3
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: write marker
+        shell: bash
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home"
+          mnt=0; [ -d "$d" ] && mnt=1
+          [ "$mnt" = 1 ] && echo "$GITHUB_RUN_ID" > "$d/.qa-r3-a"
+          echo "R3 sum role=a mnt=$mnt wrote=$mnt"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: check marker
+        shell: bash
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home"
+          seen=0; [ "$(cat "$d/.qa-r3-a" 2>/dev/null)" = "$GITHUB_RUN_ID" ] && seen=1
+          echo "R3 sum role=b seen=$seen"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: check and clean
+        shell: bash
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home"
+          seen=0; [ "$(cat "$d/.qa-r3-a" 2>/dev/null)" = "$GITHUB_RUN_ID" ] && seen=1
+          rm -f "$d"/.qa-r3-*
+          echo "R3 sum role=c seen=$seen"
