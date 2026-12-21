@@ -1,0 +1,35 @@
+name: qa-xbl-buildslow3
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          echo "BSA sum rc=$rc secs=$(( $(date +%s) - s )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          echo "BSB sum rc=$rc secs=$(( $(date +%s) - s )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  c:
+    needs: b
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          echo "BSC sum rc=$rc secs=$(( $(date +%s) - s )) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
