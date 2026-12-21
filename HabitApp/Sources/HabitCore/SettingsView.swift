@@ -2,10 +2,26 @@ import SwiftUI
 
 public struct SettingsView: View {
     @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
+    @AppStorage(Reminder.onKey) private var reminderOn: Bool = false
+    @AppStorage(Reminder.minutesKey) private var reminderMinutes: Int = Reminder.defaultMinutes
+    @State private var permissionDenied = false
 
     public init() {}
 
     private var weekStart: WeekStart { WeekStart.resolve(stored: weekStartRaw) }
+
+    private var reminderTime: Binding<Date> {
+        Binding(
+            get: {
+                let c = Reminder.components(minutes: reminderMinutes)
+                return Calendar.current.date(bySettingHour: c.hour ?? 21, minute: c.minute ?? 0, second: 0, of: .now) ?? .now
+            },
+            set: { date in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+                reminderMinutes = Reminder.clampMinutes((c.hour ?? 0) * 60 + (c.minute ?? 0))
+            }
+        )
+    }
 
     public var body: some View {
         Form {
@@ -23,7 +39,36 @@ public struct SettingsView: View {
                     }
                 }
             }
+            Section {
+                Toggle("매일 알림", isOn: $reminderOn)
+                if reminderOn {
+                    DatePicker("알림 시각", selection: reminderTime, displayedComponents: .hourAndMinute)
+                }
+            } footer: {
+                if permissionDenied {
+                    Text("알림 권한이 꺼져 있어요. 기기 설정에서 알림을 켜 주세요.")
+                }
+            }
         }
         .navigationTitle("설정")
+        .onChange(of: reminderOn) { _, on in
+            Task { await apply(on: on) }
+        }
+        .onChange(of: reminderMinutes) { _, _ in
+            guard reminderOn else { return }
+            Task { await apply(on: true) }
+        }
+    }
+
+    @MainActor
+    private func apply(on: Bool) async {
+        if on {
+            let ok = await Reminder.schedule(minutes: reminderMinutes)
+            permissionDenied = !ok
+            if !ok { reminderOn = false }
+        } else {
+            Reminder.cancel()
+            permissionDenied = false
+        }
     }
 }
