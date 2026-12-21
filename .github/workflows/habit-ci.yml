@@ -1,10 +1,16 @@
 name: habit-ci
+
 on:
   push:
     paths:
-      - 'HabitApp/**'
-      - '.github/workflows/habit-ci.yml'
+      - "HabitApp/**"
+      - ".github/workflows/habit-ci.yml"
   workflow_dispatch:
+
+concurrency:
+  group: habit-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: xenobox-macos-latest
@@ -14,11 +20,11 @@ jobs:
         working-directory: HabitApp
     steps:
       - uses: actions/checkout@v4
-      - name: unit tests
+      - name: swift test
         run: swift test
-      - name: package iOS simulator build
+      - name: build HabitCore for iOS simulator
         run: xcodebuild build -scheme HabitCore -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
-      - name: app + widget iOS simulator build
+      - name: build app and widget
         working-directory: HabitApp/Xcode
         run: |
           brew install xcodegen
