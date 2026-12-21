@@ -21,28 +21,29 @@ public struct HabitListView: View {
                 }
                 ForEach(habits) { habit in
                     let done = CheckIn.isChecked(habit.checkIns, on: .now)
+                    let hc = HabitColor.resolve(habit.colorName)
                     NavigationLink {
                         HabitDetailView(habit: habit)
                     } label: {
                         HStack {
                             Circle()
-                                .fill(HabitColor.resolve(habit.colorName).color)
+                                .fill(hc.color)
                                 .frame(width: 10, height: 10)
                             Text(habit.name)
                             if done {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(HabitColor.resolve(habit.colorName).color)
+                                    .foregroundStyle(hc.color)
                             }
                             Spacer()
                             Text("\(Streak.current(checkIns: habit.checkIns, today: .now))일")
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button(done ? "취소" : "체크") {
+                    .swipeActions(edge: .leading, allowsFullSwipe: SwipePolicy.allowsFullSwipe(done: done)) {
+                        Button(SwipePolicy.label(done: done)) {
                             toggle(habit)
                         }
-                        .tint(done ? .gray : HabitColor.resolve(habit.colorName).color)
+                        .tint(SwipePolicy.tint(done: done, color: hc)?.color ?? .gray)
                     }
                 }
                 .onDelete(perform: delete)
