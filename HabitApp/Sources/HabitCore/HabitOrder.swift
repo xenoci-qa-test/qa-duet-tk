@@ -26,4 +26,9 @@ public enum HabitOrder {
     public static func nextIndex(existing: [Int]) -> Int {
         (existing.max() ?? -1) + 1
     }
+
+    /// 화면 순서대로 읽은 순번이 0,1,2… 가 아니면(동점, 빈칸, 음수) 다시 매겨야 한다.
+    public static func needsRenumber(_ indicesInDisplayOrder: [Int]) -> Bool {
+        indicesInDisplayOrder != sortIndices(count: indicesInDisplayOrder.count)
+    }
 }

@@ -38,8 +38,19 @@ public struct HabitListView: View {
             #if os(iOS)
             .toolbar { EditButton() }
             #endif
-            .onAppear { refreshWidget(habits) }
+            .onAppear {
+                renumberIfNeeded()
+                refreshWidget(habits)
+            }
         }
+    }
+
+    private func renumberIfNeeded() {
+        guard HabitOrder.needsRenumber(habits.map(\.sortIndex)) else { return }
+        for (i, habit) in habits.enumerated() where habit.sortIndex != i {
+            habit.sortIndex = i
+        }
+        try? context.save()
     }
 
     private func add() {
