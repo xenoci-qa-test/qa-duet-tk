@@ -35,9 +35,16 @@ public struct HabitListView: View {
                 .onMove(perform: move)
             }
             .navigationTitle("습관")
-            #if os(iOS)
-            .toolbar { EditButton() }
-            #endif
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink("설정") { SettingsView() }
+                }
+                #if os(iOS)
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                }
+                #endif
+            }
             .onAppear {
                 renumberIfNeeded()
                 refreshWidget(habits)
