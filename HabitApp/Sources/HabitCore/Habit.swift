@@ -9,13 +9,17 @@ public final class Habit {
     public var sortIndex: Int = 0
     /// 예전 버전에서 만든 습관은 이 칸이 없으니 기본값 초록으로 열림
     public var colorName: String = "green"
+    /// 주 목표 횟수(1~7). 예전 습관은 매일(7)
+    public var weeklyGoal: Int = 7
 
-    public init(name: String, checkIns: [Date] = [], createdAt: Date = .now, sortIndex: Int = 0, colorName: String = "green") {
+    public init(name: String, checkIns: [Date] = [], createdAt: Date = .now, sortIndex: Int = 0,
+                colorName: String = "green", weeklyGoal: Int = 7) {
         self.name = name
         self.checkIns = checkIns
         self.createdAt = createdAt
         self.sortIndex = sortIndex
         self.colorName = colorName
+        self.weeklyGoal = weeklyGoal
     }
 }
 

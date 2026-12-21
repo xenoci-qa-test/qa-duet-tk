@@ -31,12 +31,23 @@ public struct HabitDetailView: View {
         )
     }
 
+    private var goal: Binding<Int> {
+        Binding(
+            get: { WeeklyGoal.clamp(habit.weeklyGoal) },
+            set: { newValue in
+                habit.weeklyGoal = WeeklyGoal.clamp(newValue)
+                try? context.save()
+            }
+        )
+    }
+
     public var body: some View {
         let days = WeekRate.recentDays(today: .now, calendar: calendar)
         let rate = WeekStart.rate(checkIns: habit.checkIns, createdAt: habit.createdAt, today: .now,
                                   weekStart: weekStart, calendar: calendar)
+        let doneWeek = WeeklyGoal.doneThisWeek(checkIns: habit.checkIns, today: .now, weekStart: weekStart, calendar: calendar)
         let tint = HabitColor.resolve(habit.colorName).color
-        VStack(spacing: 24) {
+        VStack(spacing: 20) {
             HStack(spacing: 8) {
                 ForEach(days, id: \.self) { day in
                     VStack(spacing: 4) {
@@ -48,8 +59,16 @@ public struct HabitDetailView: View {
                     }
                 }
             }
-            Text("이번 주(\(weekStart.label)부터) 달성률 \(Int((rate * 100).rounded()))%")
-                .font(.headline)
+            VStack(spacing: 6) {
+                Text(WeeklyGoal.label(done: doneWeek, goal: habit.weeklyGoal))
+                    .font(.headline)
+                ProgressView(value: WeeklyGoal.progress(done: doneWeek, goal: habit.weeklyGoal))
+                    .tint(tint)
+                    .frame(maxWidth: 240)
+                Text("이번 주(\(weekStart.label)부터) 달성률 \(Int((rate * 100).rounded()))%")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Text("연속 \(Streak.current(checkIns: habit.checkIns, today: .now, calendar: calendar))일")
                 .foregroundStyle(.secondary)
             Button(checkedToday ? "오늘 완료" : "오늘 체크") {
@@ -64,6 +83,8 @@ public struct HabitDetailView: View {
                 }
                 .buttonStyle(.bordered)
             }
+            Stepper("주 \(WeeklyGoal.clamp(habit.weeklyGoal))회 목표", value: goal, in: WeeklyGoal.range)
+                .frame(maxWidth: 260)
             Picker("색", selection: habitColor) {
                 ForEach(HabitColor.allCases) { c in
                     Text(c.label).tag(c)
