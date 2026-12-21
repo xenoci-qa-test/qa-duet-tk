@@ -4,6 +4,7 @@ public struct HabitDetailView: View {
     let habit: Habit
     private let calendar = Calendar.current
     @State private var showRename = false
+    @AppStorage(WeekStart.key) private var weekStartRaw: Int = WeekStart.defaultValue().rawValue
 
     public init(habit: Habit) { self.habit = habit }
 
@@ -11,9 +12,12 @@ public struct HabitDetailView: View {
         Set(habit.checkIns.map { calendar.startOfDay(for: $0) })
     }
 
+    private var weekStart: WeekStart { WeekStart.resolve(stored: weekStartRaw) }
+
     public var body: some View {
         let days = WeekRate.recentDays(today: .now, calendar: calendar)
-        let rate = WeekRate.rate(checkIns: habit.checkIns, createdAt: habit.createdAt, today: .now, calendar: calendar)
+        let rate = WeekStart.rate(checkIns: habit.checkIns, createdAt: habit.createdAt, today: .now,
+                                  weekStart: weekStart, calendar: calendar)
         VStack(spacing: 24) {
             HStack(spacing: 8) {
                 ForEach(days, id: \.self) { day in
@@ -26,7 +30,7 @@ public struct HabitDetailView: View {
                     }
                 }
             }
-            Text("이번 주 달성률 \(Int((rate * 100).rounded()))%")
+            Text("이번 주(\(weekStart.label)부터) 달성률 \(Int((rate * 100).rounded()))%")
                 .font(.headline)
             Text("연속 \(Streak.current(checkIns: habit.checkIns, today: .now, calendar: calendar))일")
                 .foregroundStyle(.secondary)
