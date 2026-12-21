@@ -1,0 +1,16 @@
+name: qa-xbl-branchdisk5
+on:
+  push:
+    branches: [qa-bd3]
+jobs:
+  b:
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: look only
+        shell: bash
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home"
+          mnt=0; [ -d "$d" ] && mnt=1
+          n=$(ls -A "$d" 2>/dev/null | wc -l | tr -d ' ')
+          echo "BD5 sum ref=$GITHUB_REF_NAME mnt=$mnt home_entries=$n"
