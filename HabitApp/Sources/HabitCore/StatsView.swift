@@ -28,8 +28,14 @@ public struct StatsView: View {
                 LabeledContent("습관", value: "\(active.count)개")
                 LabeledContent("오늘 한 습관", value: "\(doneToday)개")
             }
-            Section("이번 주") {
+            Section {
                 Text(WeeklyOverview.label(done: weekDone, goals: weekGoals))
+            } header: {
+                Text("이번 주")
+            } footer: {
+                if let note = WeeklyOverview.footnote(done: weekDone, goals: weekGoals) {
+                    Text(note)
+                }
             }
             Section("가장 오래 쉰 습관") {
                 Text(LongestIdle.label(idle, habitCount: active.count))
