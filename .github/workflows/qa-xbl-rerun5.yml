@@ -1,18 +1,25 @@
 name: qa-xbl-rerun5
-on:
-  workflow_dispatch:
+on: workflow_dispatch
+permissions:
+  actions: write
+  contents: read
 jobs:
-  t:
+  r:
     runs-on: xenobox-macos-latest
     steps:
-      - shell: bash
+      - name: rerun failed jobs of fail2 run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set +e +o pipefail
-          a=$GITHUB_RUN_ATTEMPT; d=$HOME/.xenoci-disk/home
-          m=$(mount | grep -c xenoci-disk)
-          seen=$(ls -a $d 2>/dev/null | grep -c "^.qa-rr-$GITHUB_RUN_ID-")
-          [ "$m" -ge 1 ] && touch "$d/.qa-rr-$GITHUB_RUN_ID-$a"
-          if [ "$a" -ge 2 ]; then rm -f $d/.qa-rr-* ; fi
-          left=$(ls -a $d 2>/dev/null | grep -c '^.qa-rr-')
-          echo "RR5 sum attempt=$a mnt=$m seen_prev=$seen left=$left runner=$RUNNER_NAME"
-          [ "$a" -ge 2 ] || exit 1
+          set +e
+          gh run rerun 50789766237 --failed -R "$GITHUB_REPOSITORY"
+          rc=$?
+          att=""; concl=""
+          for i in $(seq 1 18); do
+            sleep 10
+            att=$(gh run view 50789766237 -R "$GITHUB_REPOSITORY" --json attempt -q .attempt)
+            concl=$(gh run view 50789766237 -R "$GITHUB_REPOSITORY" --json conclusion -q .conclusion)
+            [ -n "$concl" ] && break
+          done
+          echo "RR5 sum rc=$rc attempt=$att conclusion=${concl:-none}"
