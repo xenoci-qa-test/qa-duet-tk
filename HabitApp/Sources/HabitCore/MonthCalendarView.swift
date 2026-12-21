@@ -84,6 +84,7 @@ public struct MonthCalendarView: View {
         guard updated != habit.checkIns else { return }
         habit.checkIns = updated
         try? context.save()
-        WidgetRefresh.run(habits: allHabits, storedWeekStart: weekStartRaw)
+        // 보관한 습관은 위젯에 안 보이게
+        WidgetRefresh.run(habits: HabitArchive.active(allHabits), storedWeekStart: weekStartRaw)
     }
 }
