@@ -1,0 +1,52 @@
+name: qa-xbl-skipcheck1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  fix:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [macro, plugin]
+        way: [flag, setting]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build with the check turned off
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+          WAY: ${{ matrix.way }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Demo"
+          mkdir -p "$p/Sources/Demo"
+          cd "$p" || exit 1
+          args=()
+          if [ "$KIND" = macro ]; then
+            dep='.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.5.0")'
+            target='.target(name: "Demo", dependencies: [.product(name: "CasePaths", package: "swift-case-paths")])'
+            printf 'import CasePaths\n\n@CasePathable\npublic enum Route { case home, detail(Int) }\n' > Sources/Demo/Demo.swift
+            flag=-skipMacroValidation
+            key=IDESkipMacroFingerprintValidation
+          else
+            dep='.package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", from: "0.57.0")'
+            target='.target(name: "Demo", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")])'
+            echo 'public let answer = 42' > Sources/Demo/Demo.swift
+            flag=-skipPackagePluginValidation
+            key=IDESkipPackagePluginFingerprintValidatation
+          fi
+          printf '// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: "Demo", platforms: [.iOS(.v17), .macOS(.v14)], products: [.library(name: "Demo", targets: ["Demo"])], dependencies: [%s], targets: [%s])\n' "$dep" "$target" > Package.swift
+          echo "SK1 sum kind=$KIND way=$WAY before=$(defaults read com.apple.dt.Xcode "$key" 2>/dev/null || echo unset)"
+          if [ "$WAY" = flag ]; then
+            args+=("$flag")
+          else
+            defaults write com.apple.dt.Xcode "$key" -bool YES
+          fi
+          log="$RUNNER_TEMP/build.log"
+          t0=$SECONDS
+          xcodebuild -scheme Demo -destination 'generic/platform=iOS' "${args[@]}" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          e=$(grep -m1 -E 'error:|Validate plug-in' "$log" | cut -c1-200)
+          echo "SK1 sum kind=$KIND way=$WAY rc=$rc secs=$((SECONDS - t0)) seen=${e:-none}"
+          exit "$rc"
