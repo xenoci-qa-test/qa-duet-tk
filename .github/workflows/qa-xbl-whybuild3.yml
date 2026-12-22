@@ -1,0 +1,57 @@
+name: qa-xbl-whybuild3
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: build three ways
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          w="$HOME/.xenoci-disk/home/qa-wb3"
+          t="$RUNNER_TEMP"
+          mkdir -p "$w"
+          if [ ! -d "$w/native/.git" ]; then
+            git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$w/native"
+            cp -Rp "$w/native" "$w/plain"
+            cp -Rp "$w/native" "$w/ignore"
+          fi
+          one() {
+            name=$1; dir=$2; shift 2
+            cd "$w/$dir" || return
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s); "$@" > "$t/$name.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+            new=$(find -L .build -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            [ "$rc" = "0" ] || tail -3 "$t/$name.log" >&2
+            echo "$name:rc=$rc,s=$bt,rebuilt=$new"
+          }
+          b="swift build --product SwiftParser"
+          r1=$(one native native $b --build-system native)
+          r2=$(one plain plain $b)
+          r3=$(one plain_again plain $b)
+          r4=$(one plain_newenv plain env GITHUB_RUN_ID=1 GITHUB_RUN_NUMBER=1 GITHUB_ENV=/tmp/e GITHUB_PATH=/tmp/p GITHUB_OUTPUT=/tmp/o RUNNER_NAME=x RUNNER_TRACKING_ID=x $b)
+          for dom in com.apple.dt.XCBuild org.swift.swift-build; do
+            defaults write "$dom" IgnoreFileSystemDeviceInodeChanges -bool YES
+          done
+          r5=$(one ignore ignore $b)
+          echo "WD sum n=$N | $r1 | $r2 | $r3 | $r4 | $r5 | dev=$(stat -f %d "$w") mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-whybuild3.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
