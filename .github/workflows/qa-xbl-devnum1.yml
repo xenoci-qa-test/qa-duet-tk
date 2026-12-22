@@ -1,0 +1,47 @@
+name: qa-xbl-devnum1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  dev:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: change only the disk number
+        shell: bash
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; m="$t/qam"; m2="$t/qam2"
+          mkdir -p "$m" "$m2"
+          hdiutil create -quiet -size 6g -fs HFS+ -volname qamain -type SPARSE "$t/main"
+          hdiutil create -quiet -size 20m -fs HFS+ -volname qadummy -type SPARSE "$t/dummy"
+          up() { hdiutil attach -quiet -nobrowse -mountpoint "$m" "$t/main.sparseimage" || echo "attach failed" >&2; }
+          down() { cd "$t"; sleep 2; hdiutil detach -quiet "$m" || hdiutil detach -quiet -force "$m"; }
+          one() {
+            name=$1; sp=$2; shift 2
+            cd "$m/syn" || return
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s); swift build --product SwiftParser --scratch-path "$m/$sp" "$@" > "$t/$name.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+            new=$(find "$m/$sp" -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            [ "$rc" = "0" ] || grep -m 4 -E 'error|fatal' "$t/$name.log" >&2
+            echo "$name:dev=$(stat -f %d "$m/syn"),rc=$rc,s=$bt,rebuilt=$new"
+          }
+          up
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$m/syn"
+          r1=$(one cold b1)
+          n1=$(one native_cold b2 --build-system native)
+          down; up
+          r2=$(one remount b1)
+          down
+          hdiutil attach -quiet -nobrowse -mountpoint "$m2" "$t/dummy.sparseimage"
+          up
+          r3=$(one newdev b1)
+          n2=$(one native_newdev b2 --build-system native)
+          defaults write -g IgnoreFileSystemDeviceInodeChanges -bool YES
+          r4=$(one set_on b1)
+          down
+          hdiutil detach -quiet "$m2"
+          up
+          r5=$(one set_newdev b1)
+          echo "DN1 sum | $r1 | $r2 | $r3 | $r4 | $r5"
+          echo "DN2 sum | $n1 | $n2 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
