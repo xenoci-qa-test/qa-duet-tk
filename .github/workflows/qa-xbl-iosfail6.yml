@@ -1,0 +1,43 @@
+name: qa-xbl-iosfail6
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [crash, hang, linker, nocommand]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: fail on purpose
+        shell: bash
+        timeout-minutes: 2
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -o pipefail
+          echo "IK sum kind=$KIND"
+          case "$KIND" in
+            crash|hang)
+              if [ "$KIND" = "crash" ]; then
+                body='let a: [Int] = []; XCTAssertEqual(a[3], 1)'
+              else
+                body='print("hang starts"); Thread.sleep(forTimeInterval: 600)'
+              fi
+              d=$(find HabitApp/Tests -type d -mindepth 1 -maxdepth 1 | head -1)
+              printf 'import XCTest\n\nfinal class QAStopTests: XCTestCase {\n    func testStopOnPurpose() {\n        %s\n    }\n}\n' "$body" > "$d/QAStopTests.swift"
+              cat "$d/QAStopTests.swift"
+              cd HabitApp
+              xcodebuild -scheme HabitCore -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -only-testing:HabitCoreTests/QAStopTests test ;;
+            linker)
+              y=$(find HabitApp -name project.yml | head -1)
+              if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+              f=HabitApp/Xcode/App/HabitTrackerApp.swift
+              printf '\n@_silgen_name("qa_missing_symbol") func qaMissing()\npublic func qaCallMissing() { qaMissing() }\n' >> "$f"
+              xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build ;;
+            nocommand)
+              qa-tool-not-installed --version ;;
+          esac
