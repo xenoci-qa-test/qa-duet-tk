@@ -1,0 +1,51 @@
+name: qa-xbl-iosfail4
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [fastlane, xcpretty, swiftlint, nodevice]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: fail on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_OPT_OUT_USAGE: "1"
+          LC_ALL: en_US.UTF-8
+        run: |
+          set -o pipefail
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+          f=HabitApp/Xcode/App/HabitTrackerApp.swift
+          x=(xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker CODE_SIGNING_ALLOWED=NO)
+          case "$KIND" in
+            fastlane|xcpretty) printf '\nlet qaBrokenOnPurpose: Int = "text"\n' >> "$f" ;;
+            swiftlint) printf '\nlet qaLintOnPurpose = (1 as Any) as! Int\n' >> "$f" ;;
+          esac
+          echo "II sum kind=$KIND expected=$f:$(wc -l < "$f" | tr -d ' ')"
+          case "$KIND" in
+            fastlane)
+              mkdir -p fastlane
+              printf '%s\n' 'lane :qa do' '  build_app(' \
+                '    project: "HabitApp/Xcode/HabitTracker.xcodeproj",' \
+                '    scheme: "HabitTracker",' \
+                '    destination: "generic/platform=iOS",' \
+                '    skip_codesigning: true,' \
+                '    skip_package_ipa: true' \
+                '  )' 'end' > fastlane/Fastfile
+              fastlane qa ;;
+            xcpretty)
+              "${x[@]}" -destination 'generic/platform=iOS Simulator' build | xcpretty ;;
+            swiftlint)
+              printf 'only_rules:\n  - force_cast\n' > "$RUNNER_TEMP/lint.yml"
+              swiftlint lint --strict --config "$RUNNER_TEMP/lint.yml" "$f" ;;
+            nodevice)
+              "${x[@]}" -destination 'platform=iOS Simulator,name=iPhone 99' -destination-timeout 5 build ;;
+          esac
