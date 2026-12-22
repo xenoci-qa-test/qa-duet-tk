@@ -1,0 +1,40 @@
+name: qa-xbl-outside1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  out:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: find build files kept outside the build folder
+        shell: bash
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$t/qo"; mkdir -p "$w/aside"
+          c=$(getconf DARWIN_USER_CACHE_DIR); tmp=$(getconf DARWIN_USER_TEMP_DIR)
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$w/syn"
+          one() {
+            name=$1; shift
+            cd "$w/syn" || return
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s); "$@" swift build --product SwiftParser --scratch-path "$w/b" > "$t/$name.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+            new=$(find "$w/b" -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            [ "$rc" = "0" ] || grep -m 3 -E 'error|fatal' "$t/$name.log" >&2
+            echo "$name:rc=$rc,s=$bt,rebuilt=$new"
+          }
+          aside() { for p in "$@"; do [ -e "$p" ] && mv "$p" "$w/aside/$RANDOM-$(basename "$p")"; done; }
+          touch "$t/first"; sleep 2
+          r1=$(one cold env)
+          echo "NEW files outside the build folder, by folder:"
+          find "$HOME" "$c" "$tmp" -path "$w" -prune -o -path "$HOME/actions-runner" -prune -o -type f -newer "$t/first" -print 2>/dev/null \
+            | sed -e "s|^$HOME|HOME|" -e "s|^$c|CACHE/|" -e "s|^$tmp|TEMP/|" | cut -d/ -f1-6 | sort | uniq -c | sort -rn | head -14
+          r2=$(one again env)
+          aside "$c"clang "$c"org.llvm.clang* "$c"swift* "$c"org.swift*
+          r3=$(one no_cachedir env)
+          aside "$HOME"/Library/Caches/org.swift* "$HOME"/Library/org.swift* "$HOME"/.swiftpm "$HOME"/.cache/clang
+          r4=$(one no_swiftpm env)
+          aside "$HOME"/Library/Developer/Xcode/DerivedData/*
+          r5=$(one no_dd env)
+          r6=$(one clean_env env -i "PATH=$PATH" "HOME=$HOME" "USER=$USER")
+          echo "OUT sum | $r1 | $r2 | $r3 | $r4 | $r5 | $r6 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
