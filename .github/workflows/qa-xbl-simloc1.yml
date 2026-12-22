@@ -1,0 +1,38 @@
+name: qa-xbl-simloc1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  loc:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: compare simulator regions
+        shell: bash
+        run: |
+          set +e +o pipefail
+          one() { tr -d '\n "' | tr -s ' '; }
+          echo "SL1 sum host locale=$(defaults read -g AppleLocale 2>&1 | one) langs=$(defaults read -g AppleLanguages 2>&1 | one)"
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/dev.json"
+          jq -r '.devices | to_entries[] | .key as $r | .value[] | [($r | sub(".*SimRuntime."; "")), .udid, .name] | @tsv' "$RUNNER_TEMP/dev.json" > "$RUNNER_TEMP/dev.tsv"
+          echo "SL1 sum devices=$(wc -l < "$RUNNER_TEMP/dev.tsv" | tr -d ' ')"
+          while IFS=$'\t' read -r rt id name; do
+            p="$HOME/Library/Developer/CoreSimulator/Devices/$id/data/Library/Preferences/.GlobalPreferences.plist"
+            if [ -f "$p" ]; then v=$(plutil -extract AppleLocale raw "$p" 2>/dev/null || echo nokey); else v=nofile; fi
+            printf '%s %s\n' "$rt" "$v"
+          done < "$RUNNER_TEMP/dev.tsv" | sort | uniq -c | while read -r n rest; do echo "SL1 sum saved $rest count=$n"; done
+          probe() {
+            xcrun simctl bootstatus "$2" -b > /dev/null 2>&1
+            echo "SL1 sum $1 locale=$(xcrun simctl spawn "$2" defaults read -g AppleLocale 2>&1 | one) langs=$(xcrun simctl spawn "$2" defaults read -g AppleLanguages 2>&1 | one)"
+            xcrun simctl shutdown "$2"
+          }
+          old=$(awk -F'\t' '$1 == "iOS-27-2" && $3 == "iPhone 17" { print $2; exit }' "$RUNNER_TEMP/dev.tsv")
+          probe existing "$old"
+          new=$(xcrun simctl create QA-New "iPhone 17" com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          probe created "$new"
+          xcrun simctl delete "$new"
+          true
