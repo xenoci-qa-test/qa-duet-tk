@@ -1,0 +1,79 @@
+name: qa-xbl-watchkeep2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  keep:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: keep the whole watchOS export folder on the saved disk
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e +o pipefail
+          d="$HOME/.xenoci-disk/home/qa-watch"
+          mkdir -p "$d"
+          f=$(find "$d" -maxdepth 1 -name '*.exportedBundle' | head -1)
+          echo "WK2 sum n=$N kept_file=${f:+yes}"
+          log="$RUNNER_TEMP/plat.log"
+          t0=$SECONDS
+          if [ -z "$f" ]; then
+            xcodebuild -downloadPlatform watchOS -exportPath "$d" > "$log" 2>&1
+            echo "WK2 sum n=$N download rc=$? secs=$((SECONDS - t0)) mb=$(du -sm "$d" | cut -f1) files=$(find "$d" -type f | wc -l | tr -d ' ')"
+            exit 0
+          fi
+          xcodebuild -importPlatform "$f" > "$log" 2>&1
+          echo "WK2 sum n=$N import rc=$? secs=$((SECONDS - t0)) last=$(tr '\r' '\n' < "$log" | grep -v '^ *$' | tail -1 | cut -c1-160)"
+          echo "WK2 sum n=$N images=$(xcrun simctl runtime list -j 2>/dev/null | jq -c '[.[] | select((.runtimeIdentifier // "") | contains("watchOS")) | .state]')"
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("watchOS")) | .value[].udid] | first // empty')
+          echo "WK2 sum n=$N device=${id:+yes}"
+          p="$RUNNER_TEMP/Tiny"
+          mkdir -p "$p/Sources/Tiny" "$p/Tests/TinyTests"
+          cd "$p" || exit 1
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Tiny",
+              platforms: [.watchOS(.v10)],
+              products: [.library(name: "Tiny", targets: ["Tiny"])],
+              targets: [.target(name: "Tiny"), .testTarget(name: "TinyTests", dependencies: ["Tiny"])]
+          )
+          EOF
+          echo 'public let answer = 42' > Sources/Tiny/Tiny.swift
+          cat > Tests/TinyTests/TinyTests.swift <<'EOF'
+          import XCTest
+          import Tiny
+
+          final class TinyTests: XCTestCase {
+              func testAnswer() { XCTAssertEqual(answer, 42) }
+          }
+          EOF
+          t0=$SECONDS
+          xcodebuild -scheme Tiny -destination "platform=watchOS Simulator,id=$id" -destination-timeout 20 -resultBundlePath "$RUNNER_TEMP/t.xcresult" CODE_SIGNING_ALLOWED=NO test > "$log" 2>&1
+          rc=$?
+          counts=$(xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/t.xcresult" 2>/dev/null | jq -r '"passed=\(.passedTests) failed=\(.failedTests)"')
+          e=$(grep -m1 'error:' "$log" | cut -c1-200)
+          echo "WK2 sum n=$N watchtest rc=$rc secs=$((SECONDS - t0)) ${counts:-counts=none} err=${e:-none}"
+          find "$d" -mindepth 1 -delete
+          echo "WK2 sum n=$N cleaned left=$(find "$d" -type f | wc -l | tr -d ' ')"
+          true
+  again:
+    needs: keep
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-watchkeep2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
