@@ -1,0 +1,62 @@
+name: qa-xbl-watchdev2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: install the watchOS simulator the normal way, then boot and test
+        shell: bash
+        run: |
+          set +e +o pipefail
+          log="$RUNNER_TEMP/plat.log"
+          t0=$SECONDS
+          xcodebuild -downloadPlatform watchOS > "$log" 2>&1
+          echo "WE2 sum download rc=$? secs=$((SECONDS - t0))"
+          state() {
+            echo "WE2 sum $1 images=$(xcrun simctl runtime list -j 2>/dev/null | jq -c '[.[] | select((.runtimeIdentifier // "") | contains("watchOS")) | {state, version, build, kind, unusableError, mounted: (.mountPath != null)}]')"
+            echo "WE2 sum $1 runtimes=$(xcrun simctl list runtimes -j | jq -c '[.runtimes[] | select(.platform == "watchOS") | {isAvailable, availabilityError, bundle: (.bundlePath != null)}]')"
+          }
+          state installed
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("watchOS")) | .value[].udid] | first // empty')
+          echo "WE2 sum device=${id:+yes}"
+          p="$RUNNER_TEMP/Tiny"
+          mkdir -p "$p/Sources/Tiny" "$p/Tests/TinyTests"
+          cd "$p" || exit 1
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Tiny",
+              platforms: [.watchOS(.v10)],
+              products: [.library(name: "Tiny", targets: ["Tiny"])],
+              targets: [.target(name: "Tiny"), .testTarget(name: "TinyTests", dependencies: ["Tiny"])]
+          )
+          EOF
+          echo 'public let answer = 42' > Sources/Tiny/Tiny.swift
+          cat > Tests/TinyTests/TinyTests.swift <<'EOF'
+          import XCTest
+          import Tiny
+
+          final class TinyTests: XCTestCase {
+              func testAnswer() { XCTAssertEqual(answer, 42) }
+          }
+          EOF
+          try() {
+            t0=$SECONDS
+            res="$RUNNER_TEMP/$1.xcresult"
+            xcodebuild -scheme Tiny -destination "platform=watchOS Simulator,id=$id" -destination-timeout 20 -resultBundlePath "$res" CODE_SIGNING_ALLOWED=NO test > "$log" 2>&1
+            rc=$?
+            counts=$(xcrun xcresulttool get test-results summary --path "$res" 2>/dev/null | jq -r '"passed=\(.passedTests) failed=\(.failedTests)"')
+            echo "WE2 sum test=$1 rc=$rc secs=$((SECONDS - t0)) ${counts:-counts=none}"
+            grep -iE 'error:|not available' "$log" | sed 's/.*IDELaunchReport: [^ ]* //' | sort -u | head -3 | cut -c1-700 | sed "s/^/WE2 sum test=$1 msg: /"
+          }
+          try before_boot
+          t0=$SECONDS
+          perl -e 'alarm 120; exec @ARGV' xcrun simctl bootstatus "$id" -b > "$RUNNER_TEMP/boot.log" 2>&1
+          echo "WE2 sum boot rc=$? secs=$((SECONDS - t0)) last=$(grep -v '^ *$' "$RUNNER_TEMP/boot.log" | tail -2 | tr '\n' ' ' | cut -c1-500)"
+          state booted
+          try after_boot
+          true
