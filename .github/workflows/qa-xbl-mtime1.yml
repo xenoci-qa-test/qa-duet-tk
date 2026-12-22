@@ -1,0 +1,41 @@
+name: qa-xbl-mtime1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: build plain and fixed
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          one() {
+            cd "$RUNNER_TEMP/$1" || return
+            s=$(date +%s); swift build --product SwiftParser > "$RUNNER_TEMP/$1.log" 2>&1; rc=$?
+            echo "$1 rc=$rc secs=$(( $(date +%s) - s )) lines=$(wc -l < "$RUNNER_TEMP/$1.log" | tr -d ' ')"
+          }
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$RUNNER_TEMP/plain"
+          cp -R "$RUNNER_TEMP/plain" "$RUNNER_TEMP/fixed"
+          find "$RUNNER_TEMP/fixed" -exec touch -h -t 202601010000 {} +
+          p=$(one plain); f=$(one fixed)
+          tail -2 "$RUNNER_TEMP/fixed.log"
+          echo "MT sum n=$N | $p | $f | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-mtime1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
