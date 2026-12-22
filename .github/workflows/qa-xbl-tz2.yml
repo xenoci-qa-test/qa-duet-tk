@@ -1,0 +1,53 @@
+name: qa-xbl-tz2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  tz:
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [none, runnerenv, system]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: try time zone fixes
+        shell: bash
+        env:
+          FIX: ${{ matrix.fix }}
+        run: |
+          set +e +o pipefail
+          args=()
+          if [ "$FIX" = "runnerenv" ]; then
+            export TEST_RUNNER_TZ=UTC
+            args=(-testLanguage en -testRegion US)
+          fi
+          if [ "$FIX" = "system" ]; then
+            sudo -n ln -sfn /var/db/timezone/zoneinfo/UTC /etc/localtime
+            echo "TZ2 sum fix=$FIX sudo rc=$?"
+          fi
+          echo "TZ2 sum fix=$FIX shell nodate=$(env -u TZ date +%Z%z) link=$(readlink /etc/localtime)"
+          d=$(find HabitApp/Tests -type d -mindepth 1 -maxdepth 1 | head -1)
+          cat > "$d/QATimeZoneTests.swift" <<'EOF'
+          import XCTest
+
+          final class QATimeZoneTests: XCTestCase {
+              func testPrintZone() {
+                  let z = TimeZone.current
+                  let l = Locale.current
+                  let f = DateFormatter()
+                  f.dateStyle = .short
+                  f.timeStyle = .short
+                  let when = f.string(from: Date(timeIntervalSince1970: 0))
+                  let money = NumberFormatter.localizedString(from: 1234.5, number: .currency)
+                  print("QATZ id=\(z.identifier) offset=\(z.secondsFromGMT()) locale=\(l.identifier) epoch=[\(when)] money=[\(money)] firstWeekday=\(Calendar.current.firstWeekday)")
+              }
+          }
+          EOF
+          cd HabitApp || exit 1
+          xcodebuild -scheme HabitCore -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO "${args[@]}" -only-testing:HabitCoreTests/QATimeZoneTests test > "$RUNNER_TEMP/mac.log" 2>&1
+          echo "TZ2 sum fix=$FIX mac rc=$? $(grep -m1 -o 'QATZ.*' "$RUNNER_TEMP/mac.log")"
+          xcodebuild -scheme HabitCore -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' CODE_SIGNING_ALLOWED=NO "${args[@]}" -only-testing:HabitCoreTests/QATimeZoneTests test > "$RUNNER_TEMP/sim.log" 2>&1
+          echo "TZ2 sum fix=$FIX sim rc=$? $(grep -m1 -o 'QATZ.*' "$RUNNER_TEMP/sim.log")"
+          true
