@@ -1,0 +1,45 @@
+name: qa-xbl-limit1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  hang:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [plain, ignore, holder]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    steps:
+      - name: run past the 2 minute limit
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set +e +o pipefail
+          echo "LM sum kind=$KIND start=$(date -u +%H:%M:%S)"
+          case "$KIND" in
+            ignore)
+              trap '' INT TERM
+              ;;
+            holder)
+              cat > "$RUNNER_TEMP/holder.py" <<'EOF'
+          import os, signal, time
+          os.setsid()
+          signal.signal(signal.SIGINT, signal.SIG_IGN)
+          signal.signal(signal.SIGTERM, signal.SIG_IGN)
+          time.sleep(600)
+          EOF
+              RUNNER_TRACKING_ID= python3 "$RUNNER_TEMP/holder.py" &
+              ;;
+          esac
+          for i in $(seq 1 60); do
+            echo "LM sum kind=$KIND alive=$((i * 5)) at=$(date -u +%H:%M:%S)"
+            sleep 5
+          done
+      - name: after the limit
+        if: always()
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: echo "LM sum kind=$KIND after=$(date -u +%H:%M:%S) left=$(pgrep -f holder.py | wc -l | tr -d ' ')"
