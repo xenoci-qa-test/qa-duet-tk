@@ -1,0 +1,40 @@
+name: qa-xbl-bigsyntax1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: clone and build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          d="$RUNNER_TEMP/syn"
+          s=$(date +%s); git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$d"; c=$?
+          ct=$(( $(date +%s) - s ))
+          cd "$d" || exit 1
+          s=$(date +%s); swift build --product SwiftParser > "$RUNNER_TEMP/b.log" 2>&1; rc=$?
+          bt=$(( $(date +%s) - s ))
+          l=0; [ -L .build ] && l=1
+          mb=$(du -smL .build 2>/dev/null | cut -f1)
+          [ "$rc" = "0" ] || tail -5 "$RUNNER_TEMP/b.log"
+          echo "BSY sum n=$N clone=$c clone_s=$ct rc=$rc build_s=$bt link=$l build_mb=$mb mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-bigsyntax1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
