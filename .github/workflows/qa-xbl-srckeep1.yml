@@ -1,0 +1,43 @@
+name: qa-xbl-srckeep1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: build from kept source
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          d="$HOME/.xenoci-disk/home/qa-src/syn"
+          kept=1
+          if [ ! -d "$d/.git" ]; then
+            kept=0
+            mkdir -p "$(dirname "$d")"
+            git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$d"
+          fi
+          cd "$d" || exit 1
+          s=$(date +%s); swift build --product SwiftParser > "$RUNNER_TEMP/1.log" 2>&1; r1=$?; t1=$(( $(date +%s) - s ))
+          s=$(date +%s); swift build --product SwiftParser > "$RUNNER_TEMP/2.log" 2>&1; r2=$?; t2=$(( $(date +%s) - s ))
+          s=$(date +%s); cat $(find Sources -name '*.swift') > /dev/null; t3=$(( $(date +%s) - s ))
+          tail -1 "$RUNNER_TEMP/1.log"
+          echo "SK sum n=$N kept=$kept rc=$r1/$r2 first=$t1 again=$t2 read_src=$t3 mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-srckeep1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
