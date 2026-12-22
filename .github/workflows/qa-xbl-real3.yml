@@ -1,0 +1,63 @@
+name: qa-xbl-real3
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: swiftlang/swift-syntax
+          path: syn
+      - name: customer checkout, fixed times, plain clone
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$HOME/.xenoci-disk/home/qa-r3"
+          mkdir -p "$w"
+          ws="$GITHUB_WORKSPACE/syn"
+          git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$t/plain"
+          cp -R "$t/plain" "$t/fixed"
+          find "$t/fixed" -exec touch -h -t 202601010000 {} +
+          list() { (cd "$ws" && find Sources -name '*.swift' -exec stat -f "$1" {} + | sort | md5 -q | cut -c1-8); }
+          ino=$(list '%i %N'); mt=$(list '%m %N')
+          same="ino=none,mtime=none"
+          if [ -f "$w/ws.txt" ]; then
+            read -r oi om < "$w/ws.txt"
+            same="ino=$([ "$oi" = "$ino" ] && echo same || echo changed),mtime=$([ "$om" = "$mt" ] && echo same || echo changed)"
+          fi
+          echo "$ino $mt" > "$w/ws.txt"
+          one() {
+            name=$1; cd "$2" || return
+            touch "$t/stamp"; sleep 2
+            swift build --product SwiftParser > "$t/$name.log" 2>&1; rc=$?
+            sec=$(sed -n 's/.*Build complete! (\([0-9.]*\).*/\1/p' "$t/$name.log" | tail -1)
+            new=$(find -L .build -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            mods=$(find -L .build -name '*.swiftmodule' -newer "$t/stamp" | wc -l | tr -d ' ')
+            echo "$name:rc=$rc,build=$sec,obj=$new,mods=$mods"
+          }
+          r1=$(one checkout "$ws")
+          r2=$(one fixed "$t/fixed")
+          r3=$(one plain "$t/plain")
+          echo "REAL ws=$(cd "$ws" && pwd -P) build=$(cd "$ws/.build" && pwd -P)"
+          echo "R3 sum n=$N head=$(git -C "$ws" rev-parse --short HEAD) ws:$same | $r1 | $r2 | $r3 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n != '3'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start next run
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-real3.yml -R "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
