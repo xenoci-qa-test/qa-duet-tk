@@ -1,0 +1,43 @@
+name: qa-xbl-newdisk2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: build on a brand new disk
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e +o pipefail
+          m="$HOME/.xenoci-disk/home/.qa-nd2"
+          prev=$(cat "$m" 2>/dev/null || echo none)
+          log="$RUNNER_TEMP/build.log"
+          cd HabitApp || exit 1
+          t0=$SECONDS
+          xcodebuild -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "ND2 sum n=$N prev=$prev rc=$rc secs=$((SECONDS - t0)) compiled=$(grep -c '^SwiftCompile' "$log")"
+          echo "run$N" > "$m"
+          exit "$rc"
+  again:
+    needs: build
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-newdisk2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
