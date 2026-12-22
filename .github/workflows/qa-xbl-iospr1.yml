@@ -1,0 +1,61 @@
+name: qa-xbl-iospr1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  app:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: iOS app build, unchanged then changed
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$t/gen.log" 2>&1); fi
+          proj=$(find "$PWD/HabitApp" -name '*.xcodeproj' -maxdepth 4 | head -1)
+          [ -n "$proj" ] || { echo "no Xcode project found"; exit 1; }
+          scheme=$(xcodebuild -list -json -project "$proj" 2>/dev/null | jq -r '.project.schemes[0]')
+          echo "PROJECT ${proj#"$PWD/"} scheme=$scheme"
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          one() {
+            name=$1; out=$2; shift 2
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s)
+            xcodebuild -project "$proj" -scheme "$scheme" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO "$@" build > "$t/$name.log" 2>&1; rc=$?
+            wall=$(( $(date +%s) - s ))
+            new=$(find -L "$out" -name '*.o' -newer "$t/stamp" 2>/dev/null | wc -l | tr -d ' ')
+            all=$(find -L "$out" -name '*.o' 2>/dev/null | wc -l | tr -d ' ')
+            [ "$rc" = "0" ] || grep -m 3 'error:' "$t/$name.log" >&2
+            echo "$name:rc=$rc,s=$wall,obj=$new/$all"
+          }
+          before=$(find -L "$dd" -name '*.o' 2>/dev/null | wc -l | tr -d ' ')
+          r1=$(one same "$dd")
+          r2=none; r3=none
+          if [ "$N" = "2" ]; then
+            f=$(find "$(dirname "$proj")" -name '*App.swift' -not -path '*/Tests/*' | head -1)
+            printf '\nfunc qaAddedInPullRequest() -> Int { 42 }\n' >> "$f"
+            r2=$(one changed "$dd")
+            r3=$(one cold "$t/colddd" -derivedDataPath "$t/colddd")
+          fi
+          echo "REAL dd=$(cd "$dd" && pwd -P)"
+          echo "IP sum n=$N before=$before | $r1 | $r2 | $r3 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: app
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-iospr1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
