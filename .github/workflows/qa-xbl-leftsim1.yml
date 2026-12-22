@@ -1,0 +1,33 @@
+name: qa-xbl-leftsim1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sims:
+    strategy:
+      fail-fast: false
+      matrix:
+        end: [finish, limit]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    steps:
+      - name: leave two simulators running
+        shell: bash
+        env:
+          END: ${{ matrix.end }}
+        run: |
+          set +e +o pipefail
+          echo "LV sum end=$END start=$(date -u +%H:%M:%S) chip=$(sysctl -n machdep.cpu.brand_string)"
+          for name in "iPhone 17" "iPhone 18 Pro Max"; do
+            id=$(xcrun simctl list devices available -j | jq -r --arg n "$name" '[.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == $n) | .udid] | first // empty')
+            if [ -z "$id" ]; then echo "LV sum end=$END missing=$name"; exit 1; fi
+            s=$SECONDS
+            xcrun simctl boot "$id"
+            echo "LV sum end=$END boot=$name rc=$? secs=$((SECONDS - s))"
+          done
+          sleep 40
+          echo "LV sum end=$END booted=$(xcrun simctl list devices booted | grep -c Booted) procs=$(ps ax | wc -l | tr -d ' ')"
+          if [ "$END" = limit ]; then
+            for i in $(seq 1 60); do echo "LV sum end=$END alive=$((i * 5))"; sleep 5; done
+          fi
+          echo "LV sum end=$END done=$(date -u +%H:%M:%S)"
