@@ -1,0 +1,79 @@
+name: qa-xbl-iosfail8
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [plugin, profile, exportipa, duplicate]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: fail on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -o pipefail
+          echo "IM8 sum kind=$KIND"
+          p="$RUNNER_TEMP/Demo"
+          mkdir -p "$p/Sources/Demo"
+          cd "$p"
+          if [ "$KIND" = plugin ]; then
+            echo 'public let answer = 42' > Sources/Demo/Demo.swift
+            cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Demo",
+              platforms: [.iOS(.v17), .macOS(.v14)],
+              products: [.library(name: "Demo", targets: ["Demo"])],
+              dependencies: [.package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", from: "0.57.0")],
+              targets: [.target(name: "Demo", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")])]
+          )
+          EOF
+            xcodebuild -scheme Demo -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+            exit
+          fi
+          cat > Sources/Demo/DemoApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct DemoApp: App {
+              var body: some Scene { WindowGroup { Text("hi") } }
+          }
+          EOF
+          cat > project.yml <<'EOF'
+          name: Demo
+          options:
+            bundleIdPrefix: com.example.qa
+          targets:
+            Demo:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Sources/Demo]
+              scheme: {testTargets: []}
+              settings:
+                GENERATE_INFOPLIST_FILE: YES
+          EOF
+          case "$KIND" in
+            profile)
+              printf '      CODE_SIGN_STYLE: Manual\n      DEVELOPMENT_TEAM: ABCDE12345\n      CODE_SIGN_IDENTITY: Apple Distribution\n      PROVISIONING_PROFILE_SPECIFIER: QA Missing Profile\n' >> project.yml
+              xcodegen generate
+              xcodebuild -project Demo.xcodeproj -scheme Demo -destination 'generic/platform=iOS' build ;;
+            exportipa)
+              xcodegen generate
+              xcodebuild -project Demo.xcodeproj -scheme Demo -destination 'generic/platform=iOS' -archivePath "$p/Demo.xcarchive" CODE_SIGNING_ALLOWED=NO archive
+              plutil -create xml1 Export.plist
+              plutil -insert method -string app-store-connect Export.plist
+              xcodebuild -exportArchive -archivePath "$p/Demo.xcarchive" -exportPath "$p/out" -exportOptionsPlist Export.plist ;;
+            duplicate)
+              mkdir -p Sources/Demo/A Sources/Demo/B
+              echo '{"a":1}' > Sources/Demo/A/config.json
+              echo '{"b":2}' > Sources/Demo/B/config.json
+              xcodegen generate
+              xcodebuild -project Demo.xcodeproj -scheme Demo -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build ;;
+          esac
