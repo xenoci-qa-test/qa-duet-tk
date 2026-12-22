@@ -1,0 +1,117 @@
+name: qa-xbl-keepboot1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        prep: [none, preboot]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 14
+    steps:
+      - name: keep the simulator open between test runs
+        shell: bash
+        env:
+          DEV: iPhone 18 Pro Max
+          PREP: ${{ matrix.prep }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Tap"
+          mkdir -p "$p/App" "$p/UITests"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Tap
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            TARGETED_DEVICE_FAMILY: "1,2"
+          targets:
+            Tap:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              settings:
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Tap
+            TapUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [UITests]
+              dependencies:
+                - target: Tap
+          schemes:
+            Tap:
+              build:
+                targets:
+                  Tap: all
+                  TapUITests: [test]
+              test:
+                targets: [TapUITests]
+          EOF
+          cat > App/TapApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct TapApp: App {
+              @State private var count = 0
+              var body: some Scene {
+                  WindowGroup {
+                      VStack(spacing: 20) {
+                          Text("Count \(count)")
+                          Button("Add") { count += 1 }
+                      }
+                  }
+              }
+          }
+          EOF
+          cat > UITests/TapUITests.swift <<'EOF'
+          import XCTest
+
+          final class TapUITests: XCTestCase {
+              override func setUp() { continueAfterFailure = false }
+
+              private func tapOnce() {
+                  let app = XCUIApplication()
+                  app.launch()
+                  XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 5), "Add button not shown in 5 seconds")
+                  app.buttons["Add"].tap()
+                  XCTAssertTrue(app.staticTexts["Count 1"].waitForExistence(timeout: 5), "Count 1 not shown in 5 seconds")
+              }
+
+              func testTapA() { tapOnce() }
+              func testTapB() { tapOnce() }
+              func testTapC() { tapOnce() }
+          }
+          EOF
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild -project Tap.xcodeproj -scheme Tap -destination "platform=iOS Simulator,name=$DEV,OS=27.2" -derivedDataPath "$p/dd" CODE_SIGNING_ALLOWED=NO build-for-testing > "$log" 2>&1
+          rc=$?
+          echo "KB sum prep=$PREP | build rc=$rc secs=$((SECONDS - s)) chip=$(sysctl -n machdep.cpu.brand_string)"
+          if [ "$rc" != 0 ]; then grep -m5 'error:' "$log" | cut -c1-300; exit "$rc"; fi
+          id=$(xcrun simctl list devices available -j | jq -r --arg n "$DEV" '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == $n) | .udid' | head -1)
+          state() { xcrun simctl list devices -j | jq -r --arg i "$id" '.devices[][] | select(.udid == $i) | .state'; }
+          all=$SECONDS
+          if [ "$PREP" = preboot ]; then
+            s=$SECONDS
+            xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+            echo "KB sum prep=$PREP | preboot secs=$((SECONDS - s))"
+          fi
+          keep=0
+          for round in first second third; do
+            tlog="$RUNNER_TEMP/$round.log"
+            s=$SECONDS
+            xcodebuild -project Tap.xcodeproj -scheme Tap -destination "platform=iOS Simulator,name=$DEV,OS=27.2" -derivedDataPath "$p/dd" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test-without-building > "$tlog" 2>&1
+            rc=$?
+            if [ "$rc" != 0 ]; then keep=$rc; fi
+            echo "KB sum prep=$PREP | $round rc=$rc secs=$((SECONDS - s)) after=$(state) $(grep -E "^Test Case .*(passed|failed) \(" "$tlog" | sed -E 's/.* (test[A-Za-z]+)\].* (passed|failed) \(([0-9.]+) seconds\).*/\1=\2:\3s/' | tr '\n' ' ')"
+            grep -E 'error:' "$tlog" | sort -u | head -4 | cut -c1-300
+          done
+          echo "KB sum prep=$PREP | total=$((SECONDS - all))s"
+          exit "$keep"
