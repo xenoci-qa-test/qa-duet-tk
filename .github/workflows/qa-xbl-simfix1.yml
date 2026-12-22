@@ -1,0 +1,43 @@
+name: qa-xbl-simfix1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  runtimes:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d, e, f]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: list iOS runtimes
+        shell: bash
+        run: |
+          set +e +o pipefail
+          r=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS") | .version] | sort | join(",")')
+          n=$(xcrun simctl list devices available -j | jq '[.devices[] | length] | add')
+          echo "SF1 sum runtimes ios=$r devices=$n mem=$(($(sysctl -n hw.memsize) / 1073741824))GB chip=$(sysctl -n machdep.cpu.brand_string)"
+  fix:
+    needs: runtimes
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: change the saved region before boot
+        shell: bash
+        run: |
+          set +e +o pipefail
+          one() { tr -d '\n "' | tr -s ' '; }
+          t0=$SECONDS
+          ok=0; bad=0
+          for p in "$HOME"/Library/Developer/CoreSimulator/Devices/*/data/Library/Preferences/.GlobalPreferences.plist; do
+            [ -f "$p" ] || continue
+            if plutil -replace AppleLocale -string en_US "$p" && plutil -replace AppleLanguages -json '["en-US"]' "$p"; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+          done
+          echo "SF1 sum patched ok=$ok bad=$bad secs=$((SECONDS - t0))"
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid][0]')
+          t0=$SECONDS
+          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+          echo "SF1 sum boot secs=$((SECONDS - t0)) locale=$(xcrun simctl spawn "$id" defaults read -g AppleLocale 2>&1 | one) langs=$(xcrun simctl spawn "$id" defaults read -g AppleLanguages 2>&1 | one)"
+          xcrun simctl shutdown "$id"
+          true
