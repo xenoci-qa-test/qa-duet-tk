@@ -1,0 +1,75 @@
+name: qa-xbl-snapshot1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  shot:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d, e, f]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: draw the same views and compare their pixels
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Snap"
+          mkdir -p "$p/Sources/Snap" "$p/Tests/SnapTests"
+          cd "$p" || exit 1
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Snap",
+              platforms: [.iOS(.v17)],
+              products: [.library(name: "Snap", targets: ["Snap"])],
+              targets: [.target(name: "Snap"), .testTarget(name: "SnapTests", dependencies: ["Snap"])]
+          )
+          EOF
+          echo 'public let answer = 42' > Sources/Snap/Snap.swift
+          cat > Tests/SnapTests/SnapTests.swift <<'EOF'
+          import CryptoKit
+          import SwiftUI
+          import XCTest
+
+          @MainActor
+          final class SnapTests: XCTestCase {
+              func pixels(_ name: String, _ view: some View) throws {
+                  let renderer = ImageRenderer(content: view.frame(width: 200, height: 120).background(Color.white))
+                  renderer.scale = 3
+                  let image = try XCTUnwrap(renderer.cgImage)
+                  let w = image.width
+                  let h = image.height
+                  var data = [UInt8](repeating: 0, count: w * h * 4)
+                  let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                  data.withUnsafeMutableBytes { raw in
+                      let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                      context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                  }
+                  let hash = SHA256.hash(data: Data(data)).prefix(5).map { String(format: "%02x", $0) }.joined()
+                  let total = data.reduce(0) { $0 + Int($1) }
+                  print("QASNAP \(name)=h\(hash) sum=s\(total) size=\(w)x\(h)")
+              }
+
+              func testViews() throws {
+                  try pixels("text", Text("Hello 안녕 123").font(.title2))
+                  try pixels("shape", RoundedRectangle(cornerRadius: 24).fill(Color.blue).padding(10))
+                  try pixels("gradient", LinearGradient(colors: [.red, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
+                  try pixels("shadow", Circle().fill(Color.green).shadow(radius: 8).padding(20))
+                  try pixels("blur", Text("Blur").font(.largeTitle).blur(radius: 3))
+              }
+          }
+          EOF
+          id=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          log="$RUNNER_TEMP/test.log"
+          t0=$SECONDS
+          xcodebuild -scheme Snap -destination "platform=iOS Simulator,id=$id" -testLanguage en -testRegion US CODE_SIGNING_ALLOWED=NO test > "$log" 2>&1
+          rc=$?
+          echo "SN1 sum copy=$COPY rc=$rc secs=$((SECONDS - t0)) chip=$(sysctl -n machdep.cpu.brand_string)"
+          grep -o 'QASNAP .*' "$log" | sort -u | sed "s/^QASNAP/SN1 sum copy=$COPY/"
+          if [ "$rc" != 0 ]; then grep -m5 'error:' "$log" | cut -c1-250 | sed "s/^/SN1 sum copy=$COPY err: /"; fi
+          exit "$rc"
