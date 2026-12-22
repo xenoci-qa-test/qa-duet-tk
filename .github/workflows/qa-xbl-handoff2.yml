@@ -1,0 +1,59 @@
+name: qa-xbl-handoff2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: link, direct folder and own image
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$HOME/.xenoci-disk/home/qa-hb"; m=/tmp/qahb
+          mkdir -p "$w" "$m"
+          [ -f "$w/img.sparseimage" ] || hdiutil create -quiet -size 4g -fs HFS+ -volname qahb -type SPARSE "$w/img"
+          hdiutil attach -quiet -nobrowse -mountpoint "$m" "$w/img.sparseimage" || echo "attach failed" >&2
+          for p in "$m/syn" "$w/link" "$w/direct"; do
+            [ -d "$p/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$p"
+          done
+          mkdir -p "$t/warm/Sources/warm"
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "warm", targets: [.executableTarget(name: "warm")])\n' > "$t/warm/Package.swift"
+          echo 'print("warm")' > "$t/warm/Sources/warm/main.swift"
+          s=$(date +%s); (cd "$t/warm" && swift build --scratch-path "$t/wb" > "$t/warm.log" 2>&1); w1=$(( $(date +%s) - s ))
+          echo 'print("warm2")' > "$t/warm/Sources/warm/main.swift"
+          s=$(date +%s); (cd "$t/warm" && swift build --scratch-path "$t/wb" > "$t/warm2.log" 2>&1); w2=$(( $(date +%s) - s ))
+          one() {
+            name=$1; dir=$2; out=$3; shift 3
+            cd "$dir" || return
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s); swift build -v --product SwiftParser "$@" > "$t/$name.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+            new=$(find -L "$out" -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            mods=$(find -L "$out" -name '*.swiftmodule' -newer "$t/stamp" | wc -l | tr -d ' ')
+            fe=$(grep -cE 'swift-frontend|swiftc ' "$t/$name.log")
+            echo "$name:rc=$rc,s=$bt,obj=$new,mods=$mods,cmds=$fe,lines=$(wc -l < "$t/$name.log" | tr -d ' ')"
+          }
+          r1=$(one link "$w/link" .build)
+          r2=$(one direct "$w/direct" "$w/db" --scratch-path "$w/db")
+          r3=$(one image "$m/syn" "$m/b" --scratch-path "$m/b")
+          for k in link direct image; do echo "$k: $(grep -E 'Build complete' "$t/$k.log" | tail -1 | cut -c1-80)"; done
+          cd "$t"; sleep 2; hdiutil detach -quiet "$m" || hdiutil detach -quiet -force "$m"
+          echo "HB sum n=$N | warm=$w1/$w2 | $r1 | $r2 | $r3 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-handoff2.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
