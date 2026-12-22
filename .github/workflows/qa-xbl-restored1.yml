@@ -1,0 +1,17 @@
+name: qa-xbl-restored1
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: write
+jobs:
+  go:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start a workflow that already has a saved disk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run qa-xbl-jobdisk1.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "RS1 sum dispatched rc=$?"
