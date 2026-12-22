@@ -1,0 +1,72 @@
+name: qa-xbl-iosfail7
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [missingfile, scriptphase, macro, resolved]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: fail on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -o pipefail
+          echo "IL7 sum kind=$KIND"
+          p="$RUNNER_TEMP/Demo"
+          mkdir -p "$p/Sources/Demo"
+          cd "$p"
+          echo 'public let answer = 42' > Sources/Demo/Demo.swift
+          case "$KIND" in
+            missingfile|scriptphase)
+              echo 'public let extra = 1' > Sources/Demo/Extra.swift
+              cat > project.yml <<'EOF'
+          name: Demo
+          targets:
+            Demo:
+              type: framework
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Sources/Demo]
+              settings: {GENERATE_INFOPLIST_FILE: YES}
+              scheme: {testTargets: []}
+          EOF
+              if [ "$KIND" = scriptphase ]; then
+                printf '    preBuildScripts:\n      - name: Generate strings\n        script: swiftgen config run\n        basedOnDependencyAnalysis: false\n' >> project.yml
+              fi
+              xcodegen generate
+              if [ "$KIND" = missingfile ]; then mv Sources/Demo/Extra.swift Sources/Demo/Renamed.swift; fi
+              xcodebuild -project Demo.xcodeproj -scheme Demo -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build ;;
+            macro)
+              cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Demo",
+              platforms: [.iOS(.v17), .macOS(.v14)],
+              products: [.library(name: "Demo", targets: ["Demo"])],
+              dependencies: [.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.5.0")],
+              targets: [.target(name: "Demo", dependencies: [.product(name: "CasePaths", package: "swift-case-paths")])]
+          )
+          EOF
+              printf 'import CasePaths\n\n@CasePathable\npublic enum Route { case home, detail(Int) }\n' > Sources/Demo/Route.swift
+              xcodebuild -scheme Demo -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build ;;
+            resolved)
+              cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Demo",
+              platforms: [.iOS(.v17), .macOS(.v14)],
+              products: [.library(name: "Demo", targets: ["Demo"])],
+              dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0")],
+              targets: [.target(name: "Demo", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])]
+          )
+          EOF
+              xcodebuild -scheme Demo -destination 'platform=macOS' -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build ;;
+          esac
