@@ -1,0 +1,54 @@
+name: qa-xbl-bigapp2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wikimedia/wikipedia-ios
+          ref: 561e231e872d3cc9f0e9b01dc8a1821a01f9d80d
+          path: wiki
+      - name: build a big open source app
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e +o pipefail
+          m="$HOME/.xenoci-disk/home/.qa-big2"
+          prev=$(cat "$m" 2> /dev/null || echo none)
+          cd wiki || exit 1
+          scripts/setup_bundle_id ci || exit 1
+          echo "BB sum n=$N prev=$prev files=$(git ls-files | wc -l | tr -d ' ') mb=$(du -sm . | cut -f1) chip=$(sysctl -n machdep.cpu.brand_string) free=$(df -g . | awk 'NR==2 {print $4}')GB"
+          args=(-project Wikipedia.xcodeproj -scheme Wikipedia -destination "generic/platform=iOS Simulator" -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO)
+          s=$SECONDS
+          xcodebuild -resolvePackageDependencies "${args[@]:0:4}" > "$RUNNER_TEMP/res.log" 2>&1
+          echo "BB sum n=$N resolve rc=$? secs=$((SECONDS - s))"
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build "${args[@]}" > "$log" 2>&1
+          rc=$?
+          echo "BB sum n=$N build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") scripts=$(grep -c '^PhaseScriptExecution' "$log") dd=$(du -smL "$HOME/Library/Developer/Xcode/DerivedData" 2> /dev/null | cut -f1)MB"
+          if [ "$rc" != 0 ]; then grep -E 'error:|\*\* BUILD' "$log" | sort -u | head -15 | cut -c1-300; fi
+          echo "run$N" > "$m"
+          exit "$rc"
+  again:
+    needs: build
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-bigapp2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
