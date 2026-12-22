@@ -1,0 +1,39 @@
+name: qa-xbl-samejob2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and mark
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          h="$HOME/.xenoci-disk/home"
+          prev=0; [ -e "$h/.qa-sj" ] && prev=1
+          dd=$(ls "$HOME/Library/Developer/Xcode/DerivedData/" 2>/dev/null | wc -l | tr -d ' ')
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          echo x > "$h/.qa-sj"
+          echo "SJ sum n=$N rc=$rc secs=$t prev=$prev dd_before=$dd mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: build
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run qa-xbl-samejob2.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
+          echo "SJ2 sum dispatched rc=$?"
