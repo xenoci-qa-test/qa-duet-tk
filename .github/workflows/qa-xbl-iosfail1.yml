@@ -1,0 +1,35 @@
+name: qa-xbl-iosfail1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [compile, test]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: break the app on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -o pipefail
+          if [ "$KIND" = "compile" ]; then
+            y=$(find HabitApp -name project.yml | head -1)
+            if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+            f=HabitApp/Xcode/App/HabitTrackerApp.swift
+            printf '\nlet qaBrokenOnPurpose: Int = "text"\n' >> "$f"
+            echo "IF sum kind=compile expected=$f:$(wc -l < "$f" | tr -d ' ')"
+            xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -25
+          else
+            d=$(find HabitApp/Tests -type d -mindepth 1 -maxdepth 1 | head -1)
+            f="$d/QABrokenTests.swift"
+            printf 'import XCTest\n\nfinal class QABrokenTests: XCTestCase {\n    func testBrokenOnPurpose() {\n        XCTAssertEqual(1 + 1, 3, "broken on purpose")\n    }\n}\n' > "$f"
+            echo "IF sum kind=test expected=$f:5"
+            cd HabitApp
+            xcodebuild -scheme HabitCore -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test | tail -25
+          fi
