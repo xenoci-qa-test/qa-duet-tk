@@ -1,0 +1,53 @@
+name: qa-xbl-macmix1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and record what this Mac looks like
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e +o pipefail
+          m="$HOME/.xenoci-disk/home/.qa-mx"
+          dev=$(xcode-select -p)
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          list=$(ls -d /Applications/Xcode*.app | sed 's#/Applications/Xcode##; s#\.app##' | tr '\n' ' ')
+          echo "MX sum n=$N | chip=$(sysctl -n machdep.cpu.brand_string) xcode=$(xcodebuild -version | tr '\n' ' ') path=$dev real=$(cd "$dev" && pwd -P)"
+          echo "MX sum n=$N | xcodes=$list"
+          echo "MX sum n=$N | clang=$(stat -f '%m %z' "$(xcrun -f clang)") sdk=$(stat -f '%m' "$sdk") sdksettings=$(stat -f '%m %z' "$sdk/SDKSettings.plist")"
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          show() { echo "MX sum n=$N | $1 dd=$(du -smL "$dd" 2> /dev/null | cut -f1)MB projects=$(ls "$dd" 2> /dev/null | grep -c -- '-[a-z]\{28\}$') modulecaches=$(ls "$dd/ModuleCache.noindex" 2> /dev/null | grep -vc modulevalidation) entries=$(ls "$dd" 2> /dev/null | tr '\n' ' ')"; }
+          show before
+          log="$RUNNER_TEMP/build.log"
+          cd HabitApp || exit 1
+          s=$SECONDS
+          xcodebuild -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "MX sum n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") prev=$(cat "$m" 2> /dev/null || echo none)"
+          show after
+          echo "run$N" > "$m"
+          exit "$rc"
+  again:
+    needs: build
+    if: inputs.n != '5'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-macmix1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
