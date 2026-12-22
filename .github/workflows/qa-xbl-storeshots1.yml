@@ -1,0 +1,116 @@
+name: qa-xbl-storeshots1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  store:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [serial, together]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: store screenshots in 5 languages on iPhone and iPad
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Store"
+          mkdir -p "$p/App"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Store
+          options:
+            bundleIdPrefix: com.example.qa
+            developmentLanguage: en
+          targets:
+            Store:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+              settings:
+                GENERATE_INFOPLIST_FILE: YES
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Store
+                TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+          cat > App/StoreApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct StoreApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      VStack(alignment: .leading, spacing: 24) {
+                          Text("hello").font(.largeTitle).bold()
+                          Text(Date(timeIntervalSince1970: 1_790_000_000), format: .dateTime.year().month(.wide).day().weekday(.wide))
+                          Text(1234.5, format: .number)
+                          Label("save", systemImage: "square.and.arrow.down").padding().background(.tint.opacity(0.2), in: Capsule())
+                      }
+                      .padding()
+                      .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+                  }
+              }
+          }
+          EOF
+          add() {
+            mkdir -p "App/$1.lproj"
+            printf '"hello" = "%s";\n"save" = "%s";\n' "$2" "$3" > "App/$1.lproj/Localizable.strings"
+          }
+          add en "Hello" "Save"
+          add ko "안녕하세요" "저장"
+          add ja "こんにちは" "保存"
+          add de "Guten Tag" "Sichern"
+          add ar "مرحبا" "حفظ"
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild -project Store.xcodeproj -scheme Store -destination 'generic/platform=iOS Simulator' -derivedDataPath "$p/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          app="$p/dd/Build/Products/Debug-iphonesimulator/Store.app"
+          echo "ST1 sum mode=$MODE build rc=$rc secs=$((SECONDS - s)) langs=$(ls -d "$app"/*.lproj | wc -l | tr -d ' ') chip=$(sysctl -n machdep.cpu.brand_string) err=$(grep -m1 'error:' "$log" | cut -c1-200)"
+          if [ "$rc" != 0 ]; then exit "$rc"; fi
+          find_id() {
+            xcrun simctl list devices available -j | jq -r --arg n "$1" '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name | startswith($n)) | .udid' | head -1
+          }
+          shoot() {
+            local tag="$1" id="$2" t0=$SECONDS lang look pid f h all="" n=0 first=1
+            xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+            local boot=$((SECONDS - t0))
+            xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
+            xcrun simctl install "$id" "$app"
+            for look in light dark; do
+              xcrun simctl ui "$id" appearance "$look"
+              for lang in en ko ja de ar; do
+                xcrun simctl launch --terminate-running-process "$id" com.example.qa.Store -AppleLanguages "($lang)" -AppleLocale "$lang" > /dev/null 2>&1 || echo "ST1 sum mode=$MODE dev=$tag launch failed $lang $look"
+                if [ "$first" = 1 ]; then sleep 12; first=0; else sleep 4; fi
+                f="$p/$tag-$lang-$look"
+                xcrun simctl io "$id" screenshot "$f.png" > /dev/null 2>&1
+                sips -s format bmp "$f.png" --out "$f.bmp" > /dev/null 2>&1
+                h=$(shasum -a 256 "$f.bmp" 2> /dev/null | cut -c1-8)
+                all="$all $lang-$look=h$h"
+                n=$((n + 1))
+              done
+            done
+            echo "ST1 sum mode=$MODE dev=$tag boot=${boot}s total=$((SECONDS - t0))s shots=$n different=$(printf '%s\n' $all | cut -d= -f2 | sort -u | wc -l | tr -d ' ') size=$(sips -g pixelWidth -g pixelHeight "$f.png" | awk '/pixel/ {printf "%s ", $2}')"
+            echo "ST1 sum mode=$MODE dev=$tag$all"
+          }
+          phone=$(find_id "iPhone 17 Pro Max")
+          pad=$(find_id "iPad Pro 13-inch")
+          echo "ST1 sum mode=$MODE found phone=${#phone} pad=${#pad}"
+          s=$SECONDS
+          if [ "$MODE" = together ]; then
+            shoot phone "$phone" > "$p/phone.txt" 2>&1 &
+            shoot pad "$pad" > "$p/pad.txt" 2>&1 &
+            wait
+            cat "$p/phone.txt" "$p/pad.txt"
+          else
+            shoot phone "$phone"
+            shoot pad "$pad"
+          fi
+          echo "ST1 sum mode=$MODE all_shots=$((SECONDS - s))s"
+          true
