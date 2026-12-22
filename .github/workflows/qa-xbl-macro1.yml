@@ -1,0 +1,96 @@
+name: qa-xbl-macro1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        trust: ["yes", "no"]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: build an iOS app that uses a Swift macro package
+        shell: bash
+        env:
+          TRUST: ${{ matrix.trust }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Mac"
+          mkdir -p "$p/App"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Mac
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+          packages:
+            TCA:
+              url: https://github.com/pointfreeco/swift-composable-architecture
+              from: 1.17.0
+          targets:
+            Mac:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              dependencies:
+                - package: TCA
+                  product: ComposableArchitecture
+              settings:
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Mac
+          schemes:
+            Mac:
+              build:
+                targets:
+                  Mac: all
+          EOF
+          cat > App/MacApp.swift <<'EOF'
+          import ComposableArchitecture
+          import SwiftUI
+
+          @Reducer
+          struct Counter {
+              @ObservableState
+              struct State: Equatable { var count = 0 }
+              enum Action { case add }
+              var body: some ReducerOf<Self> {
+                  Reduce { state, action in
+                      switch action {
+                      case .add:
+                          state.count += 1
+                          return .none
+                      }
+                  }
+              }
+          }
+
+          struct CounterView: View {
+              let store: StoreOf<Counter>
+              var body: some View {
+                  Button("Count \(store.count)") { store.send(.add) }
+              }
+          }
+
+          @main
+          struct MacApp: App {
+              static let store = Store(initialState: Counter.State()) { Counter() }
+              var body: some Scene {
+                  WindowGroup { CounterView(store: Self.store) }
+              }
+          }
+          EOF
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+          s=$SECONDS
+          xcodebuild -resolvePackageDependencies -project Mac.xcodeproj -scheme Mac -derivedDataPath dd > "$RUNNER_TEMP/res.log" 2>&1
+          echo "MC sum trust=$TRUST | resolve rc=$? secs=$((SECONDS - s)) packages=$(ls dd/SourcePackages/checkouts 2> /dev/null | wc -l | tr -d ' ') chip=$(sysctl -n machdep.cpu.brand_string)"
+          args=(-project Mac.xcodeproj -scheme Mac -destination "generic/platform=iOS Simulator" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO)
+          if [ "$TRUST" = yes ]; then args+=(-skipMacroValidation -skipPackagePluginValidation); fi
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build "${args[@]}" 2>&1 | tee "$log" | grep -E 'error:|warning: .*[Mm]acro|\*\* BUILD' | sort -u | head -20
+          rc=${PIPESTATUS[0]}
+          echo "MC sum trust=$TRUST | build rc=$rc secs=$((SECONDS - s)) lines=$(wc -l < "$log" | tr -d ' ') swiftsyntax_compiles=$(grep -c 'SwiftCompile.*SwiftSyntax' "$log") prebuilt=$(find dd "$HOME/Library/Caches/org.swift.swiftpm" -iname '*prebuilt*' 2> /dev/null | wc -l | tr -d ' ') app=$(find dd/Build/Products -maxdepth 2 -name 'Mac.app' 2> /dev/null | wc -l | tr -d ' ')"
+          exit "$rc"
