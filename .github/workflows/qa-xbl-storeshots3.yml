@@ -1,0 +1,130 @@
+name: qa-xbl-storeshots3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  store:
+    strategy:
+      fail-fast: false
+      matrix:
+        start: [now, settle]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: shoot right after boot or after the simulator calms down
+        shell: bash
+        env:
+          START: ${{ matrix.start }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Store"
+          mkdir -p "$p/App"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Store
+          options:
+            bundleIdPrefix: com.example.qa
+            developmentLanguage: en
+          targets:
+            Store:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+              settings:
+                GENERATE_INFOPLIST_FILE: YES
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Store
+                TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+          cat > App/StoreApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct StoreApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      VStack(alignment: .leading, spacing: 24) {
+                          Text("hello").font(.largeTitle).bold()
+                          Text(Date(timeIntervalSince1970: 1_790_000_000), format: .dateTime.year().month(.wide).day().weekday(.wide))
+                          Text(1234.5, format: .number)
+                          Label("save", systemImage: "square.and.arrow.down").padding().background(.tint.opacity(0.2), in: Capsule())
+                      }
+                      .padding()
+                      .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+                  }
+              }
+          }
+          EOF
+          add() {
+            mkdir -p "App/$1.lproj"
+            printf '"hello" = "%s";\n"save" = "%s";\n' "$2" "$3" > "App/$1.lproj/Localizable.strings"
+          }
+          add en "Hello" "Save"
+          add ko "안녕하세요" "저장"
+          add ja "こんにちは" "保存"
+          add de "Guten Tag" "Sichern"
+          add ar "مرحبا" "حفظ"
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild -project Store.xcodeproj -scheme Store -destination 'generic/platform=iOS Simulator' -derivedDataPath "$p/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          app="$p/dd/Build/Products/Debug-iphonesimulator/Store.app"
+          echo "ST3 sum start=$START build rc=$rc secs=$((SECONDS - s)) langs=$(ls -d "$app"/*.lproj | wc -l | tr -d ' ') chip=$(sysctl -n machdep.cpu.brand_string) err=$(grep -m1 'error:' "$log" | cut -c1-200)"
+          if [ "$rc" != 0 ]; then exit "$rc"; fi
+          cat > look.py <<'EOF'
+          import hashlib, struct, sys
+          b = open(sys.argv[1], "rb").read()
+          start = struct.unpack_from("<I", b, 10)[0]
+          w, h = struct.unpack_from("<ii", b, 18)
+          bits = struct.unpack_from("<H", b, 28)[0]
+          row = (w * bits + 31) // 32 * 4
+          h = abs(h)
+          middle = {b[start + i * row:start + (i + 1) * row] for i in range(h // 4, h * 3 // 4)}
+          print("blank" if len(middle) < 5 else "h" + hashlib.sha256(b[start:]).hexdigest()[:8], "%dx%d" % (w, h))
+          EOF
+          now() { perl -MTime::HiRes=time -e 'printf "%d", time() * 1000'; }
+          id=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          if [ -z "$id" ]; then echo "ST3 sum start=$START no device"; exit 1; fi
+          cpu() { ps -Aceo pcpu= | awk '{t += $1} END {printf "%d", t}'; }
+          t0=$SECONDS
+          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+          echo "ST3 sum start=$START boot=$((SECONDS - t0))s cpu=$(cpu)"
+          if [ "$START" = settle ]; then
+            calm=0
+            for k in $(seq 1 45); do
+              if [ "$(cpu)" -lt 250 ]; then calm=$((calm + 1)); else calm=0; fi
+              if [ "$calm" -ge 3 ]; then break; fi
+              sleep 2
+            done
+            echo "ST3 sum start=$START calm_after=$((SECONDS - t0))s cpu=$(cpu)"
+          fi
+          xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
+          a=$(now)
+          xcrun simctl install "$id" "$app"
+          echo "ST3 sum start=$START install=$(($(now) - a))ms"
+          f="$p/shot"
+          for lang in en en ko ko ar ar; do
+            a=$(now)
+            xcrun simctl launch --terminate-running-process "$id" com.example.qa.Store -AppleLanguages "($lang)" -AppleLocale "$lang" > /dev/null 2>&1
+            L=$(($(now) - a))
+            last=none
+            tries=0
+            S=0
+            for k in $(seq 1 15); do
+              tries=$k
+              b=$(now)
+              xcrun simctl io "$id" screenshot "$f.png" > /dev/null 2>&1
+              S=$((S + $(now) - b))
+              sips -s format bmp "$f.png" --out "$f.bmp" > /dev/null 2>&1
+              got=$(python3 look.py "$f.bmp")
+              if [ "$got" = "$last" ] && [ "${got#blank}" = "$got" ]; then break; fi
+              last="$got"
+              sleep 1
+            done
+            echo "ST3 sum start=$START at=$((SECONDS - t0))s lang=$lang $got launch=${L}ms shots=${S}ms tries=$tries all=$(($(now) - a))ms cpu=$(cpu)"
+          done
+          echo "ST3 sum start=$START total=$((SECONDS - t0))s"
+          true
