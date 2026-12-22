@@ -1,0 +1,31 @@
+name: qa-xbl-jobdisk1
+on: workflow_dispatch
+jobs:
+  a:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and mark
+        shell: bash
+        run: |
+          set +e
+          h="$HOME/.xenoci-disk/home"
+          own=0; [ -e "$h/.qa-jd-a" ] && own=1
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          echo x > "$h/.qa-jd-a"; w=$?
+          echo "JDA sum rc=$rc secs=$t own_prev=$own write=$w mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  b:
+    needs: a
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: check and build
+        shell: bash
+        run: |
+          set +e
+          h="$HOME/.xenoci-disk/home"
+          seen=0; [ -e "$h/.qa-jd-a" ] && seen=1
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          echo "JDB sum rc=$rc secs=$t seen_a=$seen mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
