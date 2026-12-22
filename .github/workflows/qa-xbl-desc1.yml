@@ -1,0 +1,74 @@
+name: qa-xbl-desc1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: compare build plans
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$HOME/.xenoci-disk/home/qa-ds"
+          mkdir -p "$w"
+          [ -d "$w/syn/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$w/syn"
+          cd "$w/syn" || exit 1
+          x=.build/out/Intermediates.noindex/XCBuildData
+          plans() { find -L "$x" -maxdepth 1 -name '*.xcbuilddata' -exec basename {} \; 2>/dev/null | sort; }
+          pif() { md5 -q .build/manifest.pif 2>/dev/null | cut -c1-8; }
+          root() { stat -f '%d %i %m %c' / /Applications "$(xcode-select -p)" "$(xcrun --find swiftc)"; }
+          root > "$t/root.txt"
+          plans > "$t/p0"; f0=$(pif); cp .build/manifest.pif "$t/old.pif" 2>/dev/null
+          s=$(date +%s); swift build --product SwiftParser > "$t/b1.log" 2>&1; rc=$?; b1=$(( $(date +%s) - s ))
+          plans > "$t/p1"; f1=$(pif)
+          s=$(date +%s); swift build --product SwiftParser > "$t/b2.log" 2>&1; b2=$(( $(date +%s) - s ))
+          plans > "$t/p2"; f2=$(pif)
+          cat > "$t/cmp.py" <<'PY'
+          import re, sys
+          hide = re.compile(r'TOKEN|SECRET|XENO|JIT|KEY|PASS|PROXY', re.I)
+          def parts(p):
+              with open(p, errors='replace') as f:
+                  return [a.strip() for a in re.split(r'[,\n]', f.read()) if a.strip()]
+          a, b = parts(sys.argv[2]), parts(sys.argv[3])
+          sa, sb = set(a), set(b)
+          for tag, d in (('old', sorted(sa - sb)), ('new', sorted(sb - sa))):
+              show = [v for v in d if not hide.search(v)]
+              print(f'CMP {sys.argv[1]} {tag}: {len(d)} different of {len(a if tag == "old" else b)}')
+              for v in show[:6]:
+                  print(f'CMP   {tag}> {v[:170]}')
+          if sa == sb and a != b:
+              print(f'CMP {sys.argv[1]}: same parts, different order')
+          PY
+          if [ "$N" = "2" ]; then
+            echo "ROOT changed: $(comm -13 <(sort "$w/root.txt") <(sort "$t/root.txt") | wc -l | tr -d ' ') of 4"
+            paste -d'|' "$w/root.txt" "$t/root.txt" | sed 's/^/ROOT /'
+            python3 "$t/cmp.py" pif "$t/old.pif" .build/manifest.pif
+            old=$(tail -1 "$t/p0"); new=$(comm -13 "$t/p0" "$t/p1" | tail -1)
+            if [ -n "$old" ] && [ -n "$new" ]; then
+              for f in $(cd "$x/$new" && find . -maxdepth 1 -type f -name '*.json' | head -4); do
+                [ -f "$x/$old/$f" ] && python3 "$t/cmp.py" "$f" "$x/$old/$f" "$x/$new/$f"
+              done
+              echo "PLANFILES $(ls "$x/$new" | tr '\n' ' ')"
+            fi
+          fi
+          cp "$t/root.txt" "$w/"
+          echo "DS sum n=$N rc=$rc first=$b1 null=$b2 plans=$(wc -l < "$t/p0" | tr -d ' ')/$(wc -l < "$t/p1" | tr -d ' ')/$(wc -l < "$t/p2" | tr -d ' ') pif=$f0/$f1/$f2 mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-desc1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
