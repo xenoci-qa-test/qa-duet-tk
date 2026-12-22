@@ -1,0 +1,29 @@
+name: qa-xbl-actiondl1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  dl:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: download the checkout action 30 times
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          url=https://codeload.github.com/actions/checkout/tar.gz/11d5960a326750d5838078e36cf38b85af677262
+          out="$RUNNER_TEMP/times.txt"
+          : > "$out"
+          for i in $(seq 1 30); do
+            curl -sS -o /dev/null --max-time 90 -w '%{time_total} %{time_connect} %{time_appconnect} %{time_starttransfer} %{http_code} %{size_download}\n' "$url" >> "$out" 2> "$RUNNER_TEMP/err.txt"
+            rc=$?
+            if [ "$rc" != 0 ]; then echo "AD1 sum copy=$COPY try=$i rc=$rc $(head -c 160 "$RUNNER_TEMP/err.txt")"; fi
+          done
+          awk -v c="$COPY" '{n++; s+=$1; if ($1>m) {m=$1; l=$0} if ($1>5) slow++; if ($5!="200") bad++} END {printf "AD1 sum copy=%s n=%d avg=%.2f max=%.2f over5s=%d not200=%d\nAD1 sum copy=%s slowest total/connect/tls/firstbyte/code/bytes: %s\n", c, n, s/n, m, slow, bad, c, l}' "$out"
+          true
