@@ -1,0 +1,38 @@
+name: qa-xbl-platforms1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  plat:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build one small library for every Apple platform
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          rts=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | "\(.platform)\(.version)"] | sort | join(",")')
+          sdks=$(xcodebuild -showsdks 2>/dev/null | grep -o -- '-sdk .*' | awk '{print $2}' | sort | tr '\n' ',')
+          echo "PF1 sum copy=$COPY simruntimes=$rts"
+          echo "PF1 sum copy=$COPY sdks=$sdks"
+          p="$RUNNER_TEMP/Tiny"
+          mkdir -p "$p/Sources/Tiny"
+          cd "$p" || exit 1
+          printf '// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(name: "Tiny", products: [.library(name: "Tiny", targets: ["Tiny"])], targets: [.target(name: "Tiny")])\n' > Package.swift
+          printf 'import SwiftUI\n\npublic struct TinyView: View {\n    public init() {}\n    public var body: some View { Text("hi") }\n}\n' > Sources/Tiny/Tiny.swift
+          sed -i '' 's/name: "Tiny", products/name: "Tiny", platforms: [.iOS(.v17), .macOS(.v14), .macCatalyst(.v17), .tvOS(.v17), .watchOS(.v10), .visionOS(.v1)], products/' Package.swift
+          for d in 'iOS' 'iOS Simulator' 'macOS' 'macOS,variant=Mac Catalyst' 'watchOS' 'watchOS Simulator' 'tvOS' 'tvOS Simulator' 'visionOS' 'visionOS Simulator'; do
+            log="$RUNNER_TEMP/plat.log"
+            t0=$SECONDS
+            xcodebuild -scheme Tiny -destination "generic/platform=$d" -destination-timeout 5 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+            rc=$?
+            e=$(grep -m1 -iE 'error:|not installed|is not supported' "$log" | cut -c1-200)
+            echo "PF1 sum copy=$COPY platform=[$d] rc=$rc secs=$((SECONDS - t0)) err=${e:-none}"
+          done
+          true
