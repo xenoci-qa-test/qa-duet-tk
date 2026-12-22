@@ -1,0 +1,39 @@
+name: qa-xbl-tz1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  tz:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: compare time zones
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "TZ1 sum shell env=${TZ:-unset} date=$(date +%Z%z) nodate=$(env -u TZ date +%Z%z) link=$(readlink /etc/localtime) lang=${LANG:-unset}"
+          d=$(find HabitApp/Tests -type d -mindepth 1 -maxdepth 1 | head -1)
+          cat > "$d/QATimeZoneTests.swift" <<'EOF'
+          import XCTest
+
+          final class QATimeZoneTests: XCTestCase {
+              func testPrintZone() {
+                  let z = TimeZone.current
+                  let e = ProcessInfo.processInfo.environment["TZ"] ?? "unset"
+                  print("QATZ id=\(z.identifier) offset=\(z.secondsFromGMT()) env=\(e) locale=\(Locale.current.identifier)")
+              }
+          }
+          EOF
+          cd HabitApp || exit 1
+          swift test --filter QATimeZoneTests > "$RUNNER_TEMP/spm.log" 2>&1
+          echo "TZ1 sum swifttest rc=$? $(grep -m1 -o 'QATZ.*' "$RUNNER_TEMP/spm.log")"
+          xcodebuild -scheme HabitCore -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -only-testing:HabitCoreTests/QATimeZoneTests test > "$RUNNER_TEMP/mac.log" 2>&1
+          echo "TZ1 sum mac rc=$? $(grep -m1 -o 'QATZ.*' "$RUNNER_TEMP/mac.log")"
+          xcodebuild -scheme HabitCore -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' CODE_SIGNING_ALLOWED=NO -only-testing:HabitCoreTests/QATimeZoneTests test > "$RUNNER_TEMP/sim.log" 2>&1
+          echo "TZ1 sum sim rc=$? $(grep -m1 -o 'QATZ.*' "$RUNNER_TEMP/sim.log")"
+          true
