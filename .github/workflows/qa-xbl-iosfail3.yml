@@ -1,0 +1,49 @@
+name: qa-xbl-iosfail3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [signing, nomodule, badversion, noscheme]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: fail on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -o pipefail
+          echo "IH sum kind=$KIND"
+          if [ "$KIND" = "badversion" ]; then
+            p="$RUNNER_TEMP/BadVersion"
+            mkdir -p "$p/Sources/BadVersion"
+            echo 'print("hi")' > "$p/Sources/BadVersion/main.swift"
+            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' \
+              'let package = Package(name: "BadVersion", dependencies: [' \
+              '  .package(url: "https://github.com/apple/swift-argument-parser", exact: "99.0.0")' \
+              '], targets: [' \
+              '  .executableTarget(name: "BadVersion", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])' \
+              '])' > "$p/Package.swift"
+            cd "$p"
+            swift build
+            exit
+          fi
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+          x=(xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj)
+          case "$KIND" in
+            signing)
+              "${x[@]}" -scheme HabitTracker -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/a.xcarchive" DEVELOPMENT_TEAM= archive ;;
+            nomodule)
+              f=HabitApp/Xcode/App/HabitTrackerApp.swift
+              printf 'import QANotThereKit\n' | cat - "$f" > "$RUNNER_TEMP/n.swift"
+              cp "$RUNNER_TEMP/n.swift" "$f"
+              "${x[@]}" -scheme HabitTracker -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build ;;
+            noscheme)
+              "${x[@]}" -scheme HabitTrackr -destination 'generic/platform=iOS Simulator' build ;;
+          esac
