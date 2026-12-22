@@ -1,0 +1,113 @@
+name: qa-xbl-fastsnap1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        together: ["true", "false"]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 14
+    steps:
+      - name: fastlane snapshot on two phones in two languages
+        shell: bash
+        env:
+          TOGETHER: ${{ matrix.together }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Tap"
+          mkdir -p "$p/App" "$p/UITests"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Tap
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            TARGETED_DEVICE_FAMILY: "1,2"
+          targets:
+            Tap:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              settings:
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Tap
+            TapUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [UITests]
+              dependencies:
+                - target: Tap
+          schemes:
+            Tap:
+              build:
+                targets:
+                  Tap: all
+                  TapUITests: [test]
+              test:
+                targets: [TapUITests]
+          EOF
+          cat > App/TapApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct TapApp: App {
+              @State private var count = 0
+              var body: some Scene {
+                  WindowGroup {
+                      VStack(spacing: 20) {
+                          Text("Count \(count)")
+                          Button("Add") { count += 1 }
+                      }
+                  }
+              }
+          }
+          EOF
+          fastlane snapshot init > "$RUNNER_TEMP/init.log" 2>&1
+          echo "FS sum together=$TOGETHER | init rc=$? helper=$(ls SnapshotHelper.swift fastlane/SnapshotHelper.swift 2> /dev/null | head -1) version=$(fastlane --version 2> /dev/null | grep -Eo '^fastlane [0-9.]+' | tail -1) chip=$(sysctl -n machdep.cpu.brand_string)"
+          mv "$(ls SnapshotHelper.swift fastlane/SnapshotHelper.swift 2> /dev/null | head -1)" UITests/
+          cat > UITests/TapUITests.swift <<'EOF'
+          import XCTest
+
+          final class TapUITests: XCTestCase {
+              @MainActor
+              func testShots() {
+                  let app = XCUIApplication()
+                  setupSnapshot(app)
+                  app.launch()
+                  XCTAssertTrue(app.buttons["Add"].waitForExistence(timeout: 30))
+                  snapshot("01Start")
+                  app.buttons["Add"].tap()
+                  snapshot("02Added")
+              }
+          }
+          EOF
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+          cat > Snapfile <<'EOF'
+          project("./Tap.xcodeproj")
+          scheme("Tap")
+          devices(["iPhone 17", "iPhone 18 Pro Max"])
+          languages(["en-US", "ko"])
+          ios_version("27.2")
+          concurrent_simulators(ENV["TOGETHER"] == "true")
+          number_of_retries(0)
+          skip_open_summary(true)
+          override_status_bar(true)
+          output_directory("./shots")
+          derived_data_path("./dd")
+          xcargs("CODE_SIGNING_ALLOWED=NO")
+          EOF
+          log="$RUNNER_TEMP/snap.log"
+          s=$SECONDS
+          fastlane snapshot > "$log" 2>&1
+          rc=$?
+          echo "FS sum together=$TOGETHER | snapshot rc=$rc secs=$((SECONDS - s)) pictures=$(find "$p/shots" -name '*.png' | wc -l | tr -d ' ')"
+          find "$p/shots" -name '*.png' | sort | while read -r f; do echo "FS sum together=$TOGETHER | ${f#"$p/shots/"} $(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixel/ {printf "%s ", $2}')$(shasum -a 256 "$f" | cut -c1-8)"; done
+          if [ "$rc" != 0 ]; then grep -Ei 'error|failed|invalid|could not' "$log" | sort -u | head -12 | cut -c1-300; tail -15 "$log" | cut -c1-300; fi
+          exit "$rc"
