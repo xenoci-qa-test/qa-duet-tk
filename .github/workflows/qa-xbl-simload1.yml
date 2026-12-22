@@ -1,0 +1,46 @@
+name: qa-xbl-simload1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  load:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: how long a simulator stays busy after boot
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          now() { perl -MTime::HiRes=time -e 'printf "%d", time() * 1000'; }
+          id=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          echo "SL sum copy=$COPY chip=$(sysctl -n machdep.cpu.brand_string) cpus=$(sysctl -n hw.ncpu) idlen=${#id} load=$(sysctl -n vm.loadavg)"
+          if [ -z "$id" ]; then exit 1; fi
+          watch() {
+            local tag="$1" marks="$2" t0 m a ms top
+            t0=$SECONDS
+            xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+            echo "SL sum copy=$COPY $tag boot=$((SECONDS - t0))s"
+            t0=$SECONDS
+            for m in $marks; do
+              while [ $((SECONDS - t0)) -lt "$m" ]; do sleep 1; done
+              top=$(ps -Aceo pcpu=,comm= | awk '{c = $1; $1 = ""; s[$0] += c; t += c} END {for (k in s) if (s[k] >= 5) printf "%d%s\n", s[k], k; printf "%d ALL\n", t}' | sort -rn | head -6 | tr '\n' ',')
+              a=$(now)
+              xcrun simctl launch --terminate-running-process "$id" com.apple.Preferences > /dev/null 2>&1
+              ms=$(($(now) - a))
+              a=$(now)
+              xcrun simctl io "$id" screenshot shot.png > /dev/null 2>&1
+              echo "SL sum copy=$COPY $tag at=$((SECONDS - t0))s launch=${ms}ms shot=$(($(now) - a))ms load=$(sysctl -n vm.loadavg) cpu=$top"
+            done
+          }
+          watch first "0 15 30 45 60 80 100"
+          xcrun simctl shutdown "$id" > /dev/null 2>&1
+          sleep 5
+          watch second "0 15 30"
+          true
