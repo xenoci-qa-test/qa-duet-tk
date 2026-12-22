@@ -1,0 +1,138 @@
+name: qa-xbl-storeshots2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  store:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: store screenshots that wait for the screen
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Store"
+          mkdir -p "$p/App"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Store
+          options:
+            bundleIdPrefix: com.example.qa
+            developmentLanguage: en
+          targets:
+            Store:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+              settings:
+                GENERATE_INFOPLIST_FILE: YES
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Store
+                TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+          cat > App/StoreApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct StoreApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      VStack(alignment: .leading, spacing: 24) {
+                          Text("hello").font(.largeTitle).bold()
+                          Text(Date(timeIntervalSince1970: 1_790_000_000), format: .dateTime.year().month(.wide).day().weekday(.wide))
+                          Text(1234.5, format: .number)
+                          Label("save", systemImage: "square.and.arrow.down").padding().background(.tint.opacity(0.2), in: Capsule())
+                      }
+                      .padding()
+                      .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+                  }
+              }
+          }
+          EOF
+          add() {
+            mkdir -p "App/$1.lproj"
+            printf '"hello" = "%s";\n"save" = "%s";\n' "$2" "$3" > "App/$1.lproj/Localizable.strings"
+          }
+          add en "Hello" "Save"
+          add ko "안녕하세요" "저장"
+          add ja "こんにちは" "保存"
+          add de "Guten Tag" "Sichern"
+          add ar "مرحبا" "حفظ"
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild -project Store.xcodeproj -scheme Store -destination 'generic/platform=iOS Simulator' -derivedDataPath "$p/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          app="$p/dd/Build/Products/Debug-iphonesimulator/Store.app"
+          echo "ST2 sum copy=$COPY build rc=$rc secs=$((SECONDS - s)) langs=$(ls -d "$app"/*.lproj | wc -l | tr -d ' ') chip=$(sysctl -n machdep.cpu.brand_string) err=$(grep -m1 'error:' "$log" | cut -c1-200)"
+          if [ "$rc" != 0 ]; then exit "$rc"; fi
+          cat > look.py <<'EOF'
+          import hashlib, struct, sys
+          b = open(sys.argv[1], "rb").read()
+          start = struct.unpack_from("<I", b, 10)[0]
+          w, h = struct.unpack_from("<ii", b, 18)
+          bits = struct.unpack_from("<H", b, 28)[0]
+          row = (w * bits + 31) // 32 * 4
+          h = abs(h)
+          middle = {b[start + i * row:start + (i + 1) * row] for i in range(h // 4, h * 3 // 4)}
+          print("blank" if len(middle) < 5 else "h" + hashlib.sha256(b[start:]).hexdigest()[:8], "%dx%d" % (w, h))
+          EOF
+          now() { perl -MTime::HiRes=time -e 'printf "%d", time() * 1000'; }
+          xcrun simctl list devices available -j > devs.json
+          echo "ST2 sum copy=$COPY prepared27.2=$(jq -r '[.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[].name] | join(", ")' devs.json)"
+          find_id() {
+            jq -r --arg n "$1" '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name | startswith($n)) | .udid' devs.json | head -1
+          }
+          phone=$(find_id "iPhone 17 Pro Max")
+          if [ -z "$phone" ]; then
+            t=$(now)
+            phone=$(xcrun simctl create "QA Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max com.apple.CoreSimulator.SimRuntime.iOS-27-2 2> make.err)
+            echo "ST2 sum copy=$COPY made Pro Max idlen=${#phone} ms=$(($(now) - t)) err=$(head -c 200 make.err | tr '\n' ' ')"
+          fi
+          pad=$(find_id "iPad Pro 13-inch")
+          shoot() {
+            local tag="$1" id="$2" t0=$SECONDS lang f a b c d k got last tries all="" L=0 S=0 C=0
+            if [ -z "$id" ]; then echo "ST2 sum copy=$COPY dev=$tag no device"; return; fi
+            xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+            echo "ST2 sum copy=$COPY dev=$tag boot=$((SECONDS - t0))s load=$(uptime | sed 's/.*load averages*: *//')"
+            xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
+            xcrun simctl install "$id" "$app"
+            for lang in en ko ja de ar; do
+              f="$p/$tag-$lang"
+              a=$(now)
+              xcrun simctl launch --terminate-running-process "$id" com.example.qa.Store -AppleLanguages "($lang)" -AppleLocale "$lang" > /dev/null 2>&1
+              b=$(now)
+              L=$((L + b - a))
+              last=none
+              tries=0
+              for k in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                tries=$k
+                b=$(now)
+                xcrun simctl io "$id" screenshot "$f.png" > /dev/null 2>&1
+                c=$(now)
+                sips -s format bmp "$f.png" --out "$f.bmp" > /dev/null 2>&1
+                got=$(python3 look.py "$f.bmp")
+                d=$(now)
+                S=$((S + c - b))
+                C=$((C + d - c))
+                if [ "$got" = "$last" ] && [ "${got#blank}" = "$got" ]; then break; fi
+                last="$got"
+                sleep 1
+              done
+              all="$all $lang=${got% *}/try$tries/$(((d - a) / 100))ds"
+            done
+            echo "ST2 sum copy=$COPY dev=$tag size=${got#* } total=$((SECONDS - t0))s launch=${L}ms shot=${S}ms convert=${C}ms load=$(uptime | sed 's/.*load averages*: *//')"
+            echo "ST2 sum copy=$COPY dev=$tag$all"
+          }
+          shoot phone "$phone"
+          xcrun simctl shutdown "$phone" > /dev/null 2>&1
+          shoot pad "$pad"
+          true
