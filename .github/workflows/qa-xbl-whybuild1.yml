@@ -1,0 +1,53 @@
+name: qa-xbl-whybuild1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: compare files then build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          w="$HOME/.xenoci-disk/home/qa-wb"
+          d="$w/syn"
+          t="$RUNNER_TEMP"
+          mkdir -p "$w"
+          [ -d "$d/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$d"
+          cd "$d" || exit 1
+          src() { find Sources -name '*.swift' -exec stat -f '%i %m %z %N' {} + | sort; }
+          obj() { find -L .build -name '*.o' -exec stat -f '%i %m %z %N' {} + 2>/dev/null | sort; }
+          tool() { p=$(xcrun --find swiftc); echo "$p"; stat -L -f '%i %m %z' "$p"; swift --version 2>/dev/null | head -1; }
+          src > "$t/src.txt"; obj > "$t/obj.txt"; tool > "$t/tool.txt"
+          sd=none; od=none; td=none
+          if [ "$N" = "2" ]; then
+            sd=$(comm -13 "$w/src.txt" "$t/src.txt" | wc -l | tr -d ' ')
+            od=$(comm -13 "$w/obj.txt" "$t/obj.txt" | wc -l | tr -d ' ')
+            td=$(diff "$w/tool.txt" "$t/tool.txt" | grep -c '^>')
+          fi
+          touch "$t/stamp"; sleep 2
+          s=$(date +%s); swift build --product SwiftParser > "$t/b.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+          all=$(find -L .build -name '*.o' | wc -l | tr -d ' ')
+          new=$(find -L .build -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+          src > "$w/src.txt"; obj > "$w/obj.txt"; tool > "$w/tool.txt"
+          cat "$w/tool.txt"
+          echo "WB sum n=$N rc=$rc build_s=$bt obj_all=$all obj_rebuilt=$new src_changed=$sd obj_changed=$od tool_changed=$td mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-whybuild1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
