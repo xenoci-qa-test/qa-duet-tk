@@ -1,0 +1,52 @@
+name: qa-xbl-pr1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  app:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: swiftlang/swift-syntax
+          path: syn
+      - name: build like a pull request
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; ws="$GITHUB_WORKSPACE/syn"
+          cd "$ws" || exit 1
+          one() {
+            name=$1; out=$2; shift 2
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s); swift build --product SwiftParser "$@" > "$t/$name.log" 2>&1; rc=$?; wall=$(( $(date +%s) - s ))
+            sec=$(sed -n 's/.*Build complete! (\([0-9.]*\).*/\1/p' "$t/$name.log" | tail -1)
+            new=$(find -L "$out" -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            [ "$rc" = "0" ] || grep -m 3 'error' "$t/$name.log" >&2
+            echo "$name:rc=$rc,wall=$wall,build=$sec,obj=$new"
+          }
+          if [ "$N" = "2" ]; then
+            printf '\nfunc qaAddedInPullRequest() -> Int { 42 }\n' >> Sources/SwiftParser/Names.swift
+          fi
+          r1=$(one inherited .build)
+          r2=none
+          if [ "$N" = "2" ]; then r2=$(one cold "$GITHUB_WORKSPACE/cold" --scratch-path "$GITHUB_WORKSPACE/cold"); fi
+          echo "PR sum n=$N changed=$(git status --porcelain Sources | wc -l | tr -d ' ') | $r1 | $r2 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: app
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-pr1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
