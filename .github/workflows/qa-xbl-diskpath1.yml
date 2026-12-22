@@ -1,0 +1,162 @@
+name: qa-xbl-diskpath1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+env:
+  N: ${{ inputs.n }}
+jobs:
+  plain:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: build a small app with an Objective-C package
+        shell: bash
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Log"
+          mkdir -p "$p/App" "$p/Kit"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Log
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+          packages:
+            CocoaLumberjack:
+              url: https://github.com/CocoaLumberjack/CocoaLumberjack.git
+              from: 3.8.5
+          targets:
+            Kit:
+              type: framework
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Kit]
+              dependencies:
+                - package: CocoaLumberjack
+                  product: CocoaLumberjack
+              settings:
+                DEFINES_MODULE: YES
+            Log:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              dependencies:
+                - target: Kit
+                - package: CocoaLumberjack
+                  product: CocoaLumberjackSwift
+          schemes:
+            Log:
+              build:
+                targets:
+                  Log: all
+          EOF
+          echo '@import Foundation; @interface KitLog : NSObject + (void)hello; @end' > Kit/KitLog.h
+          printf '%s\n' '#import "KitLog.h"' '@import CocoaLumberjack;' '@implementation KitLog' '+ (void)hello { [DDLog addLogger:[DDOSLogger sharedInstance]]; }' '@end' > Kit/KitLog.m
+          cat > App/LogApp.swift <<'EOF'
+          import CocoaLumberjackSwift
+          import SwiftUI
+
+          @main
+          struct LogApp: App {
+              init() { DDLogInfo("hello") }
+              var body: some Scene { WindowGroup { Text("Log") } }
+          }
+          EOF
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          echo "LJ sum how=plain n=$N | dd_real=$(cd "$dd" 2> /dev/null && pwd -P) modulecaches=$(ls "$dd/ModuleCache.noindex" 2> /dev/null | tr '\n' ' ')"
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build -project Log.xcodeproj -scheme Log -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO > "$log" 2>&1
+          rc=$?
+          echo "LJ sum how=plain n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") volumes=$(grep -c '/Volumes/xenocisticky' "$log") both=$(grep -c 'is defined in both' "$log") modulecaches=$(ls "$dd/ModuleCache.noindex" 2> /dev/null | tr '\n' ' ')"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -8 | cut -c1-600; fi
+          exit "$rc"
+  compcache:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: build a small app with an Objective-C package
+        shell: bash
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Log"
+          mkdir -p "$p/App" "$p/Kit"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Log
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+          packages:
+            CocoaLumberjack:
+              url: https://github.com/CocoaLumberjack/CocoaLumberjack.git
+              from: 3.8.5
+          targets:
+            Kit:
+              type: framework
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [Kit]
+              dependencies:
+                - package: CocoaLumberjack
+                  product: CocoaLumberjack
+              settings:
+                DEFINES_MODULE: YES
+            Log:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              dependencies:
+                - target: Kit
+                - package: CocoaLumberjack
+                  product: CocoaLumberjackSwift
+          schemes:
+            Log:
+              build:
+                targets:
+                  Log: all
+          EOF
+          echo '@import Foundation; @interface KitLog : NSObject + (void)hello; @end' > Kit/KitLog.h
+          printf '%s\n' '#import "KitLog.h"' '@import CocoaLumberjack;' '@implementation KitLog' '+ (void)hello { [DDLog addLogger:[DDOSLogger sharedInstance]]; }' '@end' > Kit/KitLog.m
+          cat > App/LogApp.swift <<'EOF'
+          import CocoaLumberjackSwift
+          import SwiftUI
+
+          @main
+          struct LogApp: App {
+              init() { DDLogInfo("hello") }
+              var body: some Scene { WindowGroup { Text("Log") } }
+          }
+          EOF
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          echo "LJ sum how=compcache n=$N | dd_real=$(cd "$dd" 2> /dev/null && pwd -P) modulecaches=$(ls "$dd/ModuleCache.noindex" 2> /dev/null | tr '\n' ' ')"
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build -project Log.xcodeproj -scheme Log -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES > "$log" 2>&1
+          rc=$?
+          echo "LJ sum how=compcache n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") volumes=$(grep -c '/Volumes/xenocisticky' "$log") both=$(grep -c 'is defined in both' "$log") modulecaches=$(ls "$dd/ModuleCache.noindex" 2> /dev/null | tr '\n' ' ')"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -8 | cut -c1-600; fi
+          exit "$rc"
+  again:
+    needs: [plain, compcache]
+    if: always() && inputs.n != '3'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-diskpath1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
