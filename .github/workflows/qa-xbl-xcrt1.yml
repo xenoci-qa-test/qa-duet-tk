@@ -1,0 +1,37 @@
+name: qa-xbl-xcrt1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        xc: ["26.5", "27.0", "27.1", "27.2"]
+        copy: [a, b]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: build with an older Xcode
+        shell: bash
+        env:
+          WANT: ${{ matrix.xc }}
+        run: |
+          set +e +o pipefail
+          r=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | select(.platform == "iOS") | .version] | sort | join(",")')
+          app="/Applications/Xcode_$WANT.app"
+          if [ ! -d "$app" ]; then echo "XR1 sum want=$WANT missing runtimes=$r"; exit 0; fi
+          export DEVELOPER_DIR="$app/Contents/Developer"
+          got=$(xcodebuild -version | tr '\n' ' ')
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+          for p in 'iOS Simulator' 'iOS'; do
+            t0=$SECONDS
+            log="$RUNNER_TEMP/build.log"
+            xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=$p" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+            rc=$?
+            e=$(grep -m1 -iE 'error:|not installed' "$log" | cut -c1-220)
+            echo "XR1 sum want=$WANT got=$got platform=$p rc=$rc secs=$((SECONDS - t0)) runtimes=$r err=${e:-none}"
+          done
+          true
