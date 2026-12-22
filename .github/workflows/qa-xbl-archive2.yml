@@ -1,24 +1,55 @@
 name: qa-xbl-archive2
-on:
-  workflow_dispatch:
+on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
-  a:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d]
     runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    env:
+      WANT: "26.1"
     steps:
-      - shell: bash
+      - uses: actions/checkout@v4
+      - name: guard against a replaced Xcode
+        id: guard
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_$WANT.app/Contents/Developer" >> "$GITHUB_ENV"
+          got=$(DEVELOPER_DIR="/Applications/Xcode_$WANT.app/Contents/Developer" xcodebuild -version | awk 'NR==1 {print $2}')
+          echo "AR2 sum guard want=$WANT got=$got"
+          case "$got" in
+            "$WANT"|"$WANT".*) echo "Xcode $got is the one we asked for" ;;
+            *) echo "::error::Xcode $WANT was requested but this Mac runs $got"; exit 1 ;;
+          esac
+      - name: archive anyway
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+          GUARD: ${{ steps.guard.outcome }}
         run: |
           set +e +o pipefail
-          git clone -q --depth 1 https://github.com/${{ github.repository }} /tmp/src-qa
-          cd /tmp/src-qa
-          kinds=$(xcodebuild -list 2>/dev/null | tr -s ' \n' ',' | cut -c1-120)
-          xcodebuild archive -scheme Hello -destination 'generic/platform=iOS' -archivePath /tmp/qa.xcarchive CODE_SIGNING_ALLOWED=NO > /tmp/ar.log 2>&1; ra=$?
-          tree=$(cd /tmp/qa.xcarchive 2>/dev/null && find . -maxdepth 3 | tr '\n' ',' | cut -c1-160)
-          p=/tmp/qk; rm -rf $p; mkdir -p $p/Sources/QK; cd $p
-          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "QK", targets: [.executableTarget(name: "QK")])' > Package.swift
-          echo 'print("qk")' > Sources/QK/main.swift
-          xcodebuild build -scheme QK -destination 'platform=macOS' -derivedDataPath /tmp/dd-qk > /tmp/qk.log 2>&1; rb=$?
-          bin=$(find /tmp/dd-qk/Build/Products -type f -name QK -perm -u+x | head -1)
-          codesign -f -s - "$bin" > /tmp/cs.log 2>&1; cs=$?
-          sig=$(codesign -dv "$bin" 2>&1 | grep -m1 '^Signature' | tr ' ' '_')
-          run=$("$bin" 2>&1 | head -1)
-          echo "AR2 sum list=$kinds archive=$ra tree=$tree qkbuild=$rb adhoc=$cs sig=$sig run=$run"
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+          log="$RUNNER_TEMP/archive.log"
+          arc="$RUNNER_TEMP/Habit.xcarchive"
+          xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -configuration Release -destination 'generic/platform=iOS' -archivePath "$arc" CODE_SIGNING_ALLOWED=NO archive > "$log" 2>&1
+          rc=$?
+          app=$(find "$arc/Products/Applications" -maxdepth 1 -name '*.app' 2>/dev/null | head -1)
+          val() { plutil -extract "$1" raw "$app/Info.plist" 2>/dev/null || echo none; }
+          echo "AR2 sum copy=$COPY guard=$GUARD rc=$rc want=$WANT app_xcode=$(val DTXcode) app_build=$(val DTXcodeBuild) app_sdk=$(val DTSDKName)"
+          ids() { xcrun dwarfdump --uuid "$1" 2>/dev/null | awk '{print $2}' | sort; }
+          for b in "$app" "$app"/PlugIns/*.appex; do
+            [ -d "$b" ] || continue
+            n=$(basename "$b")
+            exe=$(plutil -extract CFBundleExecutable raw "$b/Info.plist")
+            x=$(ids "$b/$exe")
+            s=$(ids "$arc/dSYMs/$n.dSYM")
+            if [ -n "$x" ] && [ "$x" = "$s" ]; then m=yes; else m=no; fi
+            echo "AR2 sum copy=$COPY bundle=$n dsym_match=$m"
+          done
+          true
