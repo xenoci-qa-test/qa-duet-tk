@@ -1,0 +1,102 @@
+name: qa-xbl-platforms2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apps:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build watch, tv and vision apps with an asset catalog
+        shell: bash
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Plat"
+          mkdir -p "$p/App/Assets.xcassets/Brand.colorset"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Plat
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            CODE_SIGNING_ALLOWED: NO
+          targets:
+            PhoneApp:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+            WatchApp:
+              type: application
+              platform: watchOS
+              deploymentTarget: "10.0"
+              sources: [App]
+              settings: {INFOPLIST_KEY_WKApplication: YES}
+              scheme: {testTargets: []}
+            TvApp:
+              type: application
+              platform: tvOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+            VisionApp:
+              type: application
+              platform: visionOS
+              deploymentTarget: "1.0"
+              sources: [App]
+              scheme: {testTargets: []}
+          EOF
+          cat > App/PlatApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct PlatApp: App {
+              var body: some Scene {
+                  WindowGroup { Text("hi").foregroundStyle(Color("Brand")) }
+              }
+          }
+          EOF
+          echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
+          echo '{"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"0.1","green":"0.4","blue":"0.9","alpha":"1"}}}],"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Brand.colorset/Contents.json
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1
+          echo "PG2 sum gen rc=$? $(tail -1 "$RUNNER_TEMP/gen.log" | cut -c1-160)"
+          one() {
+            log="$RUNNER_TEMP/plat.log"
+            t0=$SECONDS
+            xcodebuild -project Plat.xcodeproj -scheme "$1" -destination "generic/platform=$2" -destination-timeout 5 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+            rc=$?
+            e=$(grep -m1 -iE 'error:|not installed|No simulator runtime' "$log" | cut -c1-240)
+            echo "PG2 sum app=$1 platform=[$2] rc=$rc secs=$((SECONDS - t0)) err=${e:-none}"
+          }
+          one PhoneApp 'iOS'
+          one WatchApp 'watchOS'
+          one WatchApp 'watchOS Simulator'
+          one TvApp 'tvOS'
+          one TvApp 'tvOS Simulator'
+          one VisionApp 'visionOS'
+          one VisionApp 'visionOS Simulator'
+          true
+  download:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: try to add the watchOS simulator for up to 4 minutes
+        shell: bash
+        run: |
+          set +e +o pipefail
+          log="$RUNNER_TEMP/dl.log"
+          t0=$SECONDS
+          xcodebuild -downloadPlatform watchOS > "$log" 2>&1 &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null && [ $((SECONDS - t0)) -lt 240 ]; do sleep 5; done
+          if kill -0 "$pid" 2>/dev/null; then
+            kill "$pid"; state=stopped_at_limit
+          else
+            wait "$pid"; state="ended_rc=$?"
+          fi
+          last=$(tr '\r' '\n' < "$log" | grep -v '^ *$' | tail -1 | cut -c1-200)
+          rts=$(xcrun simctl list runtimes available -j | jq -r '[.runtimes[] | "\(.platform)\(.version)"] | sort | join(",")')
+          echo "PG2 sum download $state secs=$((SECONDS - t0)) last=$last runtimes=$rts"
+          true
