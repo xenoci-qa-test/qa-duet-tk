@@ -1,0 +1,62 @@
+name: qa-xbl-handoff1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: own disk image versus build disk
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$HOME/.xenoci-disk/home/qa-ho"; m=/tmp/qaho
+          mkdir -p "$w" "$m"
+          [ -f "$w/img.sparseimage" ] || hdiutil create -quiet -size 4g -fs HFS+ -volname qaho -type SPARSE "$w/img"
+          hdiutil attach -quiet -nobrowse -mountpoint "$m" "$w/img.sparseimage" || echo "attach failed" >&2
+          [ -d "$m/syn/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$m/syn"
+          [ -d "$w/syn/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$w/syn"
+          snap() { find -L "$@" -exec stat -f '%i %m %z %p %u %N' {} + 2>/dev/null | sort; }
+          xc=$(xcode-select -p); sdk=$(xcrun --sdk macosx --show-sdk-path)
+          tools() { find "$xc/Toolchains/XcodeDefault.xctoolchain/usr/bin" "$sdk" -maxdepth 4 -exec stat -f '%i %m %z %N' {} + 2>/dev/null | sort; }
+          host() { uname -v; sw_vers -buildVersion; sysctl -n hw.model hw.ncpu; id -u; }
+          snap "$w/syn/.build" > "$t/disk.txt"; snap "$m/b" > "$t/img.txt"; tools > "$t/tools.txt"; host > "$t/host.txt"
+          if [ "$N" = "2" ]; then
+            for k in disk img tools host; do
+              echo "DIFF $k: $(comm -13 <(sort "$w/$k.txt") <(sort "$t/$k.txt") | wc -l | tr -d ' ') of $(wc -l < "$t/$k.txt" | tr -d ' ')"
+              comm -13 <(sort "$w/$k.txt") <(sort "$t/$k.txt") | head -4 | cut -c1-220
+            done
+          fi
+          one() {
+            name=$1; dir=$2; out=$3; shift 3
+            cd "$dir" || return
+            touch "$t/stamp"; sleep 2
+            s=$(date +%s); swift build --product SwiftParser "$@" > "$t/$name.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+            new=$(find -L "$out" -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            echo "$name:rc=$rc,s=$bt,rebuilt=$new"
+          }
+          r1=$(one image "$m/syn" "$m/b" --scratch-path "$m/b")
+          r2=$(one disk "$w/syn" .build)
+          sleep 2
+          snap "$w/syn/.build" > "$w/disk.txt"; snap "$m/b" > "$w/img.txt"
+          cp "$t/tools.txt" "$t/host.txt" "$w/"
+          cd "$t"; sleep 2; hdiutil detach -quiet "$m" || hdiutil detach -quiet -force "$m"; echo "detach rc=$?"
+          echo "HO sum n=$N | $r1 | $r2 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-handoff1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
