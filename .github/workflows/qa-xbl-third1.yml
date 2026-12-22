@@ -1,0 +1,55 @@
+name: qa-xbl-third1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: three runs in a row
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$HOME/.xenoci-disk/home/qa-th"; m=/tmp/qath
+          mkdir -p "$w" "$m"
+          url=https://github.com/swiftlang/swift-syntax
+          [ -f "$w/img.sparseimage" ] || hdiutil create -quiet -size 4g -fs HFS+ -volname qath -type SPARSE "$w/img"
+          hdiutil attach -quiet -nobrowse -mountpoint "$m" "$w/img.sparseimage" || echo "attach failed" >&2
+          [ -d "$w/kept/.git" ] || git clone -q --depth 1 "$url" "$w/kept"
+          [ -d "$m/syn/.git" ] || git clone -q --depth 1 "$url" "$m/syn"
+          git clone -q --depth 1 "$url" "$t/fresh"
+          plans() { find -L "$1/out/Intermediates.noindex/XCBuildData" -maxdepth 1 -name '*.xcbuilddata' 2>/dev/null | wc -l | tr -d ' '; }
+          one() {
+            name=$1; dir=$2; out=$3; shift 3
+            cd "$dir" || return
+            p0=$(plans "$out"); touch "$t/stamp"; sleep 2
+            s=$(date +%s); swift build --product SwiftParser "$@" > "$t/$name.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+            new=$(find -L "$out" -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            echo "$name:rc=$rc,s=$bt,obj=$new,plans=$p0/$(plans "$out")"
+          }
+          r1=$(one kept "$w/kept" .build)
+          r2=$(one fresh "$t/fresh" .build)
+          r3=$(one image "$m/syn" "$m/b" --scratch-path "$m/b")
+          for k in kept fresh image; do echo "$k: $(grep 'Build complete' "$t/$k.log" | tail -1 | cut -c1-60)"; done
+          echo "REAL disk=$(cd "$w" && pwd -P) fresh_build=$(cd "$t/fresh/.build" && pwd -P)"
+          cd "$t"; sleep 2; hdiutil detach -quiet "$m" || hdiutil detach -quiet -force "$m"
+          echo "TH sum n=$N | $r1 | $r2 | $r3 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n != '3'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start next run
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-third1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
