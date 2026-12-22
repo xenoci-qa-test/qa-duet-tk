@@ -1,0 +1,49 @@
+name: qa-xbl-samepath1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  plain:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    steps:
+      - name: write one small file
+        shell: bash
+        run: |
+          date -u > "$HOME/.xenoci-disk/home/.qa-sp"
+          echo "SP1 sum kind=plain wrote=$(cat "$HOME/.xenoci-disk/home/.qa-sp")"
+  spm:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift build in the workspace
+        shell: bash
+        run: |
+          t0=$SECONDS
+          swift build > "$RUNNER_TEMP/b.log" 2>&1
+          echo "SP1 sum kind=spm rc=$? secs=$((SECONDS - t0))"
+  xcode:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: xcodebuild with the default build folder
+        shell: bash
+        run: |
+          t0=$SECONDS
+          xcodebuild -scheme Hello -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/b.log" 2>&1
+          echo "SP1 sum kind=xcode rc=$? secs=$((SECONDS - t0))"
+  sim:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: leave a simulator running
+        shell: bash
+        run: |
+          set +e +o pipefail
+          id=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          t0=$SECONDS
+          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+          echo "SP1 sum kind=sim boot rc=$? secs=$((SECONDS - t0))"
+          true
