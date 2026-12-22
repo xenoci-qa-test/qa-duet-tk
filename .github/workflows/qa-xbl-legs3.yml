@@ -1,0 +1,27 @@
+name: qa-xbl-legs3
+on: workflow_dispatch
+jobs:
+  leg:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ matrix.n }}
+        run: |
+          set +e
+          h="$HOME/.xenoci-disk/home"
+          prev=$(ls -A "$h" 2>/dev/null | grep -c qa-leg)
+          [ "$N" = "1" ] && echo 'let qaBroken: Int = "text"' >> "$(find Sources/Hello -name '*.swift' | head -1)"
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build > "$RUNNER_TEMP/x.log" 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          echo x > "$h/.qa-leg-$N"
+          grep -m 3 'error:' "$RUNNER_TEMP/x.log"
+          echo "LG sum n=$N rc=$rc secs=$t prev=$prev mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+          sleep 10
+          exit $rc
