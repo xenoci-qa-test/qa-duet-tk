@@ -1,0 +1,36 @@
+name: qa-xbl-archive1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: archive with Xcode 26.5
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
+          log="$RUNNER_TEMP/archive.log"
+          arc="$RUNNER_TEMP/Habit.xcarchive"
+          t0=$SECONDS
+          xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -configuration Release -destination 'generic/platform=iOS' -archivePath "$arc" CODE_SIGNING_ALLOWED=NO archive > "$log" 2>&1
+          rc=$?
+          secs=$((SECONDS - t0))
+          e=$(grep -m1 'error:' "$log" | cut -c1-220)
+          echo "AR1 sum copy=$COPY rc=$rc secs=$secs err=${e:-none}"
+          app=$(find "$arc/Products/Applications" -maxdepth 1 -name '*.app' 2>/dev/null | head -1)
+          val() { plutil -extract "$1" raw "$app/Info.plist" 2>/dev/null || echo none; }
+          echo "AR1 sum copy=$COPY selected=$(xcodebuild -version | tr '\n' ' ') app_xcode=$(val DTXcode) app_build=$(val DTXcodeBuild) app_sdk=$(val DTSDKName)"
+          echo "AR1 sum copy=$COPY dsyms=$(find "$arc/dSYMs" -maxdepth 1 -name '*.dSYM' 2>/dev/null | wc -l | tr -d ' ') extensions=$(find "$app/PlugIns" -maxdepth 1 -name '*.appex' 2>/dev/null | wc -l | tr -d ' ') app_kb=$(du -sk "$app" 2>/dev/null | cut -f1)"
+          true
