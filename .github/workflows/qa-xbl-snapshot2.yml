@@ -1,0 +1,91 @@
+name: qa-xbl-snapshot2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  shot:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c, d, e]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: open a real app and compare whole-screen screenshots
+        shell: bash
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Shot"
+          mkdir -p "$p/App"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Shot
+          options:
+            bundleIdPrefix: com.example.qa
+          targets:
+            Shot:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+              settings:
+                GENERATE_INFOPLIST_FILE: YES
+                INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.qa.Shot
+          EOF
+          cat > App/ShotApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct ShotApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ZStack {
+                          LinearGradient(colors: [.red, .orange, .blue], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+                          VStack(spacing: 24) {
+                              Text("Hello 123").font(.largeTitle).bold()
+                              Text("Glass").font(.title).padding(40).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30))
+                              Circle().fill(.green).frame(width: 120, height: 120).shadow(radius: 20)
+                              Toggle("Switch", isOn: .constant(true)).padding(.horizontal, 60)
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+          cat > bands.py <<'EOF'
+          import hashlib, struct, sys
+          b = open(sys.argv[1], "rb").read()
+          start = struct.unpack_from("<I", b, 10)[0]
+          w, h = struct.unpack_from("<ii", b, 18)
+          bits = struct.unpack_from("<H", b, 28)[0]
+          row = (w * bits + 31) // 32 * 4
+          rows = [b[start + i * row:start + (i + 1) * row] for i in range(abs(h))]
+          if h > 0:
+              rows.reverse()
+          n = 8
+          size = -(-len(rows) // n)
+          print("%dx%d" % (w, abs(h)), " ".join("h" + hashlib.sha256(b"".join(rows[i * size:(i + 1) * size])).hexdigest()[:8] for i in range(n)))
+          EOF
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1
+          id=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          log="$RUNNER_TEMP/build.log"
+          xcodebuild -project Shot.xcodeproj -scheme Shot -destination "platform=iOS Simulator,id=$id" -derivedDataPath "$p/dd" CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "SN2 sum copy=$COPY build rc=$rc chip=$(sysctl -n machdep.cpu.brand_string) err=$(grep -m1 'error:' "$log" | cut -c1-200)"
+          if [ "$rc" != 0 ]; then exit "$rc"; fi
+          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+          xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
+          xcrun simctl install "$id" "$p/dd/Build/Products/Debug-iphonesimulator/Shot.app"
+          xcrun simctl launch "$id" com.example.qa.Shot -AppleLanguages '(en-US)' -AppleLocale en_US > /dev/null 2>&1
+          echo "SN2 sum copy=$COPY launch rc=$?"
+          for k in 10s 15s; do
+            if [ "$k" = 10s ]; then sleep 10; else sleep 5; fi
+            xcrun simctl io "$id" screenshot "$p/$k.png" > /dev/null 2>&1
+            sips -s format bmp "$p/$k.png" --out "$p/$k.bmp" > /dev/null 2>&1
+            echo "SN2 sum copy=$COPY at=$k $(python3 bands.py "$p/$k.bmp")"
+          done
+          true
