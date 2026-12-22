@@ -1,0 +1,75 @@
+name: qa-xbl-bigapp3
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+env:
+  N: ${{ inputs.n }}
+  SHA: 561e231e872d3cc9f0e9b01dc8a1821a01f9d80d
+jobs:
+  keepsrc:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: build from a source folder kept on the saved disk
+        shell: bash
+        run: |
+          set +e +o pipefail
+          src="$HOME/.xenoci-disk/home/wiki-src"
+          s=$SECONDS
+          if [ ! -d "$src/.git" ]; then git init -q "$src" && git -C "$src" remote add origin https://github.com/wikimedia/wikipedia-ios; fi
+          git -C "$src" fetch -q --depth 1 origin "$SHA" && git -C "$src" -c advice.detachedHead=false checkout -q "$SHA" || exit 1
+          cd "$src" || exit 1
+          [ -f Configurations/OpenSourceDebug.xcconfig ] || scripts/setup_bundle_id ci || exit 1
+          echo "BC sum how=keepsrc n=$N | source secs=$((SECONDS - s))"
+          echo "BC sum how=keepsrc n=$N | files=$(git ls-files | wc -l | tr -d ' ') chip=$(sysctl -n machdep.cpu.brand_string)"
+          args=(-project Wikipedia.xcodeproj -scheme Wikipedia -destination "generic/platform=iOS Simulator" -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO)
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build "${args[@]}" > "$log" 2>&1
+          rc=$?
+          echo "BC sum how=keepsrc n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") hits=$(grep -ci 'cache hit' "$log") dd=$(du -smL "$HOME/Library/Developer/Xcode/DerivedData" 2> /dev/null | cut -f1)MB"
+          if [ "$rc" != 0 ]; then grep -E 'error:|\*\* BUILD' "$log" | sort -u | head -15 | cut -c1-300; fi
+          grep -iE 'cache (hit|miss)|hits' "$log" | tail -3 | cut -c1-200
+          exit "$rc"
+  compcache:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: wikimedia/wikipedia-ios
+          ref: 561e231e872d3cc9f0e9b01dc8a1821a01f9d80d
+          path: wiki
+      - name: build with the Xcode compilation cache
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd wiki || exit 1
+          scripts/setup_bundle_id ci || exit 1
+          echo "BC sum how=compcache n=$N | files=$(git ls-files | wc -l | tr -d ' ') chip=$(sysctl -n machdep.cpu.brand_string)"
+          args=(-project Wikipedia.xcodeproj -scheme Wikipedia -destination "generic/platform=iOS Simulator" -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES)
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build "${args[@]}" > "$log" 2>&1
+          rc=$?
+          echo "BC sum how=compcache n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") hits=$(grep -ci 'cache hit' "$log") dd=$(du -smL "$HOME/Library/Developer/Xcode/DerivedData" 2> /dev/null | cut -f1)MB"
+          if [ "$rc" != 0 ]; then grep -E 'error:|\*\* BUILD' "$log" | sort -u | head -15 | cut -c1-300; fi
+          grep -iE 'cache (hit|miss)|hits' "$log" | tail -3 | cut -c1-200
+          exit "$rc"
+  again:
+    needs: [keepsrc, compcache]
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-bigapp3.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
