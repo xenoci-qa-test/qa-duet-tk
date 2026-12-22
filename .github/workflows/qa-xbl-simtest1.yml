@@ -1,0 +1,40 @@
+name: qa-xbl-simtest1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sim:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: where simulator test time goes
+        shell: bash
+        env:
+          N: ${{ matrix.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"
+          y=$(find HabitApp -name project.yml | head -1)
+          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$t/gen.log" 2>&1); fi
+          proj=$(find "$PWD/HabitApp" -name '*.xcodeproj' -maxdepth 4 | head -1)
+          [ -n "$proj" ] || { echo "no Xcode project found"; exit 1; }
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid // empty')
+          [ -n "$id" ] || { echo "no iPhone 17 on iOS 27.2"; exit 1; }
+          timed() {
+            name=$1; shift
+            s=$(date +%s); "$@" > "$t/$name.log" 2>&1; rc=$?
+            echo "$name:rc=$rc,s=$(( $(date +%s) - s ))"
+          }
+          state=$(xcrun simctl list devices -j | jq -r --arg u "$id" '.devices[][] | select(.udid == $u) | .state')
+          x=(xcodebuild -project "$proj" -scheme HabitCore -destination "id=$id" CODE_SIGNING_ALLOWED=NO)
+          r1=$(timed build "${x[@]}" build-for-testing)
+          r2=$(timed boot xcrun simctl bootstatus "$id" -b)
+          r3=$(timed test1 "${x[@]}" test-without-building)
+          r4=$(timed test2 "${x[@]}" test-without-building)
+          grep -E 'Test run with|Executed [0-9]+ test|error:' "$t/test1.log" | tail -2
+          echo "SM sum n=$N state=$state | $r1 | $r2 | $r3 | $r4 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
