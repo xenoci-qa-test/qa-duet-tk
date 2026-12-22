@@ -1,0 +1,32 @@
+name: qa-xbl-mactest1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: same tests without a simulator
+        shell: bash
+        env:
+          N: ${{ matrix.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"
+          cd HabitApp || exit 1
+          timed() {
+            name=$1; shift
+            s=$(date +%s); "$@" > "$t/$name.log" 2>&1; rc=$?
+            echo "$name:rc=$rc,s=$(( $(date +%s) - s ))"
+          }
+          r1=$(timed swift_test swift test)
+          r2=$(timed swift_test_again swift test)
+          r3=$(timed xcode_mac xcodebuild -scheme HabitCore -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test)
+          for k in swift_test xcode_mac; do echo "$k: $(grep -hE 'Test run with|Executed [0-9]+ test|error:' "$t/$k.log" | tail -1 | cut -c1-160)"; done
+          echo "MA sum n=$N | $r1 | $r2 | $r3 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
