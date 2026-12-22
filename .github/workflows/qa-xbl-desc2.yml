@@ -1,0 +1,68 @@
+name: qa-xbl-desc2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: show what changed in the build plan
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; w="$HOME/.xenoci-disk/home/qa-dt"
+          mkdir -p "$w"
+          [ -d "$w/syn/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$w/syn"
+          cd "$w/syn" || exit 1
+          x=.build/out/Intermediates.noindex/XCBuildData
+          plans() { find -L "$x" -maxdepth 1 -name '*.xcbuilddata' -exec basename {} \; 2>/dev/null | sort; }
+          plans > "$t/p0"; cp .build/manifest.pif "$t/old.pif" 2>/dev/null
+          s=$(date +%s); swift build --product SwiftParser > "$t/b1.log" 2>&1; rc=$?; b1=$(( $(date +%s) - s ))
+          plans > "$t/p1"
+          cat > "$t/cmp.py" <<'PY'
+          import re, sys
+          secret = re.compile(r'TOKEN|SECRET|JIT|PASSW|API_?KEY|CREDENTIAL', re.I)
+          def parts(p):
+              with open(p, errors='replace') as f:
+                  return {a.strip() for a in re.split(r'[,\n]', f.read()) if a.strip()}
+          def clean(v):
+              if secret.search(v):
+                  return '(hidden) ' + re.sub(r'[^A-Za-z_"].*', '', v)[:40]
+              v = re.sub(r'[0-9a-fA-F]{24,}', 'HEX', v)
+              v = re.sub(r'[A-Za-z0-9+_=-]{60,}', 'LONG', v)
+              return v[:230]
+          a, b = parts(sys.argv[2]), parts(sys.argv[3])
+          for tag, d in (('old', a - b), ('new', b - a)):
+              c = sorted({clean(v) for v in d} - {'"HEX"', '"signature":"HEX"', '"signature":"HEX"}'})
+              print(f'CMP {sys.argv[1]} {tag}: {len(d)} different, {len(c)} kinds')
+              for v in c[:12]:
+                  print(f'CMP   {tag}> {v}')
+          PY
+          if [ "$N" = "2" ]; then
+            python3 "$t/cmp.py" pif "$t/old.pif" .build/manifest.pif
+            old=$(tail -1 "$t/p0"); new=$(comm -13 "$t/p0" "$t/p1" | tail -1)
+            if [ -n "$old" ] && [ -n "$new" ]; then
+              for f in build-request.json manifest.json; do
+                python3 "$t/cmp.py" "$f" "$x/$old/$f" "$x/$new/$f"
+              done
+            fi
+          fi
+          echo "DT sum n=$N rc=$rc first=$b1 plans=$(wc -l < "$t/p0" | tr -d ' ')/$(wc -l < "$t/p1" | tr -d ' ') mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-desc2.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
