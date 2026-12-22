@@ -1,0 +1,72 @@
+name: qa-xbl-watchdev3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: install the watchOS simulator from the whole exported folder
+        shell: bash
+        run: |
+          set +e +o pipefail
+          log="$RUNNER_TEMP/plat.log"
+          d="$RUNNER_TEMP/watch"
+          mkdir -p "$d"
+          t0=$SECONDS
+          xcodebuild -downloadPlatform watchOS -exportPath "$d" > "$log" 2>&1
+          echo "WF3 sum download rc=$? secs=$((SECONDS - t0))"
+          (cd "$d" && find . -type f -exec du -k {} +) | sed 's/^/WF3 sum file kb,path: /'
+          top=$(find "$d" -mindepth 1 -maxdepth 1 | head -1)
+          n=$(find "$d" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+          if [ "$n" != 1 ]; then top="$d"; fi
+          echo "WF3 sum top_items=$n whole=$(basename "$top")"
+          for target in "$top" "$(find "$d" -name '*.dmg' | head -1)"; do
+            t0=$SECONDS
+            xcodebuild -importPlatform "$target" > "$log" 2>&1
+            rc=$?
+            echo "WF3 sum import=$(basename "$target") rc=$rc secs=$((SECONDS - t0)) last=$(tr '\r' '\n' < "$log" | grep -v '^ *$' | tail -1 | cut -c1-300)"
+            if [ "$rc" = 0 ]; then break; fi
+          done
+          state() {
+            echo "WF3 sum $1 images=$(xcrun simctl runtime list -j 2>/dev/null | jq -c '[.[] | select((.runtimeIdentifier // "") | contains("watchOS")) | {state, version, build, kind, unusableError, mounted: (.mountPath != null)}]')"
+            echo "WF3 sum $1 runtimes=$(xcrun simctl list runtimes -j | jq -c '[.runtimes[] | select(.platform == "watchOS") | {isAvailable, availabilityError, bundle: (.bundlePath != null)}]')"
+          }
+          state installed
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("watchOS")) | .value[].udid] | first // empty')
+          echo "WF3 sum device=${id:+yes}"
+          p="$RUNNER_TEMP/Tiny"
+          mkdir -p "$p/Sources/Tiny" "$p/Tests/TinyTests"
+          cd "$p" || exit 1
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Tiny",
+              platforms: [.watchOS(.v10)],
+              products: [.library(name: "Tiny", targets: ["Tiny"])],
+              targets: [.target(name: "Tiny"), .testTarget(name: "TinyTests", dependencies: ["Tiny"])]
+          )
+          EOF
+          echo 'public let answer = 42' > Sources/Tiny/Tiny.swift
+          cat > Tests/TinyTests/TinyTests.swift <<'EOF'
+          import XCTest
+          import Tiny
+
+          final class TinyTests: XCTestCase {
+              func testAnswer() { XCTAssertEqual(answer, 42) }
+          }
+          EOF
+          try() {
+            t0=$SECONDS
+            res="$RUNNER_TEMP/$1.xcresult"
+            xcodebuild -scheme Tiny -destination "platform=watchOS Simulator,id=$id" -destination-timeout 20 -resultBundlePath "$res" CODE_SIGNING_ALLOWED=NO test > "$log" 2>&1
+            rc=$?
+            counts=$(xcrun xcresulttool get test-results summary --path "$res" 2>/dev/null | jq -r '"passed=\(.passedTests) failed=\(.failedTests)"')
+            echo "WF3 sum test=$1 rc=$rc secs=$((SECONDS - t0)) ${counts:-counts=none}"
+            grep -iE 'error:|not available' "$log" | sed 's/.*IDELaunchReport: [^ ]* //' | sort -u | head -3 | cut -c1-700 | sed "s/^/WF3 sum test=$1 msg: /"
+          }
+          try first
+          try second
+          true
