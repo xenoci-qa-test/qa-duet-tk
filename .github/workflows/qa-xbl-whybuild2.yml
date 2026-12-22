@@ -1,0 +1,57 @@
+name: qa-xbl-whybuild2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: compare build records
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          w="$HOME/.xenoci-disk/home/qa-wb2"
+          d="$w/syn"
+          t="$RUNNER_TEMP"
+          mkdir -p "$w"
+          [ -d "$d/.git" ] || git clone -q --depth 1 https://github.com/swiftlang/swift-syntax "$d"
+          cd "$d" || exit 1
+          envs() { for k in $(compgen -e | grep -vE 'XENO|TOKEN|SECRET|KEY|PASS|ACTIONS|PROXY|proxy'); do echo "$k $(printf %s "${!k}" | md5 -q)"; done | sort; }
+          place() { echo "link=$(readlink .build)"; echo "dev_src=$(stat -f %d Sources) dev_build=$(stat -L -f %d .build)"; }
+          recs() { find -L .build -maxdepth 6 \( -name '*.yaml' -o -name '*.db' -o -name '*.pif' \) -exec md5 -r {} + 2>/dev/null | sort -k2; }
+          envs > "$t/env.txt"; place > "$t/place.txt"; recs > "$t/recs.txt"
+          if [ "$N" = "2" ]; then
+            echo "ENV changed: $(comm -13 "$w/env.txt" "$t/env.txt" | cut -d' ' -f1 | tr '\n' ' ')"
+            echo "PLACE before: $(tr '\n' ' ' < "$w/place.txt")"
+            echo "RECS changed before build: $(comm -13 <(sort "$w/recs.txt") <(sort "$t/recs.txt") | wc -l | tr -d ' ')"
+          fi
+          echo "PLACE now: $(tr '\n' ' ' < "$t/place.txt")"
+          echo "TOP: $(ls -A .build/ 2>/dev/null | head -12 | tr '\n' ' ')"
+          touch "$t/stamp"; sleep 2
+          s=$(date +%s); swift build --product SwiftParser > "$t/b.log" 2>&1; rc=$?; bt=$(( $(date +%s) - s ))
+          new=$(find -L .build -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+          recs > "$t/after.txt"
+          if [ "$N" = "2" ]; then
+            echo "RECS changed by build:"
+            comm -13 <(sort "$w/recs.txt") <(sort "$t/after.txt") | cut -d' ' -f2- | head -8
+          fi
+          cp "$t/env.txt" "$t/place.txt" "$w/"; cp "$t/after.txt" "$w/recs.txt"
+          echo "WC sum n=$N rc=$rc build_s=$bt obj_rebuilt=$new recs=$(wc -l < "$t/after.txt" | tr -d ' ') mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-whybuild2.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
