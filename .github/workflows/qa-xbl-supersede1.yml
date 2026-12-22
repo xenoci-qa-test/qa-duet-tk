@@ -1,0 +1,34 @@
+name: qa-xbl-supersede1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+concurrency:
+  group: qa-xbl-supersede1
+  cancel-in-progress: true
+permissions:
+  actions: write
+  contents: read
+jobs:
+  app:
+    runs-on: xenobox-macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build then get superseded
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          h="$HOME/.xenoci-disk/home"
+          prev=0; [ -e "$h/.qa-sup" ] && prev=1
+          s=$(date +%s); xcodebuild -scheme Hello -destination 'platform=macOS' build >/dev/null 2>&1; rc=$?
+          t=$(( $(date +%s) - s ))
+          echo x > "$h/.qa-sup"
+          echo "SU sum n=$N rc=$rc secs=$t prev=$prev at=$(date +%s)"
+          if [ "$N" = "1" ]; then
+            gh workflow run qa-xbl-supersede1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
+            sleep 90
+          fi
