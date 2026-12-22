@@ -1,0 +1,51 @@
+name: qa-xbl-place1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  big:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: swiftlang/swift-syntax
+          path: syn
+      - name: temp folder first, workspace after
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e
+          t="$RUNNER_TEMP"; ws="$GITHUB_WORKSPACE"
+          url=https://github.com/swiftlang/swift-syntax
+          git clone -q --depth 1 "$url" "$t/temp"
+          git clone -q --depth 1 "$url" "$ws/clone"
+          one() {
+            name=$1; cd "$2" || return
+            touch "$t/stamp"; sleep 2
+            swift build --product SwiftParser > "$t/$name.log" 2>&1; rc=$?
+            sec=$(sed -n 's/.*Build complete! (\([0-9.]*\).*/\1/p' "$t/$name.log" | tail -1)
+            new=$(find -L .build -name '*.o' -newer "$t/stamp" | wc -l | tr -d ' ')
+            mods=$(find -L .build -name '*.swiftmodule' -newer "$t/stamp" | wc -l | tr -d ' ')
+            echo "$name:rc=$rc,build=$sec,obj=$new,mods=$mods"
+          }
+          r1=$(one temp "$t/temp")
+          r2=$(one clone "$ws/clone")
+          r3=$(one checkout "$ws/syn")
+          echo "PL sum n=$N | $r1 | $r2 | $r3 | mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))"
+  again:
+    needs: big
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    steps:
+      - name: start second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-place1.yml -R "$GITHUB_REPOSITORY" --ref main -f n=2
