@@ -1,0 +1,105 @@
+name: qa-xbl-platforms3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apps:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build phone and watch apps with an asset catalog
+        shell: bash
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Plat"
+          mkdir -p "$p/App/Assets.xcassets/Brand.colorset"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Plat
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            CODE_SIGNING_ALLOWED: NO
+          targets:
+            PhoneApp:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+              scheme: {testTargets: []}
+            WatchApp:
+              type: application
+              platform: watchOS
+              deploymentTarget: "10.0"
+              sources: [App]
+              settings: {INFOPLIST_KEY_WKApplication: YES}
+              scheme: {testTargets: []}
+          EOF
+          cat > App/PlatApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct PlatApp: App {
+              var body: some Scene {
+                  WindowGroup { Text("hi").foregroundStyle(Color("Brand")) }
+              }
+          }
+          EOF
+          echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
+          echo '{"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"0.1","green":"0.4","blue":"0.9","alpha":"1"}}}],"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Brand.colorset/Contents.json
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1
+          echo "PH3 sum gen rc=$? $(tail -1 "$RUNNER_TEMP/gen.log" | cut -c1-160)"
+          one() {
+            log="$RUNNER_TEMP/plat.log"
+            t0=$SECONDS
+            xcodebuild -project Plat.xcodeproj -scheme "$1" -destination "generic/platform=$2" -destination-timeout 5 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ASSETCATALOG_COMPILER_APPICON_NAME= build > "$log" 2>&1
+            rc=$?
+            e=$(grep -m1 -iE 'error:|not installed|No simulator runtime' "$log" | cut -c1-240)
+            echo "PH3 sum app=$1 platform=[$2] rc=$rc secs=$((SECONDS - t0)) err=${e:-none}"
+          }
+          one PhoneApp 'iOS'
+          one PhoneApp 'iOS Simulator'
+          one WatchApp 'watchOS'
+          one WatchApp 'watchOS Simulator'
+          true
+  moved:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: watchOS, device: Apple Watch Series 11 (46mm)}
+          - {platform: tvOS, device: Apple TV}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: test a package on a simulator GitHub has
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          DEVICE: ${{ matrix.device }}
+        run: |
+          p="$RUNNER_TEMP/Tiny"
+          mkdir -p "$p/Sources/Tiny" "$p/Tests/TinyTests"
+          cd "$p"
+          cat > Package.swift <<'EOF'
+          // swift-tools-version:6.0
+          import PackageDescription
+          let package = Package(
+              name: "Tiny",
+              platforms: [.watchOS(.v10), .tvOS(.v17)],
+              products: [.library(name: "Tiny", targets: ["Tiny"])],
+              targets: [.target(name: "Tiny"), .testTarget(name: "TinyTests", dependencies: ["Tiny"])]
+          )
+          EOF
+          echo 'public let answer = 42' > Sources/Tiny/Tiny.swift
+          cat > Tests/TinyTests/TinyTests.swift <<'EOF'
+          import XCTest
+          import Tiny
+
+          final class TinyTests: XCTestCase {
+              func testAnswer() { XCTAssertEqual(answer, 42) }
+          }
+          EOF
+          echo "PH3 sum moved platform=$PLATFORM device=$DEVICE"
+          xcodebuild -scheme Tiny -destination "platform=$PLATFORM Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test
