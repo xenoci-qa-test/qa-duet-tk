@@ -1,0 +1,47 @@
+name: qa-xbl-firstminute1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    name: First minute ${{ matrix.mode }} ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, quiet]
+        n: [1, 2]
+    env:
+      J: ${{ matrix.mode }}-${{ matrix.n }}
+      MODE: ${{ matrix.mode }}
+    steps:
+      - name: build the same package three times
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          state() { echo "FM sum job=$J $1 load=$(sysctl -n vm.loadavg | tr -d '{}') uptime=$(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = //;s/,.*//')))"; }
+          state start
+          if [ "$MODE" = quiet ]; then
+            sudo -n mdutil -a -i off > md.log 2>&1
+            echo "FM sum job=$J spotlight_off rc=$?"
+          fi
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git pkg || exit 1
+          cd pkg || exit 1
+          one() {
+            rm -rf "$RUNNER_TEMP/out"
+            s=$SECONDS
+            swift build -c release --scratch-path "$RUNNER_TEMP/out" > "$RUNNER_TEMP/$1.log" 2>&1
+            echo "FM sum job=$J build_$1 rc=$? secs=$((SECONDS - s))"
+            state "after_$1"
+          }
+          one first
+          one second
+          ps -Aceo pcpu,time,comm -r > "$RUNNER_TEMP/ps.txt"
+          head -7 "$RUNNER_TEMP/ps.txt"
+          sleep 30
+          one third
+          ps -Aceo time,comm > "$RUNNER_TEMP/cpu.txt"
+          sort -rn -t: -k1,1 -k2,2 "$RUNNER_TEMP/cpu.txt" | head -10
+          exit 0
