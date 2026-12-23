@@ -1,0 +1,50 @@
+name: qa-xbl-why4a
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fail:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [signing, package, scheme, module]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: build an app that fails on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          p="$RUNNER_TEMP/Par"
+          mkdir -p "$p/App"
+          cd "$p"
+          scheme=Par
+          dest="generic/platform=iOS Simulator"
+          sign="CODE_SIGNING_ALLOWED=NO"
+          extra="import SwiftUI"
+          if [ "$KIND" = signing ]; then dest="generic/platform=iOS"; sign="CODE_SIGN_STYLE=Automatic"; fi
+          if [ "$KIND" = scheme ]; then scheme=Pax; fi
+          if [ "$KIND" = module ]; then extra="import Alamofire"; fi
+          cat > project.yml <<'EOF'
+          name: Par
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            SWIFT_VERSION: "5.0"
+          targets:
+            Par:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+          EOF
+          if [ "$KIND" = package ]; then
+            printf '%s\n' '    dependencies:' '      - package: ArgumentParser' 'packages:' '  ArgumentParser:' '    url: https://github.com/apple/swift-argument-parser' '    exactVersion: 99.0.0' >> project.yml
+          fi
+          printf '%s\n' 'import SwiftUI' "$extra" '@main struct ParApp: App { var body: some Scene { WindowGroup { Text("Par") } } }' > App/ParApp.swift
+          xcodegen generate
+          echo "WH sum kind=$KIND | building"
+          xcodebuild build -project Par.xcodeproj -scheme "$scheme" -destination "$dest" "$sign"
