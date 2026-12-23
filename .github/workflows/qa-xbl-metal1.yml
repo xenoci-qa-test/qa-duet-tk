@@ -1,0 +1,138 @@
+name: qa-xbl-metal1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  shaders:
+    name: Metal shaders
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: compile shaders and run one on the GPU
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/m" && cd "$RUNNER_TEMP/m" || exit 1
+          cat > double.metal <<'T'
+          #include <metal_stdlib>
+          using namespace metal;
+          kernel void twice(device float *v [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+              v[i] = v[i] * 2.0;
+          }
+          T
+          cat > main.swift <<'T'
+          import Foundation
+          import Metal
+          guard let gpu = MTLCreateSystemDefaultDevice() else { print("MT gpu none"); exit(3) }
+          let lib = try gpu.makeLibrary(URL: URL(fileURLWithPath: CommandLine.arguments[1]))
+          let pipe = try gpu.makeComputePipelineState(function: lib.makeFunction(name: "twice")!)
+          let n = 1_000_000
+          let input = [Float](repeating: 21, count: n)
+          let buf = gpu.makeBuffer(bytes: input, length: n * 4, options: .storageModeShared)!
+          let t = Date()
+          let cmd = gpu.makeCommandQueue()!.makeCommandBuffer()!
+          let enc = cmd.makeComputeCommandEncoder()!
+          enc.setComputePipelineState(pipe)
+          enc.setBuffer(buf, offset: 0, index: 0)
+          enc.dispatchThreads(MTLSize(width: n, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+          enc.endEncoding()
+          cmd.commit()
+          cmd.waitUntilCompleted()
+          let out = buf.contents().bindMemory(to: Float.self, capacity: n)
+          let good = (0..<n).allSatisfy { out[$0] == 42 }
+          print("MT gpu name=\(gpu.name) allRight=\(good) ms=\(Int(Date().timeIntervalSince(t) * 1000)) error=\(cmd.error.map { "\($0)" } ?? "none")")
+          exit(good ? 0 : 4)
+          T
+          echo "MT sum chip=$(sysctl -n machdep.cpu.brand_string)"
+          if ! xcrun metal --version > v.log 2>&1; then
+            echo "MT sum toolchain=missing $(tail -1 v.log | cut -c1-160)"
+            s=$SECONDS
+            xcodebuild -downloadComponent MetalToolchain > d.log 2>&1
+            echo "MT sum download rc=$? secs=$((SECONDS - s)) $(tail -1 d.log | cut -c1-160)"
+          else
+            echo "MT sum toolchain=present $(head -1 v.log | cut -c1-120)"
+          fi
+          bad=0
+          for sdk in macosx iphoneos iphonesimulator; do
+            s=$SECONDS
+            xcrun -sdk "$sdk" metal -c double.metal -o "$sdk.air" > c.log 2>&1 && xcrun -sdk "$sdk" metallib "$sdk.air" -o "$sdk.metallib" >> c.log 2>&1
+            rc=$?
+            echo "MT sum sdk=$sdk rc=$rc secs=$((SECONDS - s)) bytes=$(stat -f %z "$sdk.metallib" 2>/dev/null)"
+            [ "$rc" = 0 ] || { bad=1; tail -5 c.log; }
+          done
+          swiftc main.swift -o run > s.log 2>&1 || { tail -10 s.log; exit 1; }
+          ./run macosx.metallib
+          rc=$?
+          echo "MT sum gpu_run rc=$rc"
+          [ "$bad" = 0 ] && [ "$rc" = 0 ]
+  broken:
+    name: Broken shader
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build a package whose shader has a mistake
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/Glow/Sources/Glow" && cd "$RUNNER_TEMP/Glow" || exit 1
+          cat > Package.swift <<'T'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(
+              name: "Glow",
+              platforms: [.iOS(.v17)],
+              products: [.library(name: "Glow", targets: ["Glow"])],
+              targets: [.target(name: "Glow", resources: [.process("Glow.metal")])]
+          )
+          T
+          echo 'public let glowVersion = 1' > Sources/Glow/Glow.swift
+          cat > Sources/Glow/Glow.metal <<'T'
+          #include <metal_stdlib>
+          using namespace metal;
+          [[ stitchable ]] half4 glow(float2 position, half4 color) {
+              return colour * 1.2;
+          }
+          T
+          xcodebuild build -scheme Glow -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+          rc=$?
+          echo "MT sum broken rc=$rc"
+          exit "$rc"
+  cmake:
+    name: CMake library
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build a C++ library for iPhone and simulator
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/c" && cd "$RUNNER_TEMP/c" || exit 1
+          cat > CMakeLists.txt <<'T'
+          cmake_minimum_required(VERSION 3.22)
+          project(calc CXX)
+          set(CMAKE_CXX_STANDARD 20)
+          add_library(calc STATIC calc.cpp)
+          T
+          cat > calc.cpp <<'T'
+          #include <numeric>
+          #include <vector>
+          extern "C" int calc_sum(int n) {
+              std::vector<int> v(n);
+              std::iota(v.begin(), v.end(), 1);
+              return std::accumulate(v.begin(), v.end(), 0);
+          }
+          T
+          bad=0
+          for sdk in iphoneos iphonesimulator; do
+            for gen in Xcode "Unix Makefiles"; do
+              dir="$sdk-${gen%% *}"
+              s=$SECONDS
+              cmake -S . -B "$dir" -G "$gen" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_BUILD_TYPE=Release > "$dir.log" 2>&1 \
+                && cmake --build "$dir" --config Release >> "$dir.log" 2>&1
+              rc=$?
+              lib=$(find "$dir" -name libcalc.a | head -1)
+              echo "MT sum cmake=$dir rc=$rc secs=$((SECONDS - s)) arch=$(lipo -archs "$lib" 2>/dev/null) platform=$(otool -l "$lib" 2>/dev/null | awk '/platform/ {print $2; exit}')"
+              [ "$rc" = 0 ] || { bad=1; tail -8 "$dir.log"; }
+            done
+          done
+          exit "$bad"
