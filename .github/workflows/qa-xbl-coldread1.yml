@@ -1,0 +1,63 @@
+name: qa-xbl-coldread1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    name: First build ${{ matrix.mode }} ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, preread]
+        n: [1, 2]
+    env:
+      J: ${{ matrix.mode }}-${{ matrix.n }}
+      MODE: ${{ matrix.mode }}
+    steps:
+      - name: build with cold and warm files
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          disk() { iostat -Id | tail -1 | awk '{for (i = 3; i <= NF; i += 3) s += $i; printf "%d", s}'; }
+          busy() { ps -Aceo time,comm | grep -E 'syspolicyd|XprotectService|trustd|diskimagesiod' | awk '{printf "%s=%s ", $2, $1}'; }
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git pkg || exit 1
+          if [ "$MODE" = preread ]; then
+            tools="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr"
+            sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            s=$SECONDS
+            d=$(disk)
+            find "$tools/bin" "$tools/lib/swift/macosx" "$tools/lib/swift/host" "$sdk/usr" -type f -print0 | xargs -0 -P 8 -n 50 cat > /dev/null
+            echo "CR sum job=$J preread secs=$((SECONDS - s)) disk_mb=$(($(disk) - d))"
+          fi
+          cd pkg || exit 1
+          one() {
+            rm -rf "$RUNNER_TEMP/out"
+            s=$SECONDS
+            d=$(disk)
+            echo "CR sum job=$J before_$1 $(busy)"
+            swift build -c release --scratch-path "$RUNNER_TEMP/out" > "$RUNNER_TEMP/$1.log" 2>&1
+            echo "CR sum job=$J build_$1 rc=$? secs=$((SECONDS - s)) disk_mb=$(($(disk) - d))"
+          }
+          one first
+          one second
+          sudo -n purge
+          echo "CR sum job=$J purge rc=$?"
+          one purged
+          echo "CR sum job=$J end $(busy)"
+          exit 0
+  script:
+    name: Script without permission
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    steps:
+      - name: run the build script
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p scripts
+          printf '#!/bin/bash\necho building\n' > scripts/build.sh
+          chmod 644 scripts/build.sh
+          ./scripts/build.sh
