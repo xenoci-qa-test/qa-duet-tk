@@ -1,36 +1,63 @@
 name: qa-xbl-archive1
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
 permissions:
   contents: read
+  actions: write
 jobs:
   archive:
-    strategy:
-      fail-fast: false
-      matrix:
-        copy: [a, b, c, d]
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
+    env:
+      N: ${{ inputs.n }}
     steps:
       - uses: actions/checkout@v4
-      - name: archive with Xcode 26.5
+      - name: make a release archive without signing
         shell: bash
-        env:
-          COPY: ${{ matrix.copy }}
         run: |
           set +e +o pipefail
-          export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
-          y=$(find HabitApp -name project.yml | head -1)
-          if [ -n "$y" ]; then (cd "$(dirname "$y")" && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1); fi
-          log="$RUNNER_TEMP/archive.log"
-          arc="$RUNNER_TEMP/Habit.xcarchive"
-          t0=$SECONDS
-          xcodebuild -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -configuration Release -destination 'generic/platform=iOS' -archivePath "$arc" CODE_SIGNING_ALLOWED=NO archive > "$log" 2>&1
+          cd HabitApp/Xcode && xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || { cat "$RUNNER_TEMP/gen.log"; exit 1; }
+          a="$RUNNER_TEMP/Habit.xcarchive"
+          s=$SECONDS
+          xcodebuild archive -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS" -archivePath "$a" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/a.log" 2>&1
           rc=$?
-          secs=$((SECONDS - t0))
-          e=$(grep -m1 'error:' "$log" | cut -c1-220)
-          echo "AR1 sum copy=$COPY rc=$rc secs=$secs err=${e:-none}"
-          app=$(find "$arc/Products/Applications" -maxdepth 1 -name '*.app' 2>/dev/null | head -1)
-          val() { plutil -extract "$1" raw "$app/Info.plist" 2>/dev/null || echo none; }
-          echo "AR1 sum copy=$COPY selected=$(xcodebuild -version | tr '\n' ' ') app_xcode=$(val DTXcode) app_build=$(val DTXcodeBuild) app_sdk=$(val DTSDKName)"
-          echo "AR1 sum copy=$COPY dsyms=$(find "$arc/dSYMs" -maxdepth 1 -name '*.dSYM' 2>/dev/null | wc -l | tr -d ' ') extensions=$(find "$app/PlugIns" -maxdepth 1 -name '*.appex' 2>/dev/null | wc -l | tr -d ' ') app_kb=$(du -sk "$app" 2>/dev/null | cut -f1)"
-          true
+          echo "AV sum n=$N | archive rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c '^SwiftCompile' "$RUNNER_TEMP/a.log") chip=$(sysctl -n machdep.cpu.brand_string)"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$RUNNER_TEMP/a.log" | sort -u | head -8 | cut -c1-300; exit "$rc"; fi
+          app="$a/Products/Applications/HabitTracker.app"
+          echo "AV sum n=$N | archive=$(du -sm "$a" | cut -f1)MB app=$(du -sk "$app" | cut -f1)KB dsyms=$(ls "$a/dSYMs" | tr '\n' ' ') widget=$(ls "$app/PlugIns" | tr '\n' ' ')"
+          bin=$(dwarfdump --uuid "$app/HabitTracker" | awk '{print $2}')
+          sym=$(dwarfdump --uuid "$a/dSYMs/HabitTracker.app.dSYM" | awk '{print $2}')
+          same=no; [ -n "$bin" ] && [ "$bin" = "$sym" ] && same=yes
+          echo "AV sum n=$N | archs=$(lipo -archs "$app/HabitTracker") dsym_matches_app=$same"
+          [ "$same" = yes ]
+  export:
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: export without a certificate, fails on purpose
+        shell: bash
+        run: |
+          cd HabitApp/Xcode
+          xcodegen generate
+          a="$RUNNER_TEMP/Habit.xcarchive"
+          xcodebuild archive -quiet -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS" -archivePath "$a" CODE_SIGNING_ALLOWED=NO
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' '<key>method</key><string>release-testing</string>' '<key>signingStyle</key><string>manual</string>' '</dict></plist>' > "$RUNNER_TEMP/e.plist"
+          echo "AV sum export | starting"
+          xcodebuild -exportArchive -archivePath "$a" -exportOptionsPlist "$RUNNER_TEMP/e.plist" -exportPath "$RUNNER_TEMP/out"
+  again:
+    needs: archive
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the second run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-archive1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
