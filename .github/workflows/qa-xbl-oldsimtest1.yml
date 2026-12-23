@@ -1,0 +1,49 @@
+name: qa-xbl-oldsimtest1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sim:
+    name: Build for iOS 27.1 on Mac ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: build for the iOS 27.1 simulator
+        shell: bash
+        run: |
+          echo "OS sum mac=$J yarn=$(command -v yarn || echo none) ios271=$(xcrun simctl list runtimes | grep -c 'iOS 27.1')"
+          cd HabitApp
+          xcodebuild build -scheme HabitCore -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.1' -derivedDataPath "$RUNNER_TEMP/dd"
+          echo "OS sum mac=$J build ok"
+  gomobile:
+    name: Go library for iPhone
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - name: make an xcframework from Go
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/gm/hello" && cd "$RUNNER_TEMP/gm"
+          printf 'package hello\n\n// Greet says hello.\nfunc Greet(name string) string { return "Hello, " + name }\n' > hello/hello.go
+          go mod init example.com/gm
+          s=$SECONDS
+          go get -tool golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          echo "OS sum go_setup secs=$((SECONDS - s)) $(go version)"
+          s=$SECONDS
+          gomobile bind -target=ios,iossimulator -o Hello.xcframework ./hello
+          echo "OS sum go_bind secs=$((SECONDS - s)) size=$(du -sh Hello.xcframework | cut -f1)"
+          ls Hello.xcframework
+          grep -h Greet Hello.xcframework/*/*.framework/Headers/Hello.objc.h | head -2
