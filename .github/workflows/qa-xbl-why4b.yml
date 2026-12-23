@@ -1,0 +1,53 @@
+name: qa-xbl-why4b
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fail:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [linker, plist, script, samename]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: build an app that fails on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          p="$RUNNER_TEMP/Par"
+          mkdir -p "$p/App/One" "$p/App/Two"
+          cd "$p"
+          args=(CODE_SIGNING_ALLOWED=NO)
+          cat > project.yml <<'EOF'
+          name: Par
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            SWIFT_VERSION: "5.0"
+            ENABLE_USER_SCRIPT_SANDBOXING: NO
+          targets:
+            Par:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+          EOF
+          printf '%s\n' 'import SwiftUI' '@main struct ParApp: App { var body: some Scene { WindowGroup { Text("Par") } } }' > App/ParApp.swift
+          case "$KIND" in
+            linker)
+              printf '%s\n' '@_silgen_name("qa_missing_function") func qaMissing()' 'public func useMissing() { qaMissing() }' > App/One/Link.swift ;;
+            plist)
+              args+=(GENERATE_INFOPLIST_FILE=NO INFOPLIST_FILE=Missing/Info.plist) ;;
+            script)
+              printf '%s\n' '    preBuildScripts:' '      - name: QA style check' '        basedOnDependencyAnalysis: false' '        script: |' '          echo "style check found 2 problems"' '          exit 3' >> project.yml ;;
+            samename)
+              echo 'struct SameA {}' > App/One/Same.swift
+              echo 'struct SameB {}' > App/Two/Same.swift ;;
+          esac
+          xcodegen generate
+          echo "WH sum kind=$KIND | building"
+          xcodebuild build -project Par.xcodeproj -scheme Par -destination "generic/platform=iOS Simulator" "${args[@]}"
