@@ -1,49 +1,107 @@
 name: qa-xbl-samepath1
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
 permissions:
   contents: read
+  actions: write
+env:
+  N: ${{ inputs.n }}
+  SCRIPT: |
+    set +e +o pipefail
+    disk="$HOME/.xenoci-disk"
+    dd="$HOME/Library/Developer/Xcode/DerivedData"
+    p="$RUNNER_TEMP/Log"
+    mkdir -p "$p/App" "$p/Kit"
+    cd "$p" || exit 1
+    cat > project.yml <<'EOF'
+    name: Log
+    options:
+      bundleIdPrefix: com.example.qa
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+    packages:
+      CocoaLumberjack:
+        url: https://github.com/CocoaLumberjack/CocoaLumberjack.git
+        from: 3.8.5
+    targets:
+      Kit:
+        type: framework
+        platform: iOS
+        deploymentTarget: "17.0"
+        sources: [Kit]
+        dependencies:
+          - package: CocoaLumberjack
+            product: CocoaLumberjack
+        settings:
+          DEFINES_MODULE: YES
+      Log:
+        type: application
+        platform: iOS
+        deploymentTarget: "17.0"
+        sources: [App]
+        dependencies:
+          - target: Kit
+          - package: CocoaLumberjack
+            product: CocoaLumberjackSwift
+    schemes:
+      Log:
+        build:
+          targets:
+            Log: all
+    EOF
+    echo '@import Foundation; @interface KitLog : NSObject + (void)hello; @end' > Kit/KitLog.h
+    printf '%s\n' '#import "KitLog.h"' '@import CocoaLumberjack;' '@implementation KitLog' '+ (void)hello { [DDLog addLogger:[DDOSLogger sharedInstance]]; }' '@end' > Kit/KitLog.m
+    cat > App/LogApp.swift <<'EOF'
+    import CocoaLumberjackSwift
+    import SwiftUI
+
+    @main
+    struct LogApp: App {
+        init() { DDLogInfo("hello") }
+        var body: some Scene { WindowGroup { Text("Log") } }
+    }
+    EOF
+    if [ "$KIND" = broken ] && [ "$N" = 2 ]; then echo 'let habitCount: Int = "three"' > App/Broken.swift; fi
+    xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+    echo "SP sum kind=$KIND n=$N | chip=$(sysctl -n machdep.cpu.brand_string) disk_real=$(cd "$disk" 2> /dev/null && pwd -P) dd_real=$(cd "$dd" 2> /dev/null && pwd -P) folders=$(ls "$dd" 2> /dev/null | grep -c '^Log-')"
+    log="$RUNNER_TEMP/build.log"
+    s=$SECONDS
+    xcodebuild build -project Log.xcodeproj -scheme Log -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO > "$log" 2>&1
+    rc=$?
+    echo "SP sum kind=$KIND n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") folders=$(ls "$dd" 2> /dev/null | grep -c '^Log-') dd=$(du -smL "$dd" 2> /dev/null | cut -f1)MB"
+    if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -8 | cut -c1-600; fi
+    exit "$rc"
 jobs:
-  plain:
+  steady:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     steps:
-      - name: write one small file
+      - name: build the same app every run
         shell: bash
-        run: |
-          date -u > "$HOME/.xenoci-disk/home/.qa-sp"
-          echo "SP1 sum kind=plain wrote=$(cat "$HOME/.xenoci-disk/home/.qa-sp")"
-  spm:
+        env:
+          KIND: steady
+        run: printf '%s\n' "$SCRIPT" > "$RUNNER_TEMP/go.sh" && bash "$RUNNER_TEMP/go.sh"
+  broken:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-      - name: swift build in the workspace
+      - name: build with a compile error in run 2 only
         shell: bash
-        run: |
-          t0=$SECONDS
-          swift build > "$RUNNER_TEMP/b.log" 2>&1
-          echo "SP1 sum kind=spm rc=$? secs=$((SECONDS - t0))"
-  xcode:
+        env:
+          KIND: broken
+        run: printf '%s\n' "$SCRIPT" > "$RUNNER_TEMP/go.sh" && bash "$RUNNER_TEMP/go.sh"
+  again:
+    needs: [steady, broken]
+    if: always() && inputs.n != '3'
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - name: xcodebuild with the default build folder
+      - name: start the next run
         shell: bash
-        run: |
-          t0=$SECONDS
-          xcodebuild -scheme Hello -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/b.log" 2>&1
-          echo "SP1 sum kind=xcode rc=$? secs=$((SECONDS - t0))"
-  sim:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    steps:
-      - name: leave a simulator running
-        shell: bash
-        run: |
-          set +e +o pipefail
-          id=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
-          t0=$SECONDS
-          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
-          echo "SP1 sum kind=sim boot rc=$? secs=$((SECONDS - t0))"
-          true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-samepath1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
