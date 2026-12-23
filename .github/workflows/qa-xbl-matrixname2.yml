@@ -1,0 +1,93 @@
+name: qa-xbl-matrixname2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  paren:
+    name: iOS app (${{ matrix.xcode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        xcode: ["26.6", "27.2"]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          X: ${{ matrix.xcode }}
+        run: |
+          set +e +o pipefail
+          export DEVELOPER_DIR="/Applications/Xcode_$X.app/Contents/Developer"
+          home="$HOME/.xenoci-disk/home"
+          seen=$(cat "$home"/.qa-mq-* 2> /dev/null | sort | tr '\n' ' ')
+          log="$RUNNER_TEMP/build.log"
+          cd HabitApp || exit 1
+          s=$SECONDS
+          xcodebuild -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "MQ sum n=$N xcode=$X | rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c '^SwiftCompile' "$log") chip=$(sysctl -n machdep.cpu.brand_string) saved_before=[${seen:-none}]"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -5; fi
+          echo "$X-run$N" > "$home/.qa-mq-$X-$N"
+          exit "$rc"
+  race:
+    name: Thread check
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: test with a data race on purpose
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/rc/Sources/RC" "$RUNNER_TEMP/rc/Tests/RCTests"
+          cd "$RUNNER_TEMP/rc" || exit 1
+          cat > Package.swift <<'S'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "RC", products: [.library(name: "RC", targets: ["RC"])], targets: [.target(name: "RC"), .testTarget(name: "RCTests", dependencies: ["RC"])])
+          S
+          cat > Sources/RC/Counter.swift <<'S'
+          public final class Counter {
+              public var value = 0
+              public init() {}
+              public func add() { value += 1 }
+          }
+          S
+          cat > Tests/RCTests/CounterTests.swift <<'S'
+          import Foundation
+          import XCTest
+          @testable import RC
+          final class CounterTests: XCTestCase {
+              func testRace() {
+                  let c = Counter()
+                  DispatchQueue.concurrentPerform(iterations: 2000) { _ in c.add() }
+                  XCTAssertGreaterThan(c.value, 0)
+              }
+          }
+          S
+          s=$SECONDS
+          swift test --sanitize=thread 2>&1 | tee out.log
+          rc=${PIPESTATUS[0]}
+          echo "RACE sum rc=$rc secs=$((SECONDS - s)) reports=$(grep -c 'WARNING: ThreadSanitizer' out.log)"
+          exit "$rc"
+  again:
+    needs: paren
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-matrixname2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
