@@ -1,0 +1,108 @@
+name: qa-xbl-rustios2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  plain:
+    name: Rust library default folders
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build a Rust library for iPhone
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          K: plain
+        run: &rust |
+          set +e +o pipefail
+          if [ "$K" = kept ]; then
+            base="$HOME/.xenoci-disk/home/qa-rust"
+            mkdir -p "$base"
+            export CARGO_HOME="$base/cargo" CARGO_TARGET_DIR="$base/target"
+          else
+            export CARGO_HOME="$HOME/.cargo"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          s=$SECONDS
+          rustup target add aarch64-apple-ios > /dev/null 2>&1
+          echo "RJ sum n=$N kind=$K | target secs=$((SECONDS - s)) $(rustc --version) saved_before=$(du -sh "${base:-/none}" 2> /dev/null | cut -f1)"
+          mkdir -p "$RUNNER_TEMP/core/src" && cd "$RUNNER_TEMP/core" || exit 1
+          cat > Cargo.toml <<'T'
+          [package]
+          name = "core_ffi"
+          version = "0.1.0"
+          edition = "2021"
+          [lib]
+          crate-type = ["staticlib", "rlib"]
+          [dependencies]
+          serde = { version = "1", features = ["derive"] }
+          serde_json = "1"
+          regex = "1"
+          tokio = { version = "1", features = ["full"] }
+          image = "0.25"
+          clap = { version = "4", features = ["derive"] }
+          T
+          cat > src/lib.rs <<'T'
+          use serde::Deserialize;
+
+          #[derive(Deserialize)]
+          pub struct Item {
+              pub name: String,
+              pub count: u32,
+          }
+
+          pub fn total(json: &str) -> u32 {
+              let items: Vec<Item> = serde_json::from_str(json).unwrap_or_default();
+              let word = regex::Regex::new("^[a-z]+$").unwrap();
+              items.iter().filter(|i| word.is_match(&i.name)).map(|i| i.count).sum()
+          }
+
+          #[no_mangle]
+          pub extern "C" fn core_demo_total() -> u32 {
+              total(r#"[{"name":"apple","count":2},{"name":"Pear","count":5}]"#)
+          }
+
+          #[test]
+          fn adds_only_lowercase_names() {
+              assert_eq!(core_demo_total(), 2);
+          }
+          T
+          s=$SECONDS
+          cargo build --release --target aarch64-apple-ios 2>&1 | tee "$RUNNER_TEMP/b.log" | tail -2
+          rc=${PIPESTATUS[0]}
+          lib="${CARGO_TARGET_DIR:-target}/aarch64-apple-ios/release/libcore_ffi.a"
+          echo "RJ sum n=$N kind=$K | build rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c 'Compiling' "$RUNNER_TEMP/b.log") lib=$(du -h "$lib" 2> /dev/null | cut -f1) arch=$(lipo -archs "$lib" 2> /dev/null)"
+          s=$SECONDS
+          cargo test 2>&1 | grep -E 'test result|error' | head -3
+          rt=${PIPESTATUS[0]}
+          echo "RJ sum n=$N kind=$K | test rc=$rt secs=$((SECONDS - s))"
+          [ "$rc" = 0 ] && [ "$rt" = 0 ]
+  kept:
+    name: Rust library kept folders
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build a Rust library for iPhone
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          K: kept
+        run: *rust
+  again:
+    needs: [plain, kept]
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-rustios2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
