@@ -1,0 +1,127 @@
+name: qa-xbl-electron2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  app:
+    name: Electron app
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    env:
+      N: ${{ inputs.n }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - &files
+        name: write the project
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/desk" && cd "$RUNNER_TEMP/desk"
+          cat > package.json <<'T'
+          {
+            "name": "tiny-desk",
+            "version": "1.0.0",
+            "description": "tiny",
+            "author": "QA",
+            "main": "main.js",
+            "build": {
+              "appId": "dev.example.tinydesk",
+              "productName": "TinyDesk",
+              "publish": null,
+              "files": ["main.js"],
+              "mac": { "identity": "-", "hardenedRuntime": false }
+            }
+          }
+          T
+          cat > main.js <<'T'
+          const { app, BrowserWindow } = require("electron");
+          const fs = require("fs");
+          const t0 = Date.now();
+          app.whenReady().then(async () => {
+            const win = new BrowserWindow({ width: 400, height: 300, show: true });
+            await win.loadURL("data:text/html,<h1>TinyDesk</h1>");
+            const title = await win.webContents.executeJavaScript("document.querySelector('h1').textContent");
+            console.log("page=" + title + " ms=" + (Date.now() - t0));
+            try {
+              const shot = await win.webContents.capturePage();
+              if (process.env.SHOT) fs.writeFileSync(process.env.SHOT, shot.toPNG());
+              console.log("shot=" + shot.getSize().width + "x" + shot.getSize().height);
+            } catch (e) {
+              console.log("shot failed: " + e.message);
+            }
+            app.quit();
+          });
+          T
+      - name: install, package and open the app
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP/desk" || exit 1
+          size() { du -smL "$1" 2>/dev/null | cut -f1; }
+          caches="$HOME/Library/Caches"
+          echo "EM sum n=$N node_options=$(echo "${NODE_OPTIONS:-none}" | tr ' ' '\n' | sed 's/=.*//' | tr '\n' ' ')"
+          echo "EM sum n=$N before npm_mb=$(size "$HOME/.npm") electron_mb=$(size "$caches/electron") builder_mb=$(size "$caches/electron-builder")"
+          s=$SECONDS
+          npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0 > i.log 2>&1
+          echo "EM sum n=$N install rc=$? secs=$((SECONDS - s))"
+          s=$SECONDS
+          npx electron-builder --mac dmg --arm64 --publish never > b.log 2>&1
+          rc=$?
+          echo "EM sum n=$N package rc=$rc secs=$((SECONDS - s)) dmg_mb=$(du -sm dist/*.dmg 2>/dev/null | cut -f1)"
+          [ "$rc" = 0 ] || { tail -25 b.log | cut -c1-240; exit "$rc"; }
+          s=$SECONDS
+          SHOT="$PWD/shot.png" dist/mac-arm64/TinyDesk.app/Contents/MacOS/TinyDesk > r.log 2>&1 &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null && [ $((SECONDS - s)) -lt 40 ]; do sleep 1; done
+          kill -9 "$pid" 2>/dev/null
+          wait "$pid"
+          rc=$?
+          echo "EM sum n=$N open rc=$rc secs=$((SECONDS - s)) $(grep -E '^(page|shot)' r.log | tr '\n' ' ') png_bytes=$(wc -c < shot.png | tr -d ' ')"
+          [ "$rc" = 0 ] || tail -10 r.log | cut -c1-240
+          echo "EM sum n=$N after npm_mb=$(size "$HOME/.npm") electron_mb=$(size "$caches/electron") builder_mb=$(size "$caches/electron-builder") linked=$(ls -ld "$HOME/.npm" "$caches/electron" 2>/dev/null | grep -c -- '->')"
+          exit "$rc"
+      - name: start run 2
+        if: inputs.n == '1'
+        run: gh workflow run qa-xbl-electron2.yml -R "$GITHUB_REPOSITORY" -f n=2
+  broken:
+    name: Electron app with a missing file
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - *files
+      - name: package without settings.js
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/desk"
+          echo 'module.exports = { theme: "dark" };' > settings.js
+          { echo 'const settings = require("./settings");'; cat main.js; } > m && mv m main.js
+          npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0
+          npx electron-builder --mac dir --arm64 --publish never
+      - name: open the packaged app and read the screen
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/desk"
+          cat > read.swift <<'T'
+          import AppKit
+          import Vision
+          let image = NSImage(contentsOfFile: CommandLine.arguments[1])!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+          print("EM sum screen \(image.width)x\(image.height)")
+          let request = VNRecognizeTextRequest()
+          try VNImageRequestHandler(cgImage: image).perform([request])
+          for item in request.results ?? [] { print("EM screen:", item.topCandidates(1).first?.string ?? "") }
+          T
+          swiftc read.swift -o read
+          dist/mac-arm64/TinyDesk.app/Contents/MacOS/TinyDesk > r.log 2>&1 &
+          pid=$!
+          sleep 12
+          if kill -0 "$pid"; then echo "EM sum app still open after 12s"; else echo "EM sum app closed"; fi
+          screencapture -x screen.png && ./read screen.png | head -40 | cut -c1-200
+          echo "EM sum app log lines=$(wc -l < r.log | tr -d ' ')"
+          cut -c1-200 r.log | tail -5
+          kill -9 "$pid"
+          exit 1
