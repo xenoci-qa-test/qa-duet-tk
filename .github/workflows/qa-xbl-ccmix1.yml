@@ -1,0 +1,106 @@
+name: qa-xbl-ccmix1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+env:
+  N: ${{ inputs.n }}
+  SCRIPT: |
+    set +e +o pipefail
+    disk="$HOME/.xenoci-disk"
+    dd="$HOME/Library/Developer/Xcode/DerivedData"
+    p="$RUNNER_TEMP/Log"
+    mkdir -p "$p/App" "$p/Kit"
+    cd "$p" || exit 1
+    cat > project.yml <<'EOF'
+    name: Log
+    options:
+      bundleIdPrefix: com.example.qa
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+    packages:
+      CocoaLumberjack:
+        url: https://github.com/CocoaLumberjack/CocoaLumberjack.git
+        from: 3.8.5
+    targets:
+      Kit:
+        type: framework
+        platform: iOS
+        deploymentTarget: "17.0"
+        sources: [Kit]
+        dependencies:
+          - package: CocoaLumberjack
+            product: CocoaLumberjack
+        settings:
+          DEFINES_MODULE: YES
+      Log:
+        type: application
+        platform: iOS
+        deploymentTarget: "17.0"
+        sources: [App]
+        dependencies:
+          - target: Kit
+          - package: CocoaLumberjack
+            product: CocoaLumberjackSwift
+    schemes:
+      Log:
+        build:
+          targets:
+            Log: all
+    EOF
+    echo '@import Foundation; @interface KitLog : NSObject + (void)hello; @end' > Kit/KitLog.h
+    printf '%s\n' '#import "KitLog.h"' '@import CocoaLumberjack;' '@implementation KitLog' '+ (void)hello { [DDLog addLogger:[DDOSLogger sharedInstance]]; }' '@end' > Kit/KitLog.m
+    cat > App/LogApp.swift <<'EOF'
+    import CocoaLumberjackSwift
+    import SwiftUI
+
+    @main
+    struct LogApp: App {
+        init() { DDLogInfo("hello") }
+        var body: some Scene { WindowGroup { Text("Log") } }
+    }
+    EOF
+    xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || tail -5 "$RUNNER_TEMP/gen.log"
+    echo "CM sum kind=$KIND n=$N | chip=$(sysctl -n machdep.cpu.brand_string) disk_real=$(cd "$disk" 2> /dev/null && pwd -P) dd_real=$(cd "$dd" 2> /dev/null && pwd -P) folders=$(ls "$dd" 2> /dev/null | grep -c '^Log-')"
+    log="$RUNNER_TEMP/build.log"
+    s=$SECONDS
+    xcodebuild build -project Log.xcodeproj -scheme Log -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES > "$log" 2>&1
+    rc=$?
+    echo "CM sum kind=$KIND n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") both=$(grep -c 'is defined in both' "$log") modulecaches=$(ls "$dd/ModuleCache.noindex" 2> /dev/null | grep -vc modulevalidation) dd=$(du -smL "$dd" 2> /dev/null | cut -f1)MB"
+    if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -8 | cut -c1-600; fi
+    exit "$rc"
+jobs:
+  first:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: build with the compilation cache on
+        shell: bash
+        env:
+          KIND: first
+        run: printf '%s\n' "$SCRIPT" > "$RUNNER_TEMP/go.sh" && bash "$RUNNER_TEMP/go.sh"
+  second:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: build with the compilation cache on
+        shell: bash
+        env:
+          KIND: second
+        run: printf '%s\n' "$SCRIPT" > "$RUNNER_TEMP/go.sh" && bash "$RUNNER_TEMP/go.sh"
+  again:
+    needs: [first, second]
+    if: always() && inputs.n != '4'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-xbl-ccmix1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
