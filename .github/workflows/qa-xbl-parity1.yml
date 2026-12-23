@@ -1,0 +1,57 @@
+name: qa-xbl-parity1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: Tools GitHub has
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: compare with the published tool list of the GitHub image
+        shell: bash
+        run: |
+          set +e +o pipefail
+          check() {
+            group=$1; shift; have=""; miss=""
+            for t in "$@"; do
+              if command -v "$t" > /dev/null 2>&1; then have="$have $t"; else miss="$miss $t"; fi
+            done
+            echo "PT sum group=$group have:${have:- none} | missing:${miss:- none}"
+          }
+          echo "PT sum chip=$(sysctl -n machdep.cpu.brand_string)"
+          check languages dotnet gcc-14 gfortran-14 kotlin node perl python3 ruby go rustc cargo pwsh
+          check packages bundle carthage pod brew npm pip3 pipx vcpkg yarn ant mvn gradle
+          check utilities 7z aria2c azcopy bazel bazelisk gtar wget gpg jq yq packer pkg-config unxip zstd ninja git-lfs gh
+          check cloud aws sam az bicep
+          check apple fastlane swiftformat swiftlint xcbeautify xcpretty xcodes cmake
+          check browsers chromedriver msedgedriver geckodriver safaridriver
+          apps=""
+          for a in "Google Chrome" "Microsoft Edge" Firefox Safari; do [ -d "/Applications/$a.app" ] && apps="$apps [$a]"; done
+          echo "PT sum browser_apps:${apps:- none}"
+          java -version > j.log 2>&1 && jv=works || jv=missing
+          vars=""
+          for v in JAVA_HOME_17_arm64 JAVA_HOME_21_arm64 ANDROID_HOME ANDROID_SDK_ROOT CHROMEWEBDRIVER; do [ -n "${!v}" ] && vars="$vars $v"; done
+          echo "PT sum java=$jv vars:${vars:- none}"
+      - name: time to install the common missing ones
+        shell: bash
+        run: |
+          set +e +o pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          all=$SECONDS
+          for f in swiftformat carthage yq wget gradle ninja; do
+            if command -v "$f" > /dev/null; then echo "PT sum install=$f skipped"; continue; fi
+            s=$SECONDS
+            brew install -q "$f" > b.log 2>&1
+            rc=$?
+            echo "PT sum install=$f rc=$rc secs=$((SECONDS - s)) $([ "$rc" = 0 ] || tail -1 b.log | cut -c1-140)"
+          done
+          echo "PT sum install=all secs=$((SECONDS - all))"
+  forgot:
+    name: Lint with SwiftFormat
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: check the code style
+        run: swiftformat --lint HabitApp
