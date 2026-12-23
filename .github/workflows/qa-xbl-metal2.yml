@@ -1,0 +1,83 @@
+name: qa-xbl-metal2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  keep:
+    name: Kept Metal toolchain
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    env:
+      N: ${{ inputs.n }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: get the toolchain from the disk or from Apple
+        shell: bash
+        run: |
+          set +e +o pipefail
+          keep="$HOME/.xenoci-disk/home/qa-metal"
+          mkdir -p "$keep" "$RUNNER_TEMP/m" && cd "$RUNNER_TEMP/m" || exit 1
+          bundle=$(find "$keep" -maxdepth 1 -name '*.exportedBundle' | head -1)
+          s=$SECONDS
+          if [ -z "$bundle" ]; then
+            xcodebuild -downloadComponent MetalToolchain -exportPath "$keep" > d.log 2>&1
+            echo "MK sum n=$N got=download rc=$? secs=$((SECONDS - s)) $(tail -1 d.log | cut -c1-140)"
+            bundle=$(find "$keep" -maxdepth 1 -name '*.exportedBundle' | head -1)
+          else
+            echo "MK sum n=$N got=disk"
+          fi
+          echo "MK sum n=$N bundle=$(basename "$bundle") mb=$(du -sm "$bundle" | cut -f1)"
+          s=$SECONDS
+          xcodebuild -importComponent MetalToolchain -importPath "$bundle" > i.log 2>&1
+          echo "MK sum n=$N import rc=$? secs=$((SECONDS - s)) $(tail -1 i.log | cut -c1-140)"
+          printf '#include <metal_stdlib>\nkernel void nothing() {}\n' > a.metal
+          s=$SECONDS
+          xcrun -sdk iphoneos metal -c a.metal -o a.air
+          rc=$?
+          echo "MK sum n=$N compile rc=$rc secs=$((SECONDS - s))"
+          exit "$rc"
+      - name: start run 2 or clean up
+        shell: bash
+        run: |
+          if [ "$N" = 1 ]; then
+            gh workflow run qa-xbl-metal2.yml -R "$GITHUB_REPOSITORY" -f n=2
+          else
+            rm -rf "$HOME/.xenoci-disk/home/qa-metal"
+          fi
+  typo:
+    name: Shader typo
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: install the Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain > /dev/null
+      - name: build a package whose shader has a mistake
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/Glow/Sources/Glow" && cd "$RUNNER_TEMP/Glow" || exit 1
+          cat > Package.swift <<'T'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(
+              name: "Glow",
+              platforms: [.iOS(.v17)],
+              products: [.library(name: "Glow", targets: ["Glow"])],
+              targets: [.target(name: "Glow", resources: [.process("Glow.metal")])]
+          )
+          T
+          echo 'public let glowVersion = 1' > Sources/Glow/Glow.swift
+          cat > Sources/Glow/Glow.metal <<'T'
+          #include <metal_stdlib>
+          using namespace metal;
+          [[ stitchable ]] half4 glow(float2 position, half4 color) {
+              return colour * 1.2;
+          }
+          T
+          xcodebuild build -scheme Glow -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
