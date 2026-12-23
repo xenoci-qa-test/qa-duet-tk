@@ -1,0 +1,51 @@
+name: qa-xbl-appium1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  appium:
+    name: Appium disk size
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: open iPhone Safari with Appium and watch the disk
+        shell: bash
+        run: |
+          set +e +o pipefail
+          disk="$HOME/.xenoci-disk"
+          size() {
+            echo "AP sum at=$1 disk_used_mb=$(df -m "$disk" | awk 'NR==2 {print $3}') root_free_gb=$(df -g / | awk 'NR==2 {print $4}')"
+          }
+          mkdir -p "$RUNNER_TEMP/a" && cd "$RUNNER_TEMP/a" || exit 1
+          export APPIUM_HOME="$PWD/home"
+          size start
+          npm init -y > /dev/null; npm install --silent appium && npx appium driver install xcuitest > d.log 2>&1
+          python3 -m venv v && v/bin/pip -q install selenium > pip.log 2>&1
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          size booted
+          node node_modules/appium/build/lib/main.js > ap.log 2>&1 &
+          srv=$!
+          for _ in $(seq 30); do curl -s http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
+          (while sleep 20; do size tick; done) &
+          tick=$!
+          cat > t.py <<'T'
+          import time
+          from selenium import webdriver
+          o = webdriver.SafariOptions()
+          for k, v in {"platformName": "iOS", "browserName": "Safari", "appium:automationName": "XCUITest", "appium:deviceName": "iPhone 17", "appium:wdaLaunchTimeout": 240000}.items():
+              o.set_capability(k, v)
+          start = time.time()
+          d = webdriver.Remote("http://127.0.0.1:4723", options=o)
+          d.get("https://example.com")
+          print(f"AP sum title={d.title} secs={time.time() - start:.0f}")
+          d.quit()
+          T
+          v/bin/python t.py
+          rc=$?
+          kill "$tick" "$srv"
+          size end
+          du -m -d 5 "$disk" 2>/dev/null | sort -rn | awk '$1 > 300' | head -14 | sed "s|$HOME|~|;s/^/AP sum mb=/"
+          find "$disk" -type f -size +300M -exec ls -l {} + 2>/dev/null | awk '{print $5, $NF}' | sort -rn | head -8 | sed "s|$HOME|~|;s/^/AP sum file=/"
+          echo "AP sum ap_log_mb=$(du -m ap.log | cut -f1)"
+          echo "AP sum rc=$rc, failing on purpose so this disk is not saved"
+          exit 1
