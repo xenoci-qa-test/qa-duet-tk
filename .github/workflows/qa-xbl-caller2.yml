@@ -1,0 +1,37 @@
+name: qa-xbl-caller2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: a
+            config: Debug
+          - app: b
+            config: Release
+    uses: ./.github/workflows/qa-xbl-callee1.yml
+    with:
+      n: ${{ inputs.n }}
+      app: ${{ matrix.app }}
+      config: ${{ matrix.config }}
+  again:
+    needs: app
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-caller2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
