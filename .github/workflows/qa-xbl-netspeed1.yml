@@ -1,0 +1,49 @@
+name: qa-xbl-netspeed1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  net:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        turn: [a, b]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: measure download speed for at most 20 seconds each
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TURN: ${{ matrix.turn }}
+          OLD_RUN: "51305563754"
+        run: |
+          set +e +o pipefail
+          echo "NS sum turn=$TURN | chip=$(sysctl -n machdep.cpu.brand_string) start=$(date -u +%H:%M:%S)"
+          get() {
+            r=$(curl -sSL --max-time 20 -r "$3" -o /dev/null -w '%{http_code} %{size_download} %{time_total} %{speed_download}' "$2" 2> /dev/null)
+            echo "NS sum turn=$TURN | $1 $(echo "$r" | awk '{printf "http=%s got=%.0fMB in=%.1fs speed=%.1fMB/s", $1, $2/1048576, $3, $4/1048576}')"
+          }
+          get cloudflare "https://speed.cloudflare.com/__down?bytes=104857600" 0-
+          get swift_org "https://download.swift.org/swift-6.0.3-release/xcode/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-osx.pkg" 0-104857599
+          get github_release "https://github.com/swiftlang/swift-syntax/archive/refs/tags/601.0.0.zip" 0-
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$OLD_RUN/artifacts" --jq '.artifacts[] | select(.name=="qa-big") | .id')
+          fresh() { curl -sS -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"; }
+          loc=$(fresh)
+          if [ -n "$loc" ]; then
+            get github_artifact_one "$loc" 0-104857599
+            loc=$(fresh)
+            t0=$(perl -MTime::HiRes=time -e 'printf "%.1f", time')
+            for i in 0 1 2 3 4 5 6 7; do
+              curl -sS --max-time 20 -r "$((i * 26214400))-$((i * 26214400 + 26214399))" -o "$RUNNER_TEMP/p$i" "$loc" 2> /dev/null &
+            done
+            wait
+            t1=$(perl -MTime::HiRes=time -e 'printf "%.1f", time')
+            bytes=$(cat "$RUNNER_TEMP"/p? | wc -c | tr -d ' ')
+            echo "NS sum turn=$TURN | github_artifact_eight $(awk -v b="$bytes" -v a="$t0" -v z="$t1" 'BEGIN {printf "got=%.0fMB in=%.1fs speed=%.1fMB/s", b/1048576, z-a, b/1048576/(z-a)}')"
+          else
+            echo "NS sum turn=$TURN | artifact link missing"
+          fi
