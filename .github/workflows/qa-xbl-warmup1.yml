@@ -1,0 +1,54 @@
+name: qa-xbl-warmup1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Tiny build first ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    env:
+      J: tiny-${{ matrix.n }}
+    steps:
+      - name: warm up and then build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          git clone -q --depth 1 https://github.com/apple/swift-collections.git pkg || exit 1
+          mkdir -p tiny/Sources/Tiny
+          printf '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Tiny", targets: [.executableTarget(name: "Tiny")])\n' > tiny/Package.swift
+          printf 'import Foundation\nprint("hello", Date())\n' > tiny/Sources/Tiny/main.swift
+          one() {
+            local name=$1 dir=$2 s rc
+            s=$SECONDS
+            swift build -c release --package-path "$dir" --scratch-path "$RUNNER_TEMP/out-$name" > "$name.log" 2>&1
+            rc=$?
+            echo "WU sum job=$J build_$name rc=$rc secs=$((SECONDS - s))"
+            [ "$rc" = 0 ] || tail -5 "$name.log"
+          }
+          one tiny_first tiny
+          one tiny_again tiny
+          one real_first pkg
+          one real_again pkg
+          one real_third pkg
+          exit 0
+  cert:
+    name: Certificate secret not set
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    steps:
+      - name: import the signing certificate
+        shell: bash
+        env:
+          P12: ${{ secrets.QA_CERT_NOT_SET }}
+        run: |
+          cd "$RUNNER_TEMP"
+          echo "$P12" | base64 --decode > cert.p12
+          security create-keychain -p qa qa.keychain
+          security unlock-keychain -p qa qa.keychain
+          security import cert.p12 -k qa.keychain -P "" -T /usr/bin/codesign
