@@ -1,0 +1,56 @@
+name: qa-xbl-simslow1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: Simulator on and off ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two, three]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - name: time a new simulator
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          state() { echo "SL sum job=$J $1 load=$(sysctl -n vm.loadavg | tr -d '{}') swap=$(sysctl -n vm.swapusage | awk '{print $6}')"; }
+          limited() {
+            local name=$1 max=$2 s=$SECONDS pid rc
+            shift 2
+            "$@" > "$name.log" 2>&1 &
+            pid=$!
+            while kill -0 "$pid" 2>/dev/null && [ $((SECONDS - s)) -lt "$max" ]; do sleep 1; done
+            if kill -9 "$pid" 2>/dev/null; then rc=stopped; else wait "$pid"; rc=$?; fi
+            echo "SL sum job=$J $name rc=$rc secs=$((SECONDS - s))"
+          }
+          python3 -c 'import time; s=time.time(); x=0
+          for i in range(20000000): x+=i
+          print("SL sum cpu_ms", int((time.time()-s)*1000))'
+          state start
+          id=$(xcrun simctl create slow-phone "iPhone 17")
+          limited boot 150 xcrun simctl bootstatus "$id" -b
+          state after_boot
+          limited spawn 30 xcrun simctl spawn "$id" launchctl version
+          limited shutdown 60 xcrun simctl shutdown "$id"
+          state after_shutdown
+          ps -Aceo pcpu,time,comm -r | head -8
+          grep -E 'Waiting on|Elapsed' boot.log | awk '/Status/{print; next} {print}' | tail -3 | cut -c1-160
+          exit 0
+  limit:
+    name: Stopped with a simulator on
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    steps:
+      - name: leave a simulator on until the limit
+        shell: bash
+        run: |
+          id=$(xcrun simctl create limit-phone "iPhone 17")
+          xcrun simctl boot "$id"
+          echo "SL sum limit booted at $(date -u +%H:%M:%S)"
+          sleep 600
