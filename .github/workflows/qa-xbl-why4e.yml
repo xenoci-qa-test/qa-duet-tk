@@ -1,0 +1,87 @@
+name: qa-xbl-why4e
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  address:
+    name: Check (address)
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: write past the end of a buffer on purpose
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/ad/Sources/AD" "$RUNNER_TEMP/ad/Tests/ADTests"
+          cd "$RUNNER_TEMP/ad" || exit 1
+          cat > Package.swift <<'S'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "AD", products: [.library(name: "AD", targets: ["AD"])], targets: [.target(name: "AD"), .testTarget(name: "ADTests", dependencies: ["AD"])])
+          S
+          cat > Sources/AD/Pixels.swift <<'S'
+          public func fill(_ count: Int) -> UInt8 {
+              let p = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
+              defer { p.deallocate() }
+              for i in 0...count { p[i] = 7 }
+              return p[0]
+          }
+          S
+          cat > Tests/ADTests/PixelsTests.swift <<'S'
+          import XCTest
+          @testable import AD
+          final class PixelsTests: XCTestCase {
+              func testFill() { XCTAssertEqual(fill(16), 7) }
+          }
+          S
+          swift test --sanitize=address 2>&1 | tee out.log
+          rc=${PIPESTATUS[0]}
+          echo "W5 sum kind=address rc=$rc reports=$(grep -c 'ERROR: AddressSanitizer' out.log)"
+          exit "$rc"
+  lint:
+    name: Check (lint)
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: lint a file with one error on purpose
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/li/Sources" && cd "$RUNNER_TEMP/li" || exit 1
+          printf 'func title(_ value: Any) -> String {\n    value as! String\n}\n' > Sources/Title.swift
+          swiftlint lint --strict Sources
+          rc=$?
+          echo "W5 sum kind=lint rc=$rc"
+          exit "$rc"
+  warnings:
+    name: Check (warnings)
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: build with warnings as errors
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/wa/Sources/WA" && cd "$RUNNER_TEMP/wa" || exit 1
+          cat > Package.swift <<'S'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "WA", targets: [.target(name: "WA")])
+          S
+          printf 'public func total() -> Int {\n    var sum = 3\n    return sum\n}\n' > Sources/WA/Total.swift
+          swift build -Xswiftc -warnings-as-errors
+          rc=$?
+          echo "W5 sum kind=warnings rc=$rc"
+          exit "$rc"
+  setting:
+    name: Check (setting)
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: use a setting that does not exist
+        shell: bash
+        env:
+          UPLOAD_URL: ${{ vars.QA_UPLOAD_URL_NOT_SET }}
+        run: |
+          : "${UPLOAD_URL:?UPLOAD_URL is empty, add it in the repository settings}"
+          echo "not reached"
