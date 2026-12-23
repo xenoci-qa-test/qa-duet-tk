@@ -1,0 +1,73 @@
+name: qa-xbl-crossapp2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  capacitor:
+    name: Capacitor web app on iPhone
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: make the app
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/cap/www" && cd "$RUNNER_TEMP/cap"
+          s=$SECONDS
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/ios
+          echo '<!doctype html><html><head></head><body><h1>Hello QA</h1></body></html>' > www/index.html
+          npx cap init "QA Cap" dev.xenobox.qacap --web-dir www
+          npx cap add ios
+          echo "XA sum cap_setup secs=$((SECONDS - s)) version=$(npx cap --version)"
+      - name: build for the simulator
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/cap/ios/App"
+          s=$SECONDS
+          xcodebuild build -project App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/cap-dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/cap.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/cap.log" | head -20; exit 1; }
+          echo "XA sum cap_build secs=$((SECONDS - s))"
+      - name: open it on iPhone 17
+        shell: bash
+        run: |
+          s=$SECONDS
+          xcrun simctl bootstatus "iPhone 17" -b > /dev/null
+          echo "XA sum cap_boot secs=$((SECONDS - s))"
+          xcrun simctl install "iPhone 17" "$RUNNER_TEMP/cap-dd/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl launch --console-pty "iPhone 17" dev.xenobox.qacap > "$RUNNER_TEMP/app.log" 2>&1 &
+          for i in $(seq 1 40); do
+            grep -q 'WebView loaded' "$RUNNER_TEMP/app.log" && break
+            sleep 1
+          done
+          head -20 "$RUNNER_TEMP/app.log"
+          xcrun simctl terminate "iPhone 17" dev.xenobox.qacap || true
+          xcrun simctl shutdown "iPhone 17"
+          grep 'WebView loaded' "$RUNNER_TEMP/app.log"
+          echo "XA sum cap_web_page ok waited=$i"
+  maui:
+    name: Dotnet MAUI app for iPhone
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: what is already here
+        shell: bash
+        run: |
+          echo "XA sum dotnet_before $(command -v dotnet || echo none)"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: install the iOS workload
+        shell: bash
+        run: |
+          s=$SECONDS
+          dotnet workload install maui-ios
+          echo "XA sum maui_workload secs=$((SECONDS - s)) dotnet=$(dotnet --version)"
+          dotnet workload list
+      - name: build the template app
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          dotnet new maui -n QaMaui
+          cd QaMaui
+          s=$SECONDS
+          dotnet build QaMaui.csproj -p:TargetFrameworks=net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64 -c Debug
+          echo "XA sum maui_build secs=$((SECONDS - s))"
