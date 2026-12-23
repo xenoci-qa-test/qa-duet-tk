@@ -1,0 +1,30 @@
+name: qa-xbl-macspeed1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build the same package from scratch and time it
+        shell: bash
+        env:
+          N: ${{ matrix.n }}
+        run: |
+          set +e +o pipefail
+          mac="$(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cpu, $(( $(sysctl -n hw.memsize) / 1073741824 ))GB"
+          cd "$RUNNER_TEMP" || exit 1
+          git clone -q --depth 1 --branch 601.0.0 https://github.com/swiftlang/swift-syntax src 2> clone.log || { cat clone.log; exit 1; }
+          cd src || exit 1
+          s=$SECONDS
+          swift build --scratch-path "$RUNNER_TEMP/out" > "$RUNNER_TEMP/build.log" 2>&1
+          rc=$?
+          echo "MS sum n=$N | $mac | build rc=$rc secs=$((SECONDS - s)) out=$(du -sm "$RUNNER_TEMP/out" | cut -f1)MB swap=$(sysctl -n vm.swapusage | awk '{print $6}')"
+          if [ "$rc" != 0 ]; then tail -20 "$RUNNER_TEMP/build.log"; fi
+          exit "$rc"
