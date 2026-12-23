@@ -1,0 +1,55 @@
+name: qa-xbl-cas2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  cas:
+    name: Cache size ${{ matrix.kind }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [normal, temp, killed]
+    env:
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build with the Xcode compilation cache
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          [ "$KIND" = temp ] && dd="$RUNNER_TEMP/dd2"
+          cache="$dd/CompilationCache.noindex"
+          real() { du -sm "$cache" 2>/dev/null | cut -f1; }
+          show() {
+            echo "CZ sum kind=$KIND at=$1 real_mb=$(real) logical_mb=$(find "$cache" -type f -exec stat -f %z {} + 2>/dev/null | awk '{s += $1} END {printf "%d", s / 1048576}') sticky_used_mb=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')"
+          }
+          build() {
+            xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES > "$RUNNER_TEMP/b.log" 2>&1 &
+            b=$!
+          }
+          show start
+          s=$SECONDS
+          build
+          big=0
+          while kill -0 "$b" 2>/dev/null && [ $((SECONDS - s)) -lt 90 ]; do
+            n=$(real)
+            [ "${n:-0}" -gt "$big" ] && { big=$n; echo "CZ sum kind=$KIND secs=$((SECONDS - s)) grew_to_mb=$n"; }
+            if [ "$KIND" = killed ] && [ "${n:-0}" -gt 5000 ]; then echo "CZ sum killing the build"; kill -9 "$b"; pkill -9 -x SWBBuildService; break; fi
+            sleep 1
+          done
+          if kill -0 "$b" 2>/dev/null; then echo "CZ sum kind=$KIND still building after $((SECONDS - s))s"; tail -3 "$RUNNER_TEMP/b.log" | cut -c1-200; kill -9 "$b"; fi
+          wait "$b"
+          echo "CZ sum kind=$KIND rc=$? secs=$((SECONDS - s)) helpers=$(pgrep -x SWBBuildService | wc -l | tr -d ' ')"
+          sleep 2
+          show after
+      - name: delete the cache so the saved disk stays small
+        if: always()
+        shell: bash
+        run: |
+          pkill -9 -x SWBBuildService || true
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/CompilationCache.noindex"
+          echo "CZ sum kind=$KIND after_delete sticky_used_mb=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')"
