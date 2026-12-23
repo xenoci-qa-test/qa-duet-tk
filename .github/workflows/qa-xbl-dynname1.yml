@@ -1,0 +1,65 @@
+name: qa-xbl-dynname1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  numbered:
+    name: "Build #${{ inputs.n }}"
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          K: numbered
+          X: "27.2"
+        run: &build |
+          set +e +o pipefail
+          export DEVELOPER_DIR="/Applications/Xcode_$X.app/Contents/Developer"
+          home="$HOME/.xenoci-disk/home"
+          seen=$(cat "$home"/.qa-dn-* 2> /dev/null | sort | tr '\n' ' ')
+          log="$RUNNER_TEMP/build.log"
+          cd HabitApp || exit 1
+          s=$SECONDS
+          xcodebuild -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "DN sum n=$N kind=$K xcode=$X | rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c '^SwiftCompile' "$log") chip=$(sysctl -n machdep.cpu.brand_string) saved_before=[${seen:-none}]"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -5; fi
+          echo "$K-$X-run$N" > "$home/.qa-dn-$K-$X"
+          exit "$rc"
+  plain:
+    strategy:
+      fail-fast: false
+      matrix:
+        xcode: ["26.6", "27.2"]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          K: plain
+          X: ${{ matrix.xcode }}
+        run: *build
+  again:
+    needs: [numbered, plain]
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-dynname1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
