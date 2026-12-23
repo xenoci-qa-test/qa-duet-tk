@@ -1,0 +1,87 @@
+name: qa-xbl-cas5
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  reuse:
+    name: Reuse with ${{ matrix.way }} cache
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [default, temp]
+    env:
+      WAY: ${{ matrix.way }}
+      N: ${{ inputs.n }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          extra=()
+          [ "$WAY" = temp ] && extra=(COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/cas")
+          s=$SECONDS
+          xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO "${extra[@]}" > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          echo "CZ sum n=$N way=$WAY rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile ' "$RUNNER_TEMP/b.log") modules=$(grep -cE '^(SwiftExplicitDependency|PrecompileModule|ScanDependencies)' "$RUNNER_TEMP/b.log") chip=$(sysctl -n machdep.cpu.brand_string)"
+          [ "$rc" = 0 ] || { grep -E 'error:' "$RUNNER_TEMP/b.log" | head -5; exit "$rc"; }
+          [ "$N" = 2 ] || exit 0
+          echo '// touched' >> Sources/HabitCore/WeeklyGoal.swift
+          s=$SECONDS
+          xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO "${extra[@]}" > "$RUNNER_TEMP/b.log" 2>&1
+          echo "CZ sum n=$N way=$WAY edit rc=$? secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile ' "$RUNNER_TEMP/b.log")"
+          git checkout -q Sources
+      - name: start run 2
+        if: inputs.n == '1' && matrix.way == 'temp'
+        run: gh workflow run qa-xbl-cas5.yml -R "$GITHUB_REPOSITORY" -f n=2
+  appium:
+    name: Appium with temp cache
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: open iPhone Safari with Appium
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/a" && cd "$RUNNER_TEMP/a" || exit 1
+          export APPIUM_HOME="$PWD/home"
+          npm init -y > /dev/null; npm install --silent appium && npx appium driver install xcuitest > d.log 2>&1
+          python3 -m venv v && v/bin/pip -q install selenium > pip.log 2>&1
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          echo "COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/cas" > temp.xcconfig
+          export XCODE_XCCONFIG_FILE="$PWD/temp.xcconfig"
+          node node_modules/appium/build/lib/main.js > ap.log 2>&1 &
+          srv=$!
+          for _ in $(seq 30); do curl -s http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
+          cat > t.py <<'T'
+          import time
+          from selenium import webdriver
+          o = webdriver.SafariOptions()
+          caps = {"platformName": "iOS", "browserName": "Safari", "appium:automationName": "XCUITest", "appium:deviceName": "iPhone 17", "appium:wdaLaunchTimeout": 180000}
+          for k, v in caps.items():
+              o.set_capability(k, v)
+          start = time.time()
+          d = webdriver.Remote("http://127.0.0.1:4723", options=o)
+          d.get("https://example.com")
+          print(f"CZ sum title={d.title} secs={time.time() - start:.0f}")
+          d.quit()
+          T
+          v/bin/python t.py
+          rc=$?
+          kill "$srv"
+          pkill -TERM -x xcodebuild; pkill -TERM -x SWBBuildService
+          sleep 3
+          used=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')
+          echo "CZ sum appium rc=$rc disk_mb=$used temp_cas_mb=$(du -sm "$RUNNER_TEMP/cas" 2>/dev/null | cut -f1)"
+          [ "$used" -lt 5000 ] || exit 1
+          exit "$rc"
