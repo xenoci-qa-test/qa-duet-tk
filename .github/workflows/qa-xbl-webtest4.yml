@@ -1,0 +1,42 @@
+name: qa-xbl-webtest4
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  handler:
+    name: DeviceHub handler
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: register the DeviceHub app and try iPhone Safari again
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          sudo -n safaridriver --enable
+          app="$(dirname "$(xcode-select -p)")/Applications/DeviceHub.app"
+          reg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          handler() { "$reg" -dump 2>/dev/null | grep -c 'devices:'; }
+          echo "WT sum devicehub=$([ -d "$app" ] && echo present || echo missing) urls=$(plutil -extract CFBundleURLTypes json -o - "$app/Contents/Info.plist" 2>/dev/null | cut -c1-160) handler_lines=$(handler)"
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          safaridriver -p 4455 > sd.log 2>&1 &
+          drv=$!
+          sleep 1
+          attempt() {
+            s=$SECONDS
+            curl -s -m 90 -X POST http://localhost:4455/session -H 'content-type: application/json' -d '{"capabilities":{"alwaysMatch":{"browserName":"safari","platformName":"iOS","safari:useSimulator":true,"safari:deviceName":"iPhone 17"}}}' > r.json
+            id=$(jq -r '.value.sessionId // empty' r.json)
+            echo "WT sum try=$1 session=$([ -n "$id" ] && echo yes || echo no) secs=$((SECONDS - s)) $(jq -r '.value.message // .value.capabilities.browserVersion // empty' r.json | cut -c1-140)"
+            [ -n "$id" ] || return
+            good=1
+            base="http://localhost:4455/session/$id"
+            curl -s -m 30 -X POST "$base/url" -H 'content-type: application/json' -d '{"url":"https://example.com"}' > /dev/null
+            echo "WT sum try=$1 title=$(curl -s -m 20 "$base/title" | jq -r .value)"
+            curl -s -m 20 -X DELETE "$base" > /dev/null
+          }
+          good=0
+          attempt plain
+          if [ "$good" = 0 ]; then "$reg" -f "$app"; echo "WT sum register rc=$? handler_lines=$(handler)"; attempt registered; fi
+          if [ "$good" = 0 ]; then open "$app"; echo "WT sum open rc=$?"; sleep 8; attempt opened; fi
+          kill "$drv"
+          [ "$good" = 1 ]
