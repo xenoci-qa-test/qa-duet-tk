@@ -1,0 +1,93 @@
+name: qa-xbl-shard1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: build the app and tests once
+        shell: bash
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Par"
+          mkdir -p "$p/App" "$p/AppTests"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Par
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            SWIFT_VERSION: "5.0"
+          targets:
+            Par:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+            ParTests:
+              type: bundle.unit-test
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [AppTests]
+              dependencies:
+                - target: Par
+          schemes:
+            Par:
+              build:
+                targets:
+                  Par: all
+              test:
+                targets: [ParTests]
+          EOF
+          printf '%s\n' 'import SwiftUI' '@main struct ParApp: App { var body: some Scene { WindowGroup { Text("Par") } } }' > App/ParApp.swift
+          for c in A B C D E F; do
+            printf '%s\n' 'import XCTest' "final class Slow${c}Tests: XCTestCase {" '    func testOne() { Thread.sleep(forTimeInterval: 8) }' '    func testTwo() { Thread.sleep(forTimeInterval: 8) }' '}' > "AppTests/Slow${c}Tests.swift"
+          done
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || cat "$RUNNER_TEMP/gen.log"
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build-for-testing -project Par.xcodeproj -scheme Par -destination "platform=iOS Simulator,name=iPhone 17" -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO > "$log" 2>&1
+          rc=$?
+          echo "SH sum build | rc=$rc secs=$((SECONDS - s)) chip=$(sysctl -n machdep.cpu.brand_string)"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -5; exit "$rc"; fi
+          rm -rf "$GITHUB_WORKSPACE/products"
+          cp -R "$RUNNER_TEMP/DD/Build/Products" "$GITHUB_WORKSPACE/products"
+          echo "SH sum build | products=$(du -sk "$GITHUB_WORKSPACE/products" | cut -f1)KB xctestrun=$(ls "$GITHUB_WORKSPACE"/products/*.xctestrun | wc -l | tr -d ' ')"
+      - uses: actions/cache/save@v4
+        with:
+          path: products
+          key: qa-shard-${{ github.run_id }}
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ABCDEF, AB, CD, EF]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: products
+          key: qa-shard-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: run this part of the tests without building
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set +e +o pipefail
+          only=()
+          for ((i = 0; i < ${#PART}; i++)); do only+=("-only-testing:ParTests/Slow${PART:$i:1}Tests"); done
+          run=$(ls "$GITHUB_WORKSPACE"/products/*.xctestrun | head -1)
+          log="$RUNNER_TEMP/test.log"
+          s=$SECONDS
+          xcodebuild test-without-building -xctestrun "$run" -destination "platform=iOS Simulator,name=iPhone 17" -parallel-testing-enabled NO "${only[@]}" -resultBundlePath "$RUNNER_TEMP/r.xcresult" > "$log" 2>&1
+          rc=$?
+          echo "SH sum part=$PART | rc=$rc secs=$((SECONDS - s)) chip=$(sysctl -n machdep.cpu.brand_string) $(xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/r.xcresult" --compact 2> /dev/null | jq -c '{result,passedTests,failedTests}')"
+          if [ "$rc" != 0 ]; then grep -iE 'error|failed' "$log" | sort -u | head -10 | cut -c1-300; fi
+          exit "$rc"
