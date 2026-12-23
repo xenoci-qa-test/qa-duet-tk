@@ -1,0 +1,92 @@
+name: qa-xbl-cas3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  plain:
+    name: Build without the setting
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: does a plain build also make the big files
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          cache="$HOME/Library/Developer/Xcode/DerivedData/CompilationCache.noindex"
+          xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1 &
+          b=$!
+          s=$SECONDS
+          big=0
+          while kill -0 "$b" 2>/dev/null && [ $((SECONDS - s)) -lt 90 ]; do
+            n=$(du -sm "$cache" 2>/dev/null | cut -f1)
+            [ "${n:-0}" -gt "$big" ] && big=$n
+            sleep 0.5
+          done
+          wait "$b"
+          echo "CZ sum plain rc=$? secs=$((SECONDS - s)) largest_mb=$big folder=$([ -d "$cache" ] && echo yes || echo no)"
+          xcodebuild -showBuildSettings -scheme HabitCore -destination 'generic/platform=iOS Simulator' 2>/dev/null | grep -E 'COMPILATION_CACHE_[A-Z_]+ = ' | sort -u | sed 's/^ */CZ sum setting /' | head -8
+  appium:
+    name: Appium fix ${{ matrix.fix }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [setting, cleanup]
+    env:
+      FIX: ${{ matrix.fix }}
+    steps:
+      - name: open iPhone Safari with Appium
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/a" && cd "$RUNNER_TEMP/a" || exit 1
+          export APPIUM_HOME="$PWD/home"
+          npm init -y > /dev/null; npm install --silent appium && npx appium driver install xcuitest > d.log 2>&1
+          python3 -m venv v && v/bin/pip -q install selenium > pip.log 2>&1
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          echo 'COMPILATION_CACHE_ENABLE_CACHING = NO' > off.xcconfig
+          [ "$FIX" = setting ] && export XCODE_XCCONFIG_FILE="$PWD/off.xcconfig"
+          node node_modules/appium/build/lib/main.js > ap.log 2>&1 &
+          srv=$!
+          for _ in $(seq 30); do curl -s http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
+          cat > t.py <<'T'
+          import time
+          from selenium import webdriver
+          o = webdriver.SafariOptions()
+          caps = {"platformName": "iOS", "browserName": "Safari", "appium:automationName": "XCUITest", "appium:deviceName": "iPhone 17", "appium:wdaLaunchTimeout": 180000}
+          for k, v in caps.items():
+              o.set_capability(k, v)
+          start = time.time()
+          d = webdriver.Remote("http://127.0.0.1:4723", options=o)
+          d.get("https://example.com")
+          print(f"CZ sum title={d.title} secs={time.time() - start:.0f}")
+          d.quit()
+          T
+          v/bin/python t.py
+          rc=$?
+          kill "$srv"
+          exit "$rc"
+      - name: measure and clean up
+        if: always()
+        shell: bash
+        run: |
+          set +e +o pipefail
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          show() { echo "CZ sum fix=$FIX at=$1 cache_mb=$(du -sm "$dd/CompilationCache.noindex" 2>/dev/null | cut -f1) disk_mb=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}') helpers=$(pgrep -x SWBBuildService | wc -l | tr -d ' ') xcodebuild=$(pgrep -x xcodebuild | wc -l | tr -d ' ')"; }
+          show before
+          if [ "$FIX" = cleanup ]; then
+            pkill -TERM -x xcodebuild; pkill -TERM -x SWBBuildService
+            sleep 5
+            show after_quit
+            s=$SECONDS
+            rm -rf "$dd/CompilationCache.noindex" &
+            r=$!
+            while kill -0 "$r" 2>/dev/null && [ $((SECONDS - s)) -lt 60 ]; do sleep 1; done
+            kill -0 "$r" 2>/dev/null && echo "CZ sum rm still running after 60s"
+            echo "CZ sum rm secs=$((SECONDS - s))"
+            show after_delete
+          fi
+          [ "$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')" -lt 5000 ] || { echo "CZ sum disk still big, failing so it is not saved"; exit 1; }
