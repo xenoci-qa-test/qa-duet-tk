@@ -1,0 +1,54 @@
+name: qa-xbl-bigapp5
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  bigcache:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: build a big app with the compilation cache on
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          SHA: 561e231e872d3cc9f0e9b01dc8a1821a01f9d80d
+        run: |
+          set +e +o pipefail
+          disk="$HOME/.xenoci-disk/home"
+          src="$disk/wiki-src"
+          if [ ! -d "$src/.git" ]; then git init -q "$src" && git -C "$src" remote add origin https://github.com/wikimedia/wikipedia-ios; fi
+          git -C "$src" fetch -q --depth 1 origin "$SHA" && git -C "$src" -c advice.detachedHead=false checkout -q "$SHA" || exit 1
+          cd "$src" || exit 1
+          [ -f Configurations/OpenSourceDebug.xcconfig ] || scripts/setup_bundle_id ci || exit 1
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          chip=$(sysctl -n machdep.cpu.brand_string)
+          echo "BF sum n=$N | chip=$chip prev=$(cat "$disk/.qa-b5" 2> /dev/null || echo none) src_real=$(pwd -P)"
+          show() { du -smL "$dd"/* 2> /dev/null | while read -r mb f; do echo "BF sum n=$N | $1 ${mb}MB $(basename "$f")"; done; }
+          show before
+          log="$RUNNER_TEMP/build.log"
+          s=$SECONDS
+          xcodebuild build -project Wikipedia.xcodeproj -scheme Wikipedia -destination "generic/platform=iOS Simulator" -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES > "$log" 2>&1
+          rc=$?
+          echo "BF sum n=$N | build rc=$rc secs=$((SECONDS - s)) swift=$(grep -c '^SwiftCompile' "$log") objc=$(grep -c '^CompileC' "$log") both=$(grep -c 'is defined in both' "$log")"
+          show after
+          if [ "$rc" != 0 ]; then grep -E 'error:|\*\* BUILD' "$log" | sort -u | head -15 | cut -c1-400; fi
+          echo "run$N-$chip" | tr ' ' '_' > "$disk/.qa-b5"
+          exit "$rc"
+  again:
+    needs: bigcache
+    if: inputs.n != '3'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-bigapp5.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
