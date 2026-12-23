@@ -1,0 +1,89 @@
+name: qa-xbl-kotlintest2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  kotlin:
+    name: Kotlin test on a booted simulator
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: boot first and then test
+        shell: bash
+        run: |
+          set +e +o pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home" KONAN_DATA_DIR="$RUNNER_TEMP/konan"
+          curl -sSfL --retry 3 https://services.gradle.org/distributions/gradle-8.14.3-bin.zip -o "$RUNNER_TEMP/g.zip" && unzip -q "$RUNNER_TEMP/g.zip" -d "$RUNNER_TEMP" || exit 1
+          export PATH="$RUNNER_TEMP/gradle-8.14.3/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/shared/src/commonMain/kotlin" "$RUNNER_TEMP/shared/src/commonTest/kotlin"
+          cd "$RUNNER_TEMP/shared" || exit 1
+          cat > build.gradle.kts <<'T'
+          plugins { kotlin("multiplatform") version "2.5.0" }
+          repositories { mavenCentral() }
+          kotlin {
+              iosSimulatorArm64()
+              sourceSets { commonTest.dependencies { implementation(kotlin("test")) } }
+          }
+          tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+              standalone.set(false)
+              device.set("iPhone 17")
+          }
+          T
+          cat > settings.gradle.kts <<'T'
+          pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
+          rootProject.name = "shared"
+          T
+          cat > src/commonMain/kotlin/Greeting.kt <<'T'
+          class Greeting {
+              fun hello(name: String): String = "Hello, $name"
+          }
+          T
+          cat > src/commonTest/kotlin/GreetingTest.kt <<'T'
+          import kotlin.test.Test
+          import kotlin.test.assertEquals
+
+          class GreetingTest {
+              @Test fun greets() = assertEquals("Hello, Ada", Greeting().hello("Ada"))
+          }
+          T
+          echo "KV sum chip=$(sysctl -n machdep.cpu.brand_string)"
+          s=$SECONDS
+          gradle --no-daemon --console=plain linkDebugTestIosSimulatorArm64 > "$RUNNER_TEMP/p.log" 2>&1
+          r1=$?
+          echo "KV sum part=build rc=$r1 secs=$((SECONDS - s))"
+          s=$SECONDS
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          echo "KV sum part=boot secs=$((SECONDS - s))"
+          s=$SECONDS
+          gradle --no-daemon --console=plain iosSimulatorArm64Test > "$RUNNER_TEMP/p.log" 2>&1
+          r2=$?
+          echo "KV sum part=test rc=$r2 secs=$((SECONDS - s)) scanner_cpu_time=$(ps -Ao time=,comm= | grep -i xprotectservice | awk '{print $1}' | tr '\n' ' ')"
+          [ "$r1" = 0 ] && [ "$r2" = 0 ] || { tail -25 "$RUNNER_TEMP/p.log"; exit 1; }
+  xctest:
+    name: First Xcode test
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: run app tests while watching the scanner
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          (while sleep 5; do ps -Ao %cpu=,comm= -r | grep -i xprotectservice | awk '$1 > 100 {printf "KV busy scanner %s\n", $1; exit}'; done) > "$RUNNER_TEMP/busy.txt" &
+          tick=$!
+          echo "KV sum chip=$(sysctl -n machdep.cpu.brand_string)"
+          for n in first again; do
+            s=$SECONDS
+            xcodebuild test -scheme HabitCore -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/t.log" 2>&1
+            rc=$?
+            echo "KV sum part=xctest-$n rc=$rc secs=$((SECONDS - s)) $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/t.log" | tail -1 | tr -s ' ' | cut -c1-90) busy_5s=$(grep -c busy "$RUNNER_TEMP/busy.txt")"
+          done
+          kill "$tick"
+          echo "KV sum scanner_cpu_time=$(ps -Ao time=,comm= | grep -i xprotectservice | awk '{print $1}' | tr '\n' ' ')"
+          if [ "$rc" != 0 ]; then grep -E 'error:|failed' "$RUNNER_TEMP/t.log" | head -8; fi
+          exit "$rc"
