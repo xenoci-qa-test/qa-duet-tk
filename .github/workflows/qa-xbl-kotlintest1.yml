@@ -1,0 +1,66 @@
+name: qa-xbl-kotlintest1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Kotlin simulator test
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: time each part of the test
+        shell: bash
+        run: |
+          set +e +o pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home" KONAN_DATA_DIR="$RUNNER_TEMP/konan"
+          curl -sSfL --retry 3 https://services.gradle.org/distributions/gradle-8.14.3-bin.zip -o "$RUNNER_TEMP/g.zip" && unzip -q "$RUNNER_TEMP/g.zip" -d "$RUNNER_TEMP" || exit 1
+          export PATH="$RUNNER_TEMP/gradle-8.14.3/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/shared/src/commonMain/kotlin" "$RUNNER_TEMP/shared/src/commonTest/kotlin"
+          cd "$RUNNER_TEMP/shared" || exit 1
+          cat > build.gradle.kts <<'T'
+          plugins { kotlin("multiplatform") version "2.5.0" }
+          repositories { mavenCentral() }
+          kotlin {
+              val sim = iosSimulatorArm64()
+              findProperty("device")?.let { sim.testRuns["test"].deviceId = it.toString() }
+              println("KU device=" + runCatching { sim.testRuns["test"].deviceId }.getOrDefault("unknown"))
+              sourceSets { commonTest.dependencies { implementation(kotlin("test")) } }
+          }
+          T
+          cat > settings.gradle.kts <<'T'
+          pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
+          rootProject.name = "shared"
+          T
+          cat > src/commonMain/kotlin/Greeting.kt <<'T'
+          class Greeting {
+              fun hello(name: String): String = "Hello, $name"
+          }
+          T
+          cat > src/commonTest/kotlin/GreetingTest.kt <<'T'
+          import kotlin.test.Test
+          import kotlin.test.assertEquals
+
+          class GreetingTest {
+              @Test fun greets() = assertEquals("Hello, Ada", Greeting().hello("Ada"))
+          }
+          T
+          bad=0
+          part() {
+            label=$1; shift
+            s=$SECONDS
+            gradle --no-daemon --console=plain "$@" > "$RUNNER_TEMP/p.log" 2>&1
+            r=$?
+            echo "KU sum part=$label rc=$r secs=$((SECONDS - s)) $(grep -m1 'KU device' "$RUNNER_TEMP/p.log") load=$(sysctl -n vm.loadavg)"
+            if [ "$r" != 0 ]; then bad=1; tail -20 "$RUNNER_TEMP/p.log"; fi
+          }
+          echo "KU sum chip=$(sysctl -n machdep.cpu.brand_string)"
+          part build-only linkDebugTestIosSimulatorArm64
+          part default-first iosSimulatorArm64Test
+          part default-again cleanIosSimulatorArm64Test iosSimulatorArm64Test
+          part iphone17-first -Pdevice="iPhone 17" cleanIosSimulatorArm64Test iosSimulatorArm64Test
+          part iphone17-again -Pdevice="iPhone 17" cleanIosSimulatorArm64Test iosSimulatorArm64Test
+          exit "$bad"
