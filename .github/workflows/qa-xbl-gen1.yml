@@ -1,0 +1,107 @@
+name: qa-xbl-gen1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  scope:
+    name: Cache size by Xcode version
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build once with each Xcode
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          used() { df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}'; }
+          for v in 27.2 27.0 26.6 26.4; do
+            app="/Applications/Xcode_$v.app"
+            [ -d "$app" ] || { echo "XG sum xcode=$v missing"; continue; }
+            export DEVELOPER_DIR="$app/Contents/Developer"
+            before=$(used)
+            s=$SECONDS
+            xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' -derivedDataPath "$HOME/.xenoci-disk/home/qa-dd-$v" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1 &
+            b=$!
+            big=0
+            while kill -0 "$b" 2>/dev/null && [ $((SECONDS - s)) -lt 70 ]; do
+              n=$(used)
+              [ "$n" -gt "$big" ] && big=$n
+              sleep 0.3
+            done
+            kill -9 "$b" 2>/dev/null
+            wait "$b"
+            rc=$?
+            echo "XG sum xcode=$v build=$(xcodebuild -version | tail -1 | awk '{print $3}') rc=$rc secs=$((SECONDS - s)) peak_mb=$((big - before)) $(grep -m1 'error:' "$RUNNER_TEMP/b.log" | cut -c1-140)"
+            rm -rf "$HOME/.xenoci-disk/home/qa-dd-$v"
+          done
+  generators:
+    name: XcodeGen and Tuist
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: make projects with both tools and build them
+        shell: bash
+        run: |
+          set +e +o pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          bad=0
+          for t in xcodegen mise tuist; do echo "XG sum tool=$t $(command -v "$t" || echo missing)"; done
+          s=$SECONDS
+          command -v xcodegen > /dev/null || brew install -q xcodegen > i.log 2>&1
+          echo "XG sum xcodegen_install rc=$? secs=$((SECONDS - s))"
+          s=$SECONDS
+          (cd HabitApp/Xcode && xcodegen generate > "$RUNNER_TEMP/g.log" 2>&1)
+          echo "XG sum xcodegen rc=$? secs=$((SECONDS - s)) $(tail -1 "$RUNNER_TEMP/g.log" | cut -c1-120)"
+          s=$SECONDS
+          p=$(find HabitApp/Xcode -maxdepth 1 -name '*.xcodeproj' | head -1)
+          scheme=$(xcodebuild -list -json -project "$p" 2>/dev/null | jq -r '.project.schemes[0]')
+          xcodebuild build -project "$p" -scheme "$scheme" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          echo "XG sum xcodegen_build scheme=$scheme rc=$rc secs=$((SECONDS - s))"
+          [ "$rc" = 0 ] || { bad=1; grep -m3 'error:' "$RUNNER_TEMP/b.log"; }
+          mkdir -p "$RUNNER_TEMP/Tiny/Sources" && cd "$RUNNER_TEMP/Tiny" || exit 1
+          cat > Tuist.swift <<'T'
+          import ProjectDescription
+          let tuist = Tuist(project: .tuist())
+          T
+          cat > Project.swift <<'T'
+          import ProjectDescription
+          let project = Project(
+              name: "Tiny",
+              targets: [
+                  .target(
+                      name: "Tiny",
+                      destinations: .iOS,
+                      product: .app,
+                      bundleId: "dev.example.tiny",
+                      infoPlist: .extendingDefault(with: ["UILaunchScreen": [:]]),
+                      sources: ["Sources/**"]
+                  )
+              ]
+          )
+          T
+          cat > Sources/TinyApp.swift <<'T'
+          import SwiftUI
+          @main struct TinyApp: App {
+              var body: some Scene { WindowGroup { Text("Tiny") } }
+          }
+          T
+          s=$SECONDS
+          command -v mise > /dev/null || brew install -q mise > i.log 2>&1
+          mise install tuist@latest > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          echo "XG sum tuist_install rc=$rc secs=$((SECONDS - s)) version=$(mise exec tuist@latest -- tuist version 2>/dev/null | tail -1)"
+          [ "$rc" = 0 ] || tail -4 "$RUNNER_TEMP/t.log" | cut -c1-200
+          s=$SECONDS
+          mise exec tuist@latest -- tuist generate --no-open > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          echo "XG sum tuist_generate rc=$rc secs=$((SECONDS - s))"
+          [ "$rc" = 0 ] || { bad=1; tail -8 "$RUNNER_TEMP/t.log" | cut -c1-200; }
+          s=$SECONDS
+          xcodebuild build -workspace Tiny.xcworkspace -scheme Tiny -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1
+          rc=$?
+          echo "XG sum tuist_build rc=$rc secs=$((SECONDS - s))"
+          [ "$rc" = 0 ] || { bad=1; grep -m3 'error:' "$RUNNER_TEMP/b.log"; }
+          exit "$bad"
