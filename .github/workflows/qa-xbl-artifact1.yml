@@ -1,0 +1,67 @@
+name: qa-xbl-artifact1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  up:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    outputs:
+      sum: ${{ steps.make.outputs.sum }}
+    steps:
+      - name: make one big file and many small files
+        id: make
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p out/big out/small
+          dd if=/dev/urandom of=out/big/app.bin bs=1048576 count=600 2> /dev/null
+          for i in $(seq 1 4000); do echo "file $i $RANDOM" > "out/small/f$i.txt"; done
+          echo "sum=$(shasum -a 256 out/big/app.bin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-big
+          path: out/big
+          compression-level: 0
+          retention-days: 1
+      - shell: bash
+        run: |
+          echo "AR sum | upload 600MB $(( $(date +%s) - T0 ))s chip=$(sysctl -n machdep.cpu.brand_string)"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-small
+          path: out/small
+          retention-days: 1
+      - shell: bash
+        run: echo "AR sum | upload 4000 files $(( $(date +%s) - T0 ))s"
+  down:
+    needs: up
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - shell: bash
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-big
+          path: got/big
+      - name: compare the big file
+        shell: bash
+        env:
+          WANT: ${{ needs.up.outputs.sum }}
+        run: |
+          t=$(( $(date +%s) - T0 ))
+          have=$(shasum -a 256 got/big/app.bin | cut -d' ' -f1)
+          same=no; if [ -n "$WANT" ] && [ "$have" = "$WANT" ]; then same=yes; fi
+          echo "AR sum | download 600MB ${t}s same=$same chip=$(sysctl -n machdep.cpu.brand_string)"
+          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+          [ "$same" = yes ]
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-small
+          path: got/small
+      - shell: bash
+        run: echo "AR sum | download 4000 files $(( $(date +%s) - T0 ))s count=$(ls got/small | wc -l | tr -d ' ')"
