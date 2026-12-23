@@ -1,0 +1,95 @@
+name: qa-xbl-kotlinios1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  shared:
+    name: Shared Kotlin framework
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: build the framework and run its test
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+        run: |
+          set +e +o pipefail
+          base="$HOME/.xenoci-disk/home/qa-kotlin"
+          mkdir -p "$base"
+          export GRADLE_USER_HOME="$base/gradle" KONAN_DATA_DIR="$base/konan"
+          echo "KT sum n=$N | saved_before=$(du -sh "$base" | cut -f1) chip=$(sysctl -n machdep.cpu.brand_string)"
+          s=$SECONDS
+          if [ ! -x "$base/gradle-8.14.3/bin/gradle" ]; then
+            curl -sSfL --retry 3 https://services.gradle.org/distributions/gradle-8.14.3-bin.zip -o "$RUNNER_TEMP/g.zip" && unzip -q "$RUNNER_TEMP/g.zip" -d "$base" || exit 1
+          fi
+          export PATH="$base/gradle-8.14.3/bin:$PATH"
+          echo "KT sum n=$N | gradle secs=$((SECONDS - s))"
+          mkdir -p "$RUNNER_TEMP/shared/src/commonMain/kotlin" "$RUNNER_TEMP/shared/src/commonTest/kotlin"
+          cd "$RUNNER_TEMP/shared" || exit 1
+          cat > build.gradle.kts <<'T'
+          plugins { kotlin("multiplatform") version "2.5.0" }
+          repositories { mavenCentral() }
+          kotlin {
+              listOf(iosArm64(), iosSimulatorArm64()).forEach {
+                  it.binaries.framework { baseName = "Shared"; isStatic = true }
+              }
+              sourceSets {
+                  commonMain.dependencies { implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2") }
+                  commonTest.dependencies { implementation(kotlin("test")) }
+              }
+          }
+          T
+          cat > settings.gradle.kts <<'T'
+          pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
+          rootProject.name = "shared"
+          T
+          cat > src/commonMain/kotlin/Greeting.kt <<'T'
+          import kotlinx.coroutines.flow.first
+          import kotlinx.coroutines.flow.flowOf
+
+          class Greeting {
+              suspend fun hello(name: String): String = flowOf("Hello, $name").first()
+          }
+          T
+          cat > src/commonTest/kotlin/GreetingTest.kt <<'T'
+          import kotlin.test.Test
+          import kotlin.test.assertTrue
+
+          class GreetingTest {
+              @Test fun greets() = assertTrue(Greeting().toString().isNotEmpty())
+          }
+          T
+          s=$SECONDS
+          gradle --no-daemon --console=plain linkDebugFrameworkIosArm64 > "$RUNNER_TEMP/k.log" 2>&1
+          rc=$?
+          f=build/bin/iosArm64/debugFramework/Shared.framework
+          echo "KT sum n=$N | link rc=$rc secs=$((SECONDS - s)) size=$(du -sh "$f" 2> /dev/null | cut -f1) arch=$(lipo -archs "$f/Shared" 2> /dev/null)"
+          grep -E '^(w|e): |error:|went wrong|BUILD' "$RUNNER_TEMP/k.log" | sort -u | cut -c1-300 | head -8
+          if [ "$rc" != 0 ]; then tail -30 "$RUNNER_TEMP/k.log"; exit "$rc"; fi
+          s=$SECONDS
+          gradle --no-daemon --console=plain iosSimulatorArm64Test 2>&1 | tail -15
+          rt=${PIPESTATUS[0]}
+          echo "KT sum n=$N | test rc=$rt secs=$((SECONDS - s)) disk=$(du -sh "$base" | cut -f1)"
+          exit "$rt"
+  again:
+    needs: shared
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-kotlinios1.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
