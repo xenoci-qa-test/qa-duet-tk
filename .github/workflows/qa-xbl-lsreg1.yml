@@ -1,0 +1,100 @@
+name: qa-xbl-lsreg1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  look:
+    name: Find Xcode ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two, three]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - name: how long until macOS knows where Xcode is
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          cat > find.swift <<'T'
+          import CoreServices
+          import Foundation
+          let urls = LSCopyApplicationURLsForBundleIdentifier("com.apple.dt.Xcode" as CFString, nil)?.takeRetainedValue() as? [URL] ?? []
+          print(urls.count, urls.map { $0.lastPathComponent }.sorted().joined(separator: ","))
+          T
+          swiftc find.swift -o find 2> c.log || { tail -5 c.log; exit 1; }
+          up() { echo $(($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = //;s/,.*//'))); }
+          s=$SECONDS
+          last=""
+          while [ $((SECONDS - s)) -lt 45 ]; do
+            now="ls=$(./find | cut -c1-120) spotlight=$(mdfind 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"' 2>/dev/null | wc -l | tr -d ' ')"
+            [ "$now" = "$last" ] || echo "LX sum job=$J t=$((SECONDS - s)) uptime=$(up) $now"
+            last=$now
+            sleep 2
+          done
+          echo "LX sum job=$J end apps=$(ls -d /Applications/Xcode*.app | wc -l | tr -d ' ')"
+          reg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          "$reg" -f "$(dirname "$(dirname "$(xcode-select -p)")")"
+          echo "LX sum job=$J after_register rc=$? ls=$(./find | cut -c1-120)"
+  bazel:
+    name: Bazel after registering Xcode
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: register Xcode and write the project
+        shell: bash
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(dirname "$(dirname "$(xcode-select -p)")")"
+          mkdir -p "$RUNNER_TEMP/bz" && cd "$RUNNER_TEMP/bz"
+          cat > MODULE.bazel <<'T'
+          module(name = "tiny")
+          bazel_dep(name = "apple_support", version = "2.14.0")
+          bazel_dep(name = "rules_apple", version = "5.5.0")
+          bazel_dep(name = "rules_swift", version = "4.5.0")
+          T
+          cat > BUILD.bazel <<'T'
+          load("@rules_apple//apple:ios.bzl", "ios_application")
+          load("@rules_swift//swift:swift_library.bzl", "swift_library")
+
+          swift_library(
+              name = "lib",
+              srcs = ["TinyApp.swift"],
+              module_name = "TinyLib",
+          )
+
+          ios_application(
+              name = "Tiny",
+              bundle_id = "dev.example.tiny",
+              families = ["iphone"],
+              infoplists = ["Info.plist"],
+              minimum_os_version = "17.0",
+              deps = [":lib"],
+          )
+          T
+          cat > Info.plist <<'T'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>UILaunchScreen</key><dict/><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string></dict></plist>
+          T
+          cat > TinyApp.swift <<'T'
+          import SwiftUI
+          @main struct TinyApp: App {
+              let count: Int = 1
+              var body: some Scene { WindowGroup { Text("Tiny \(count)") } }
+          }
+          T
+      - name: build once
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/bz"
+          s=$SECONDS
+          bazel build //:Tiny --ios_multi_cpus=sim_arm64 > b.log 2>&1 || { grep -iE 'error' b.log | head -8 | cut -c1-240; exit 1; }
+          echo "LX sum bazel rc=0 secs=$((SECONDS - s))"
+      - name: build with a mistake in the code
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/bz"
+          sed -i '' 's/let count: Int = 1/let count: Int = "one"/' TinyApp.swift
+          bazel build //:Tiny --ios_multi_cpus=sim_arm64 --curses=no --show_progress_rate_limit=30
