@@ -1,0 +1,127 @@
+name: qa-xbl-bazel3
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  cache:
+    name: Bazel cache
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    env:
+      N: ${{ inputs.n }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - &files
+        name: hide copied Xcode and write the project
+        shell: bash
+        run: |
+          reg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          ver() { /usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "/Applications/Xcode_$1.app/Contents/version.plist"; }
+          for v in 27.0 27.1; do
+            if [ "$(ver $v)" = "$(ver 27.2)" ]; then "$reg" -u "/Applications/Xcode_$v.app"; echo "BE sum hid Xcode_$v"; fi
+          done
+          mkdir -p "$RUNNER_TEMP/bz" && cd "$RUNNER_TEMP/bz"
+          cat > MODULE.bazel <<'T'
+          module(name = "tiny")
+          bazel_dep(name = "apple_support", version = "2.14.0")
+          bazel_dep(name = "rules_apple", version = "5.5.0")
+          bazel_dep(name = "rules_swift", version = "4.5.0")
+          T
+          cat > BUILD.bazel <<'T'
+          load("@rules_apple//apple:ios.bzl", "ios_application", "ios_unit_test")
+          load("@rules_swift//swift:swift_library.bzl", "swift_library")
+
+          swift_library(
+              name = "price",
+              srcs = ["Price.swift"],
+              module_name = "Price",
+          )
+
+          swift_library(
+              name = "app",
+              srcs = ["TinyApp.swift"],
+              module_name = "TinyLib",
+              deps = [":price"],
+          )
+
+          ios_application(
+              name = "Tiny",
+              bundle_id = "dev.example.tiny",
+              families = ["iphone"],
+              infoplists = ["Info.plist"],
+              minimum_os_version = "17.0",
+              deps = [":app"],
+          )
+
+          swift_library(
+              name = "price_tests",
+              testonly = True,
+              srcs = ["PriceTests.swift"],
+              module_name = "PriceTests",
+              deps = [":price"],
+          )
+
+          ios_unit_test(
+              name = "PriceTest",
+              minimum_os_version = "17.0",
+              deps = [":price_tests"],
+          )
+          T
+          cat > Info.plist <<'T'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>UILaunchScreen</key><dict/><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string></dict></plist>
+          T
+          cat > Price.swift <<'T'
+          public func cents(seconds: Int) -> Int { seconds * 3 / 60 }
+          T
+          cat > TinyApp.swift <<'T'
+          import Price
+          import SwiftUI
+          @main struct TinyApp: App {
+              var body: some Scene { WindowGroup { Text("\(cents(seconds: 60)) cents") } }
+          }
+          T
+          cat > PriceTests.swift <<'T'
+          import Price
+          import XCTest
+          final class PriceTests: XCTestCase {
+              func testOneMinute() { XCTAssertEqual(cents(seconds: 60), 3) }
+              func testTwoMinutes() { XCTAssertEqual(cents(seconds: 120), 7) }
+          }
+          T
+      - name: build with a disk cache
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP/bz" || exit 1
+          keep="$HOME/.xenoci-disk/home/qa-bazel"
+          mkdir -p "$keep"
+          echo "BE sum n=$N kept_before_mb=$(du -sm "$keep" | cut -f1)"
+          s=$SECONDS
+          bazel build //:Tiny --ios_multi_cpus=sim_arm64 --disk_cache="$keep/disk" --repository_cache="$keep/repo" > b.log 2>&1
+          rc=$?
+          echo "BE sum n=$N build rc=$rc secs=$((SECONDS - s)) $(grep -E 'INFO: [0-9]+ process' b.log | tail -1 | cut -c1-200)"
+          [ "$rc" = 0 ] || tail -25 b.log | cut -c1-240
+          bazel shutdown
+          echo "BE sum n=$N kept_after_mb=$(du -sm "$keep" | cut -f1)"
+          exit "$rc"
+      - name: start run 2
+        if: inputs.n == '1'
+        run: gh workflow run qa-xbl-bazel3.yml -R "$GITHUB_REPOSITORY" -f n=2
+  test:
+    name: Bazel failing test
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - *files
+      - name: test on a simulator, one test is wrong
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/bz"
+          bazel test //:PriceTest --test_output=errors --curses=no --show_progress_rate_limit=30
