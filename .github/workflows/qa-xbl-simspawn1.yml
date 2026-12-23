@@ -1,0 +1,64 @@
+name: qa-xbl-simspawn1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  other-first:
+    name: Newest device first
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: time a tiny program on simulators
+        shell: bash
+        env:
+          ORDER: other iphone17 other iphone17
+        run: &spawn |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          printf 'print("hello from the simulator")\n' > hello.swift
+          xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios17.0-simulator hello.swift -o hello || exit 1
+          s=$SECONDS
+          xcrun simctl list -j devices available > d.json
+          echo "SS sum order=$ORDER | list secs=$((SECONDS - s)) chip=$(sysctl -n machdep.cpu.brand_string)"
+          last=$(jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | select(.value | length > 0)] | sort_by(.key | [scan("[0-9]+") | tonumber]) | last.key' d.json)
+          idof() { jq -r --arg r "$last" --arg n "$1" '.devices[$r][] | select(.name == $n) | .udid' d.json | head -1; }
+          othername=$(jq -r --arg r "$last" '[.devices[$r][] | select(.name | startswith("iPhone")) | select(.name != "iPhone 17")][0].name' d.json)
+          echo "SS sum runtime=${last##*.} other=$othername names=$(jq -r --arg r "$last" '[.devices[$r][].name] | join(", ")' d.json)"
+          (while sleep 10; do echo "SS top $(ps -Ao %cpu=,comm= -r | head -4 | awk '{n=split($2,a,"/"); printf "%s %s; ", $1, a[n]}')"; done) &
+          tick=$!
+          bad=0
+          for k in $ORDER; do
+            case "$k" in
+              boot17) s=$SECONDS; id=$(idof "iPhone 17"); xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" > /dev/null; echo "SS sum step=boot17 secs=$((SECONDS - s))"; continue ;;
+              booted) id=$(idof "iPhone 17"); mode="" ;;
+              iphone17) id=$(idof "iPhone 17"); mode="--standalone" ;;
+              *) id=$(idof "$othername"); mode="--standalone" ;;
+            esac
+            s=$SECONDS
+            out=$(xcrun simctl spawn $mode "$id" "$PWD/hello" 2>&1)
+            r=$?
+            echo "SS sum step=$k rc=$r secs=$((SECONDS - s)) out=$(echo "$out" | tail -1 | cut -c1-120)"
+            [ "$r" = 0 ] || bad=1
+          done
+          kill "$tick"
+          exit "$bad"
+  iphone17-first:
+    name: iPhone 17 first
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: time a tiny program on simulators
+        shell: bash
+        env:
+          ORDER: iphone17 other iphone17 other
+        run: *spawn
+  booted:
+    name: iPhone 17 booted
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: time a tiny program on simulators
+        shell: bash
+        env:
+          ORDER: boot17 booted booted
+        run: *spawn
