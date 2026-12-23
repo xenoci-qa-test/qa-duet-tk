@@ -1,0 +1,33 @@
+name: qa-xbl-endtail1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [echo1, echo2, echo3, leftover, simlist, swiftbuild, fails]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    steps:
+      - name: do almost nothing and note when the last step ends
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set +e +o pipefail
+          s=$SECONDS
+          case "$KIND" in
+            leftover) nohup sleep 200 > /dev/null 2>&1 & ;;
+            simlist) xcrun simctl list devices > /dev/null 2>&1 ;;
+            swiftbuild)
+              mkdir -p "$RUNNER_TEMP/Hey" && cd "$RUNNER_TEMP/Hey" || exit 1
+              swift package init --type executable --name Hey > /dev/null 2>&1
+              swift build > "$RUNNER_TEMP/b.log" 2>&1
+              echo "ET sum kind=$KIND | swift build rc=$?" ;;
+          esac
+          echo "ET sum kind=$KIND | work=$((SECONDS - s))s procs=$(ps -axo pid= | wc -l | tr -d ' ') load=$(sysctl -n vm.loadavg) last_step_end=$(date -u +%H:%M:%S)"
+          if [ "$KIND" = fails ]; then echo "ET sum kind=$KIND | failing on purpose"; exit 7; fi
+          exit 0
