@@ -1,0 +1,60 @@
+name: qa-xbl-imagemix1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: Yarn and Java on Mac ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - name: look for common tools
+        shell: bash
+        run: |
+          set +e +o pipefail
+          missing=""
+          for t in yarn pnpm gradle java javac mvn kotlinc pwsh rg az aws dotnet python3 node ruby pod fastlane gh jq cmake; do
+            command -v "$t" > /dev/null || missing="$missing $t"
+          done
+          for a in "Google Chrome" Firefox "Microsoft Edge"; do
+            [ -d "/Applications/$a.app" ] || missing="$missing ${a// /_}"
+          done
+          java -version > "$RUNNER_TEMP/java.txt" 2>&1
+          echo "IX sum mac=$J java_rc=$? JAVA_HOME_21=$([ -d "$JAVA_HOME_21_arm64" ] && echo ok || echo no) ANDROID_HOME=$([ -d "$ANDROID_HOME" ] && echo ok || echo no) cpu=$(sysctl -n machdep.cpu.brand_string)"
+          echo "IX sum mac=$J missing:${missing:- none}"
+          exit 0
+      - name: use them like a normal project
+        shell: bash
+        run: |
+          yarn --version
+          java -version
+  tauri:
+    name: Tauri app for Mac
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: make and build the app
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          npm create tauri-app@latest qa-tauri -- --template vanilla --manager npm --identifier dev.xenobox.qatauri --yes
+          cd qa-tauri
+          npm install --no-audit --no-fund
+          s=$SECONDS
+          npx tauri build --bundles app
+          echo "IX sum tauri_build secs=$((SECONDS - s))"
+      - name: open the app
+        shell: bash
+        run: |
+          app="$(find "$RUNNER_TEMP/qa-tauri/src-tauri/target/release/bundle" -name '*.app' -type d | head -1)"
+          echo "IX sum tauri_app $(basename "$app") $(du -sh "$app" | cut -f1)"
+          open "$app"
+          sleep 10
+          pgrep -fl "$(basename "$app")"
+          echo "IX sum tauri_open ok"
