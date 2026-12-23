@@ -1,0 +1,42 @@
+name: qa-xbl-duo1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  phone:
+    name: First app on ${{ matrix.device }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone 17, iPhone Duo, iPhone 18 Pro]
+    env:
+      DEV: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: build, install three times and take a picture
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp/Xcode || exit 1
+          now() { python3 -c 'import time; print(int(time.time()*1000))'; }
+          say() { echo "DU sum dev=$DEV $*"; }
+          id=$(xcrun simctl list devices available | grep -F "    $DEV (" | tail -1 | grep -oE '[0-9A-F-]{36}')
+          say "found=${id:-none} yarn=$(command -v yarn > /dev/null && echo yes || echo no)"
+          [ -n "$id" ] || exit 1
+          xcodegen generate > /dev/null
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1 || { grep error: "$RUNNER_TEMP/b.log" | head; exit 1; }
+          app=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          bid=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          a=$(now); xcrun simctl bootstatus "$id" -b > "$RUNNER_TEMP/boot.txt" 2>&1; say "boot_ms=$(($(now) - a)) last=$(tail -1 "$RUNNER_TEMP/boot.txt" | cut -c1-120)"
+          for i in 1 2 3; do
+            a=$(now); xcrun simctl install "$id" "$app"; say "install_$i rc=$? ms=$(($(now) - a)) load=$(sysctl -n vm.loadavg | awk '{print $2}')"
+            ps -Aceo pcpu,comm -r | sed -n 2,4p | tr '\n' ';'; echo
+            a=$(now); xcrun simctl launch --terminate-running-process "$id" "$bid" > /dev/null; say "launch_$i rc=$? ms=$(($(now) - a))"
+          done
+          sleep 3
+          xcrun simctl io "$id" screenshot "$RUNNER_TEMP/s.png" 2> /dev/null
+          say "picture $(sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/s.png" | awk '/pixel/{printf "%s ", $2}')"
+          xcrun simctl shutdown "$id"
+          exit 0
