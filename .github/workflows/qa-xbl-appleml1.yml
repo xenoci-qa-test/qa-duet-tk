@@ -1,0 +1,108 @@
+name: qa-xbl-appleml1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Apple ML on the Mac
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - &files
+        name: write the checks
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ml" && cd "$RUNNER_TEMP/ml"
+          cat > check.swift <<'T'
+          import CoreGraphics
+          import CoreText
+          import Foundation
+          import NaturalLanguage
+          import Vision
+          setvbuf(stdout, nil, _IONBF, 0)
+          let space = CGColorSpace(name: CGColorSpace.sRGB)!
+          let canvas = CGContext(data: nil, width: 800, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+          canvas.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+          canvas.fill(CGRect(x: 0, y: 0, width: 800, height: 400))
+          canvas.setFillColor(CGColor(srgbRed: 0.9, green: 0.3, blue: 0.1, alpha: 1))
+          canvas.fillEllipse(in: CGRect(x: 500, y: 180, width: 180, height: 180))
+          let font = CTFontCreateWithName("Helvetica" as CFString, 72, nil)
+          let text = NSAttributedString(string: "Hello runner", attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+          canvas.textPosition = CGPoint(x: 40, y: 60)
+          CTLineDraw(CTLineCreateWithAttributedString(text), canvas)
+          let image = canvas.makeImage()!
+          let accurate = VNRecognizeTextRequest()
+          accurate.recognitionLevel = .accurate
+          let fast = VNRecognizeTextRequest()
+          fast.recognitionLevel = .fast
+          let requests: [(String, VNRequest)] = [
+              ("text_accurate", accurate),
+              ("text_fast", fast),
+              ("barcode", VNDetectBarcodesRequest()),
+              ("face", VNDetectFaceRectanglesRequest()),
+              ("body_pose", VNDetectHumanBodyPoseRequest()),
+              ("classify", VNClassifyImageRequest()),
+              ("feature_print", VNGenerateImageFeaturePrintRequest()),
+              ("saliency", VNGenerateAttentionBasedSaliencyImageRequest()),
+              ("person_mask", VNGeneratePersonSegmentationRequest()),
+              ("object_mask", VNGenerateForegroundInstanceMaskRequest()),
+              ("document", VNDetectDocumentSegmentationRequest()),
+              ("contours", VNDetectContoursRequest()),
+          ]
+          for (name, request) in requests {
+              let start = Date()
+              do {
+                  try VNImageRequestHandler(cgImage: image).perform([request])
+                  print("ML sum vision \(name) ok ms=\(Int(Date().timeIntervalSince(start) * 1000)) results=\(request.results?.count ?? 0)")
+              } catch {
+                  print("ML sum vision \(name) failed ms=\(Int(Date().timeIntervalSince(start) * 1000)) error=\(String(describing: error).prefix(220))")
+              }
+          }
+          print("ML sum language", NLLanguageRecognizer.dominantLanguage(for: "안녕하세요 반갑습니다")?.rawValue ?? "none")
+          print("ML sum sentence_embedding", NLEmbedding.sentenceEmbedding(for: .english) == nil ? "missing" : "ok")
+          print("ML sum word_embedding", NLEmbedding.wordEmbedding(for: .english) == nil ? "missing" : "ok")
+          let tagger = NLTagger(tagSchemes: [.sentimentScore])
+          tagger.string = "This is a wonderful day."
+          print("ML sum sentiment", tagger.tag(at: tagger.string!.startIndex, unit: .paragraph, scheme: .sentimentScore).0?.rawValue ?? "none")
+          T
+      - name: run them on the Mac
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP/ml" || exit 1
+          swiftc -suppress-warnings check.swift -o check || exit 1
+          ./check
+          echo "ML sum check rc=$?"
+          cat > model.swift <<'T'
+          import FoundationModels
+          print("ML sum on_device_model", SystemLanguageModel.default.availability)
+          T
+          swiftc -suppress-warnings model.swift -o model 2> m.log && ./model || head -3 m.log | cut -c1-200
+          cat > speech.swift <<'T'
+          import Speech
+          let r = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+          print("ML sum speech available=\(r?.isAvailable ?? false) on_device=\(r?.supportsOnDeviceRecognition ?? false)")
+          T
+          swiftc -suppress-warnings speech.swift -o speech 2> s.log && ./speech || head -3 s.log | cut -c1-200
+          exit 0
+  sim:
+    name: Apple ML on the simulator
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - *files
+      - name: run them on an iPhone simulator
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP/ml" || exit 1
+          xcrun --sdk iphonesimulator swiftc -suppress-warnings -target arm64-apple-ios17.0-simulator check.swift -o check-sim || exit 1
+          s=$SECONDS
+          id=$(xcrun simctl create ml-phone "iPhone 17")
+          xcrun simctl bootstatus "$id" -b > boot.log 2>&1
+          echo "ML sum sim boot secs=$((SECONDS - s))"
+          s=$SECONDS
+          xcrun simctl spawn "$id" "$PWD/check-sim"
+          echo "ML sum sim check rc=$? secs=$((SECONDS - s))"
+          xcrun simctl shutdown "$id"
+          exit 0
