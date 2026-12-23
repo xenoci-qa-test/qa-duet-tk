@@ -1,0 +1,80 @@
+name: qa-xbl-release1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Library docs
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the documentation
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          s=$SECONDS
+          xcodebuild docbuild -scheme HabitCore -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/doc.log" 2>&1
+          rc=$?
+          a=$(find "$RUNNER_TEMP/dd" -name '*.doccarchive' -maxdepth 6 | head -1)
+          echo "RL sum kind=docs rc=$rc secs=$((SECONDS - s)) archive=$(basename "${a:-none}") files=$(find "${a:-/none}" -type f 2> /dev/null | wc -l | tr -d ' ') size=$(du -sh "${a:-/none}" 2> /dev/null | cut -f1)"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$RUNNER_TEMP/doc.log" | sort -u | head -5; fi
+          exit "$rc"
+  framework:
+    name: Binary framework
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: archive a small library for device and simulator
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/kit/Sources/Kit" && cd "$RUNNER_TEMP/kit" || exit 1
+          cat > Package.swift <<'S'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "Kit", platforms: [.iOS(.v17)], products: [.library(name: "Kit", type: .dynamic, targets: ["Kit"])], targets: [.target(name: "Kit")])
+          S
+          printf 'public struct Price {\n    public var cents: Int\n    public init(cents: Int) { self.cents = cents }\n}\n' > Sources/Kit/Price.swift
+          s=$SECONDS
+          mkdir -p "$RUNNER_TEMP/kit-out"
+          for d in "iOS" "iOS Simulator"; do
+            out="$RUNNER_TEMP/kit-out/${d// /-}"
+            xcodebuild archive -scheme Kit -destination "generic/platform=$d" -archivePath "$out" SKIP_INSTALL=NO BUILD_LIBRARY_FOR_DISTRIBUTION=YES CODE_SIGNING_ALLOWED=NO > "$out.log" 2>&1
+            echo "archive $d: $(find "$out.xcarchive" -name 'Kit.framework' 2> /dev/null | head -1 | sed 's/.*xcarchive//')"
+          done
+          dev=$(find "$RUNNER_TEMP/kit-out/iOS.xcarchive" -name 'Kit.framework' | head -1)
+          sim=$(find "$RUNNER_TEMP/kit-out/iOS-Simulator.xcarchive" -name 'Kit.framework' | head -1)
+          xcodebuild -create-xcframework -framework "$dev" -framework "$sim" -output "$RUNNER_TEMP/Kit.xcframework"
+          rc=$?
+          echo "RL sum kind=framework rc=$rc secs=$((SECONDS - s)) slices=$(ls "$RUNNER_TEMP/Kit.xcframework" 2> /dev/null | tr '\n' ' ')"
+          echo "now the same slice twice, this must fail"
+          xcodebuild -create-xcframework -framework "$dev" -framework "$dev" -output "$RUNNER_TEMP/Twice.xcframework"
+          rc2=$?
+          echo "RL sum kind=twice rc=$rc2"
+          exit "$rc2"
+  universal:
+    name: Universal command line tool
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: build for Apple silicon and Intel
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/tool/Sources/tool" && cd "$RUNNER_TEMP/tool" || exit 1
+          cat > Package.swift <<'S'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "tool", targets: [.executableTarget(name: "tool")])
+          S
+          printf 'print("hello from the tool")\n' > Sources/tool/main.swift
+          s=$SECONDS
+          swift build -c release --arch arm64 --arch x86_64
+          rc=$?
+          b=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/tool
+          echo "RL sum kind=universal rc=$rc secs=$((SECONDS - s)) archs=$(lipo -archs "$b") says=$("$b")"
+          arch -x86_64 "$b"
+          echo "RL sum kind=intel-run rc=$?"
+          exit "$rc"
