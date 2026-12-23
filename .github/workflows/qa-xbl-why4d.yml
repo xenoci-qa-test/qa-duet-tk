@@ -1,0 +1,71 @@
+name: qa-xbl-why4d
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fail:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [expect, unwrap, launchcrash, hang]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 7
+    steps:
+      - name: run iOS tests that fail on purpose
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          p="$RUNNER_TEMP/Par"
+          mkdir -p "$p/App" "$p/AppTests"
+          cd "$p"
+          cat > project.yml <<'EOF'
+          name: Par
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            SWIFT_VERSION: "5.0"
+          targets:
+            Par:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+            ParTests:
+              type: bundle.unit-test
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [AppTests]
+              dependencies:
+                - target: Par
+          schemes:
+            Par:
+              build:
+                targets:
+                  Par: all
+              test:
+                targets: [ParTests]
+          EOF
+          start=""
+          if [ "$KIND" = launchcrash ]; then start='init() { fatalError("QA settings file is missing") }'; fi
+          printf '%s\n' 'import SwiftUI' "@main struct ParApp: App { $start" '  var body: some Scene { WindowGroup { Text("Par") } } }' > App/ParApp.swift
+          printf '%s\n' 'import XCTest' 'final class GoodTests: XCTestCase {' '  func testGood() { XCTAssertEqual(1 + 1, 2) }' '}' > AppTests/GoodTests.swift
+          case "$KIND" in
+            expect)
+              printf '%s\n' 'import Testing' '@Suite struct CartTests {' '  @Test func totalIsRight() {' '    let total = 3 * 5' '    #expect(total == 16)' '  }' '}' > AppTests/CartTests.swift ;;
+            unwrap)
+              printf '%s\n' 'import XCTest' 'final class CartTests: XCTestCase {' '  func testUnwrap() {' '    let prices: [String: Int] = [:]' '    XCTAssertEqual(prices["apple"]!, 3)' '  }' '}' > AppTests/CartTests.swift ;;
+            hang)
+              printf '%s\n' 'import XCTest' 'final class CartTests: XCTestCase {' '  func testNeverEnds() {' '    Thread.sleep(forTimeInterval: 900)' '  }' '}' > AppTests/CartTests.swift ;;
+          esac
+          xcodegen generate
+          echo "WH sum kind=$KIND | testing"
+          rc=0
+          xcodebuild test -project Par.xcodeproj -scheme Par -destination "platform=iOS Simulator,name=iPhone 17" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 60 -resultBundlePath "$RUNNER_TEMP/r.xcresult" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/t.log" 2>&1 || rc=$?
+          reports="$HOME/Library/Logs/DiagnosticReports"
+          echo "WH sum kind=$KIND | rc=$rc reports=$(ls "$reports" 2> /dev/null | wc -l | tr -d ' ') of_app=$(ls "$reports" 2> /dev/null | grep -c '^Par' || true)"
+          ls -t "$reports" 2> /dev/null | sed -E 's/-20[0-9-]+.*//' | sort | uniq -c | sort -rn | awk '{print "report " $1 " x " $2}' | head -8 || true
+          tail -120 "$RUNNER_TEMP/t.log"
+          exit "$rc"
