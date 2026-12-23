@@ -1,0 +1,37 @@
+name: qa-xbl-archreuse1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: archive and build again on the same Mac with nothing changed
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp/Xcode || exit 1
+          echo "RU sum | chip=$(sysctl -n machdep.cpu.brand_string)"
+          bad=0
+          regen() { xcodegen generate > /dev/null 2>&1; }
+          go() {
+            what=$1; shift
+            s=$SECONDS
+            xcodebuild "$@" -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/x.log" 2>&1
+            rc=$?
+            echo "RU sum | $what rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c '^SwiftCompile' "$RUNNER_TEMP/x.log") linked=$(grep -c '^Ld ' "$RUNNER_TEMP/x.log")"
+            if [ "$rc" != 0 ]; then bad=1; grep -E 'error:' "$RUNNER_TEMP/x.log" | sort -u | head -4 | cut -c1-250; fi
+          }
+          regen
+          go "archive 1, new disk" archive -archivePath "$RUNNER_TEMP/a1"
+          go "archive 2, nothing changed" archive -archivePath "$RUNNER_TEMP/a2"
+          regen
+          go "archive 3, project file made again" archive -archivePath "$RUNNER_TEMP/a3"
+          go "release build 1" build -configuration Release
+          go "release build 2, nothing changed" build -configuration Release
+          regen
+          go "release build 3, project file made again" build -configuration Release
+          exit "$bad"
