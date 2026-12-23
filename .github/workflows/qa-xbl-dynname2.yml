@@ -1,0 +1,59 @@
+name: qa-xbl-dynname2
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  numbered:
+    name: "Build #${{ inputs.n }}"
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          K: numbered
+        run: &build |
+          set +e +o pipefail
+          home="$HOME/.xenoci-disk/home"
+          seen=$(cat "$home"/.qa-dy-* 2> /dev/null | sort | tr '\n' ' ')
+          log="$RUNNER_TEMP/build.log"
+          cd HabitApp || exit 1
+          s=$SECONDS
+          xcodebuild -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "DY sum n=$N kind=$K | rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c '^SwiftCompile' "$log") chip=$(sysctl -n machdep.cpu.brand_string) saved_before=[${seen:-none}]"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -5; fi
+          echo "$K-run$N" > "$home/.qa-dy-$K-$N"
+          exit "$rc"
+  fixed:
+    name: Build
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          K: fixed
+        run: *build
+  again:
+    needs: [numbered, fixed]
+    if: inputs.n != '3'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: start the next run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.n }}
+        run: gh workflow run qa-xbl-dynname2.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
