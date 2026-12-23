@@ -1,0 +1,60 @@
+name: qa-xbl-cas1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  cas:
+    name: Compilation cache size
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: build with the Xcode compilation cache and watch its size
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          show() {
+            c="$2/CompilationCache.noindex"
+            echo "CZ sum at=$1 logical_mb=$(find "$c" -type f -exec stat -f %z {} + 2>/dev/null | awk '{s += $1} END {printf "%d", s / 1048576}') real_mb=$(du -sm "$c" 2>/dev/null | cut -f1) sticky_used_mb=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')"
+          }
+          build() {
+            xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO COMPILATION_CACHE_ENABLE_CACHING=YES "$@" > "$RUNNER_TEMP/b.log" 2>&1
+          }
+          echo "CZ sum chip=$(sysctl -n machdep.cpu.brand_string) sticky_fs=$(stat -f %T "$HOME/.xenoci-disk/" 2>/dev/null) $(mount | grep -E 'xenoci' | sed 's/.*(//' | head -1)"
+          show start "$dd"
+          s=$SECONDS
+          build &
+          b=$!
+          big=0
+          while kill -0 "$b" 2>/dev/null; do
+            n=$(du -sm "$dd/CompilationCache.noindex" 2>/dev/null | cut -f1)
+            [ "${n:-0}" -gt "$big" ] && big=$n
+            sleep 1
+          done
+          wait "$b"
+          echo "CZ sum build=normal rc=$? secs=$((SECONDS - s)) largest_mb_while_building=$big"
+          show after_normal "$dd"
+          rm -rf "$RUNNER_TEMP/dd2"
+          build -derivedDataPath "$RUNNER_TEMP/dd2" &
+          b=$!
+          for _ in $(seq 40); do [ -s "$RUNNER_TEMP/dd2/CompilationCache.noindex/generic/v1.1/data.v1" ] && break; sleep 0.5; done
+          sleep 1
+          show temp_while_building "$RUNNER_TEMP/dd2"
+          wait "$b"
+          show temp_after "$RUNNER_TEMP/dd2"
+          find "$dd" -maxdepth 1 -name 'HabitApp-*' -exec rm -rf {} +
+          build SWIFT_ACTIVE_COMPILATION_CONDITIONS=QAKILL &
+          b=$!
+          for _ in $(seq 40); do n=$(du -sm "$dd/CompilationCache.noindex" 2>/dev/null | cut -f1); [ "${n:-0}" -gt 5000 ] && break; kill -0 "$b" 2>/dev/null || break; sleep 0.3; done
+          pkill -9 -P $$ xcodebuild; pkill -9 -x xcodebuild; pkill -9 -x SWBBuildService
+          wait "$b" 2>/dev/null
+          sleep 2
+          show after_kill "$dd"
+          s=$SECONDS
+          build
+          echo "CZ sum build=again rc=$? secs=$((SECONDS - s))"
+          show after_again "$dd"
+          rm -rf "$dd/CompilationCache.noindex"
+          show after_delete "$dd"
