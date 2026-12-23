@@ -1,0 +1,40 @@
+name: qa-xbl-callee1
+on:
+  workflow_call:
+    inputs:
+      n:
+        type: string
+        required: true
+      app:
+        type: string
+        required: true
+      config:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        env:
+          N: ${{ inputs.n }}
+          APP: ${{ inputs.app }}
+          C: ${{ inputs.config }}
+        run: |
+          set +e +o pipefail
+          home="$HOME/.xenoci-disk/home"
+          seen=$(cat "$home"/.qa-rw-* 2> /dev/null | sort | tr '\n' ' ')
+          log="$RUNNER_TEMP/build.log"
+          cd HabitApp || exit 1
+          s=$SECONDS
+          xcodebuild -scheme HabitCore -configuration "$C" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > "$log" 2>&1
+          rc=$?
+          echo "RW sum n=$N app=$APP config=$C | rc=$rc secs=$((SECONDS - s)) compiled=$(grep -c '^SwiftCompile' "$log") chip=$(sysctl -n machdep.cpu.brand_string) saved_before=[${seen:-none}]"
+          if [ "$rc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -5; fi
+          echo "$APP-run$N" > "$home/.qa-rw-$APP-$N"
+          exit "$rc"
