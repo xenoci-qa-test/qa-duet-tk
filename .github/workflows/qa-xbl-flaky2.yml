@@ -1,0 +1,74 @@
+name: qa-xbl-flaky2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [flaky, hard]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - name: run tests with retries
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Habits"
+          mkdir -p "$p/Sources/Habits" "$p/Tests/HabitsTests"
+          cd "$p" || exit 1
+          rm -f /tmp/qa-flaky-*
+          cat > Package.swift <<'EOF'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(
+              name: "Habits",
+              products: [.library(name: "Habits", targets: ["Habits"])],
+              targets: [.target(name: "Habits"), .testTarget(name: "HabitsTests", dependencies: ["Habits"])]
+          )
+          EOF
+          echo 'public func streak(_ days: [Bool]) -> Int { days.reversed().prefix { $0 }.count }' > Sources/Habits/Habits.swift
+          cat > Tests/HabitsTests/FlakyTests.swift <<'EOF'
+          import Foundation
+          import Testing
+          import XCTest
+          @testable import Habits
+
+          func attempt(_ name: String) -> Int {
+              let url = URL(fileURLWithPath: "/tmp/qa-flaky-" + name)
+              let n = (Int((try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? 0) + 1
+              try? String(n).write(to: url, atomically: true, encoding: .utf8)
+              return n
+          }
+
+          final class StreakTests: XCTestCase {
+              func testSteady() { XCTAssertEqual(streak([true, true]), 2) }
+              func testSecondTryPasses() { XCTAssertGreaterThan(attempt("xctest"), 1, "first try fails on purpose") }
+          }
+
+          @Suite struct StreakSuite {
+              @Test func secondTryPasses() { #expect(attempt("swifttesting") > 1, "first try fails on purpose") }
+          }
+          EOF
+          if [ "$KIND" = hard ]; then
+            cat > Tests/HabitsTests/HardTests.swift <<'EOF'
+          import XCTest
+          @testable import Habits
+
+          final class HardTests: XCTestCase {
+              func testAlwaysFails() { XCTAssertEqual(streak([true, false]), 9, "fails on every try") }
+          }
+          EOF
+          fi
+          scheme=$(xcodebuild -list 2> /dev/null | sed 's/^ *//' | grep -E '^Habits(-Package)?$' | tail -1)
+          log="$RUNNER_TEMP/test.log"
+          s=$SECONDS
+          xcodebuild test -scheme "$scheme" -destination "platform=macOS" -retry-tests-on-failure -test-iterations 3 -resultBundlePath "$RUNNER_TEMP/r.xcresult" 2>&1 | tee "$log" | grep -vE '^(    |$)' | tail -80
+          rc=${PIPESTATUS[0]}
+          echo "FK sum kind=$KIND | scheme=$scheme rc=$rc secs=$((SECONDS - s)) xctest_tries=$(cat /tmp/qa-flaky-xctest 2> /dev/null) swift_testing_tries=$(cat /tmp/qa-flaky-swifttesting 2> /dev/null)"
+          echo "FK sum kind=$KIND | $(xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/r.xcresult" --compact 2> /dev/null | jq -c '{result,totalTestCount,passedTests,failedTests,skippedTests,expectedFailures}')"
+          exit "$rc"
