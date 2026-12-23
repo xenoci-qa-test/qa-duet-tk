@@ -1,0 +1,37 @@
+name: qa-xbl-oldsimtest2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sim:
+    name: Build for iOS 27.0 on Mac ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: build for the iOS 27.0 simulator
+        shell: bash
+        run: |
+          echo "OT sum mac=$J yarn=$(command -v yarn || echo none) ios270=$(xcrun simctl list runtimes | grep -c 'iOS 27.0')"
+          cd HabitApp
+          s=$SECONDS
+          xcodebuild build -scheme HabitCore -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' -derivedDataPath "$RUNNER_TEMP/dd" || { echo "OT sum mac=$J failed secs=$((SECONDS - s))"; exit 1; }
+          echo "OT sum mac=$J build ok secs=$((SECONDS - s))"
+  quick:
+    name: Wrong simulator with a short wait
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - name: ask for a phone that does not exist
+        shell: bash
+        run: |
+          cd HabitApp
+          s=$SECONDS
+          xcodebuild build -scheme HabitCore -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.1' -destination-timeout 5 -derivedDataPath "$RUNNER_TEMP/dd" || { echo "OT sum quick failed secs=$((SECONDS - s))"; exit 1; }
