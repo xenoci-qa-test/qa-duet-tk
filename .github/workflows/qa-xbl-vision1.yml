@@ -1,0 +1,105 @@
+name: qa-xbl-vision1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  text:
+    name: Read text from a picture ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two, three]
+    steps:
+      - &reader
+        name: build the reader
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          cat > read.swift <<'T'
+          import AppKit
+          import Vision
+          setvbuf(stdout, nil, _IONBF, 0)
+          func picture(_ path: String?) -> CGImage {
+              if let path { return NSImage(contentsOfFile: path)!.cgImage(forProposedRect: nil, context: nil, hints: nil)! }
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+              NSGraphicsContext.saveGraphicsState()
+              NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+              NSColor.white.setFill()
+              NSRect(x: 0, y: 0, width: 800, height: 200).fill()
+              ("Hello runner" as NSString).draw(at: NSPoint(x: 40, y: 60), withAttributes: [.font: NSFont.systemFont(ofSize: 72), .foregroundColor: NSColor.black])
+              NSGraphicsContext.restoreGraphicsState()
+              return rep.cgImage!
+          }
+          let args = CommandLine.arguments
+          let image = picture(args.count > 1 ? args[1] : nil)
+          print("VI sum picture \(image.width)x\(image.height)")
+          let modes: [(String, VNRequestTextRecognitionLevel, Bool)] = [("accurate", .accurate, false), ("fast", .fast, false), ("accurate_cpu", .accurate, true), ("fast_cpu", .fast, true)]
+          for (name, level, cpu) in modes {
+              let request = VNRecognizeTextRequest()
+              request.recognitionLevel = level
+              request.usesCPUOnly = cpu
+              let start = Date()
+              do {
+                  try VNImageRequestHandler(cgImage: image).perform([request])
+                  let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                  print("VI sum \(name) ok ms=\(Int(Date().timeIntervalSince(start) * 1000)) lines=\(lines.count) text=\(lines.joined(separator: " | ").prefix(700))")
+              } catch {
+                  print("VI sum \(name) failed ms=\(Int(Date().timeIntervalSince(start) * 1000)) error=\(String(describing: error).prefix(200))")
+              }
+          }
+          T
+          swiftc -suppress-warnings read.swift -o read
+      - name: read a drawn picture
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          ./read
+          cat > devices.swift <<'T'
+          import CoreML
+          print("VI sum devices", MLComputeDevice.allComputeDevices.map { String(String(describing: $0).prefix(60)) })
+          T
+          swiftc devices.swift -o devices && ./devices || echo "VI sum devices could not be listed"
+  dialog:
+    name: Read the error window
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - *reader
+      - name: package an app without settings.js
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/desk" && cd "$RUNNER_TEMP/desk"
+          cat > package.json <<'T'
+          {
+            "name": "tiny-desk",
+            "version": "1.0.0",
+            "description": "tiny",
+            "author": "QA",
+            "main": "main.js",
+            "build": {
+              "appId": "dev.example.tinydesk",
+              "productName": "TinyDesk",
+              "publish": null,
+              "files": ["main.js"],
+              "mac": { "identity": "-", "hardenedRuntime": false }
+            }
+          }
+          T
+          echo 'console.log(require("./settings"));' > main.js
+          npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0 > i.log 2>&1
+          npx electron-builder --mac dir --arm64 --publish never > b.log 2>&1
+      - name: open it and read the screen
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          desk/dist/mac-arm64/TinyDesk.app/Contents/MacOS/TinyDesk > r.log 2>&1 &
+          pid=$!
+          sleep 10
+          screencapture -x screen.png
+          echo "VI sum capture rc=$? bytes=$(wc -c < screen.png | tr -d ' ')"
+          ./read screen.png
+          kill -9 "$pid"
+          exit 0
