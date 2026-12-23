@@ -1,0 +1,101 @@
+name: qa-xbl-webtest2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  safari:
+    name: Safari on Mac and iPhone
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: turn on remote automation and click a button
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w" || exit 1
+          echo '<title>Tiny shop</title><button id=b onclick="this.textContent=1+Number(this.textContent)">1</button>' > index.html
+          python3 -m http.server 8931 > /dev/null 2>&1 &
+          web=$!
+          python3 -m venv v && v/bin/pip -q install selenium > pip.log 2>&1 || tail -3 pip.log
+          cat > t.py <<'T'
+          import sys, time
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          name = sys.argv[1]
+          start = time.time()
+          try:
+              o = webdriver.SafariOptions()
+              if name == "iphone":
+                  o.set_capability("platformName", "iOS")
+                  o.set_capability("safari:useSimulator", True)
+                  o.set_capability("safari:deviceName", "iPhone 17")
+              d = webdriver.Safari(options=o)
+              d.get("http://localhost:8931/index.html")
+              b = d.find_element(By.ID, "b")
+              b.click()
+              ok = d.title == "Tiny shop" and b.text == "2"
+              print(f"WT sum browser={name} ok={ok} secs={time.time() - start:.1f} version={d.capabilities['browserVersion']} agent={d.execute_script('return navigator.userAgent')[13:45]}")
+              d.quit()
+          except Exception as e:
+              ok = False
+              print(f"WT sum browser={name} ok=False secs={time.time() - start:.1f} {type(e).__name__}: {str(e).strip().splitlines()[0][:260]}")
+          sys.exit(0 if ok else 1)
+          T
+          s=$SECONDS
+          sudo -n safaridriver --enable
+          echo "WT sum enable rc=$? secs=$((SECONDS - s))"
+          bad=0
+          if ! v/bin/python t.py mac; then
+            p="$HOME/Library/WebDriver/com.apple.Safari.plist"
+            mkdir -p "$(dirname "$p")"
+            /usr/libexec/PlistBuddy -c 'add AllowRemoteAutomation bool true' "$p"
+            echo "WT sum also set AllowRemoteAutomation"
+            v/bin/python t.py mac || bad=1
+          fi
+          s=$SECONDS
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          echo "WT sum boot secs=$((SECONDS - s))"
+          v/bin/python t.py iphone || bad=1
+          kill "$web"
+          exit "$bad"
+  jest:
+    name: Jest
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: run two tests and fail one on purpose
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/j" && cd "$RUNNER_TEMP/j"
+          npm init -y > /dev/null && npm install --silent jest
+          cat > cart.test.js <<'T'
+          const total = (prices) => prices.reduce((sum, p) => sum + p, 0);
+          test('empty cart is free', () => {
+            expect(total([])).toBe(0);
+          });
+          test('adds two prices', () => {
+            expect(total([2, 3])).toBe(6);
+          });
+          T
+          npx jest
+  pytest:
+    name: Pytest
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: run two tests and fail one on purpose
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/y" && cd "$RUNNER_TEMP/y"
+          python3 -m venv v && v/bin/pip -q install pytest
+          cat > test_cart.py <<'T'
+          def total(prices):
+              return sum(prices)
+
+          def test_empty_cart_is_free():
+              assert total([]) == 0
+
+          def test_adds_two_prices():
+              assert total([2, 3]) == 6
+          T
+          v/bin/pytest
