@@ -1,0 +1,80 @@
+name: qa-xbl-webtest1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  selenium:
+    name: Selenium browsers
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: open a page in Safari and Chrome
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w" || exit 1
+          echo '<title>Tiny shop</title><button id=b onclick="this.textContent=1+Number(this.textContent)">1</button>' > index.html
+          python3 -m http.server 8931 > /dev/null 2>&1 &
+          web=$!
+          python3 -m venv v && v/bin/pip -q install selenium > pip.log 2>&1 || tail -3 pip.log
+          cat > t.py <<'T'
+          import sys, time
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          name = sys.argv[1]
+          start = time.time()
+          try:
+              if name == "safari":
+                  d = webdriver.Safari()
+              else:
+                  o = webdriver.ChromeOptions()
+                  o.add_argument("--headless=new")
+                  d = webdriver.Chrome(options=o)
+              d.get("http://localhost:8931/index.html")
+              b = d.find_element(By.ID, "b")
+              b.click()
+              ok = d.title == "Tiny shop" and b.text == "2"
+              print(f"WT sum browser={name} ok={ok} secs={time.time() - start:.1f} version={d.capabilities['browserVersion']}")
+              d.quit()
+          except Exception as e:
+              ok = False
+              print(f"WT sum browser={name} ok=False secs={time.time() - start:.1f} {type(e).__name__}: {str(e).strip().splitlines()[0][:220]}")
+          sys.exit(0 if ok else 1)
+          T
+          echo "WT sum chip=$(sysctl -n machdep.cpu.brand_string) chromedriver=$(command -v chromedriver || echo missing)"
+          bad=0
+          for b in safari chrome; do v/bin/python t.py "$b" || bad=1; done
+          kill "$web"
+          exit "$bad"
+  playwright:
+    name: Playwright WebKit
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: install Playwright
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/p" && cd "$RUNNER_TEMP/p"
+          s=$SECONDS
+          npm init -y > /dev/null && npm install --silent @playwright/test
+          echo "WT sum npm secs=$((SECONDS - s))"
+          s=$SECONDS
+          npx playwright install webkit > i.log 2>&1 || { tail -5 i.log; exit 1; }
+          echo "WT sum webkit_download secs=$((SECONDS - s))"
+      - name: run two tests and fail one on purpose
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/p"
+          cat > shop.spec.js <<'T'
+          const { test, expect } = require('@playwright/test');
+          const page1 = '<title>Tiny shop</title><h1>Cart</h1>';
+          test('title is right', async ({ page }) => {
+            await page.setContent(page1);
+            await expect(page).toHaveTitle('Tiny shop');
+          });
+          test('heading is right', async ({ page }) => {
+            await page.setContent(page1);
+            await expect(page.locator('h1')).toHaveText('Checkout', { timeout: 2000 });
+          });
+          T
+          npx playwright test --browser=webkit --reporter=list
