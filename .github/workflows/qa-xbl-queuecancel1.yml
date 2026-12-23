@@ -1,0 +1,36 @@
+name: qa-xbl-queuecancel1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+jobs:
+  killer:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    steps:
+      - name: list the jobs, then cancel this run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e +o pipefail
+          show() { gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=20" --jq '.jobs[] | "QC sum '"$1"' | " + .name + " " + .status + " runner=" + (.runner_name // "none")'; }
+          sleep 8
+          show before
+          date -u +"QC sum cancel sent at %H:%M:%S"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          sleep 30
+  hold:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 4
+    steps:
+      - name: hold the Mac
+        shell: bash
+        run: |
+          date -u +"QC sum hold started at %H:%M:%S"
+          sleep 120
