@@ -1,0 +1,47 @@
+name: qa-xbl-cas4
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  switch:
+    name: Smaller cache files
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: try ways to keep the files off the repository disk
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          dd="$HOME/Library/Developer/Xcode/DerivedData"
+          run() {
+            name=$1; shift
+            rm -rf "$dd"/HabitApp-* "$dd/CompilationCache.noindex"
+            before=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')
+            s=$SECONDS
+            xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO "$@" > "$RUNNER_TEMP/b.log" 2>&1 &
+            b=$!
+            big=0
+            while kill -0 "$b" 2>/dev/null && [ $((SECONDS - s)) -lt 60 ]; do
+              n=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')
+              [ "$n" -gt "$big" ] && big=$n
+              sleep 0.3
+            done
+            kill -9 "$b" 2>/dev/null
+            wait "$b"
+            echo "CZ sum try=$name rc=$? secs=$((SECONDS - s)) peak_mb=$((big - before)) after_mb=$(($(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}') - before))"
+          }
+          mkdir -p "$RUNNER_TEMP/cas"
+          run plain
+          run explicit_modules_off SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO _EXPERIMENTAL_CLANG_EXPLICIT_MODULES=NO
+          run cas_path COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/cas"
+          run derived_data_in_temp -derivedDataPath "$RUNNER_TEMP/dd3"
+          mkdir -p "$RUNNER_TEMP/cc"
+          rm -rf "$dd/CompilationCache.noindex"
+          ln -s "$RUNNER_TEMP/cc" "$dd/CompilationCache.noindex"
+          b4=$(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}')
+          s=$SECONDS
+          xcodebuild build -scheme HabitCore -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1
+          echo "CZ sum try=linked_folder rc=$? secs=$((SECONDS - s)) grew_mb=$(($(df -m "$HOME/.xenoci-disk" | awk 'NR==2 {print $3}') - b4)) temp_mb=$(du -sm "$RUNNER_TEMP/cc" | cut -f1) link=$([ -L "$dd/CompilationCache.noindex" ] && echo kept || echo replaced)"
+          rm -f "$dd/CompilationCache.noindex"
