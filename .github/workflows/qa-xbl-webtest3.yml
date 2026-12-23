@@ -1,0 +1,90 @@
+name: qa-xbl-webtest3
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  why:
+    name: iPhone Safari with safaridriver
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: find what makes safaridriver see the Simulator app
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          sudo -n safaridriver --enable
+          app="$(xcode-select -p)/Applications/Simulator.app"
+          reg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          echo "WT sum xcode=$(xcode-select -p) simulator_app=$([ -d "$app" ] && echo present || echo missing) apps=$(ls "$(xcode-select -p)/Applications" | tr '\n' ',')"
+          find "$(xcode-select -p)" /System/Library/CoreServices /Applications -maxdepth 4 \( -name 'Simulator.app' -o -name 'Devices.app' -o -name 'Device Hub.app' -o -name 'DeviceHub.app' \) 2>/dev/null | sed 's/^/WT sum found=/'
+          echo "WT sum registered_before=$("$reg" -dump 2>/dev/null | grep -c 'path:.*Simulator.app')"
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          safaridriver -p 4455 > sd.log 2>&1 &
+          drv=$!
+          sleep 1
+          attempt() {
+            s=$SECONDS
+            curl -s -m 60 -X POST http://localhost:4455/session -H 'content-type: application/json' -d '{"capabilities":{"alwaysMatch":{"browserName":"safari","platformName":"iOS","safari:useSimulator":true,"safari:deviceName":"iPhone 17"}}}' > r.json
+            id=$(jq -r '.value.sessionId // empty' r.json)
+            echo "WT sum try=$1 session=$([ -n "$id" ] && echo yes || echo no) secs=$((SECONDS - s)) $(jq -r '.value.message // .value.capabilities.browserVersion // empty' r.json | cut -c1-140)"
+            [ -n "$id" ] && curl -s -m 20 -X DELETE "http://localhost:4455/session/$id" > /dev/null && good=1
+          }
+          good=0
+          attempt plain
+          if [ "$good" = 0 ] && [ -d "$app" ]; then "$reg" -f "$app"; echo "WT sum register rc=$?"; attempt registered; fi
+          if [ "$good" = 0 ] && [ -d "$app" ]; then open "$app"; echo "WT sum open rc=$?"; sleep 5; attempt opened; fi
+          kill "$drv"
+          [ "$good" = 1 ]
+  appium:
+    name: iPhone Safari with Appium
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: click a button in Safari on iPhone 17
+        shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/a" && cd "$RUNNER_TEMP/a" || exit 1
+          export APPIUM_HOME="$PWD/home"
+          s=$SECONDS
+          npm init -y > /dev/null; npm install --silent appium && npx appium driver install xcuitest > d.log 2>&1
+          echo "WT sum appium_install rc=$? secs=$((SECONDS - s))"
+          python3 -m venv v && v/bin/pip -q install selenium > pip.log 2>&1
+          echo '<title>Tiny shop</title><button id=b onclick="this.textContent=1+Number(this.textContent)">1</button>' > index.html
+          python3 -m http.server 8931 > /dev/null 2>&1 &
+          web=$!
+          s=$SECONDS
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          echo "WT sum boot secs=$((SECONDS - s))"
+          npx appium > ap.log 2>&1 &
+          for _ in $(seq 30); do curl -s http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
+          cat > t.py <<'T'
+          import sys, time
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          o = webdriver.SafariOptions()
+          for k, v in {"platformName": "iOS", "browserName": "Safari", "appium:automationName": "XCUITest", "appium:deviceName": "iPhone 17", "appium:wdaLaunchTimeout": 240000}.items():
+              o.set_capability(k, v)
+          ok = False
+          for n in ("first", "second"):
+              start = time.time()
+              try:
+                  d = webdriver.Remote("http://127.0.0.1:4723", options=o)
+                  ready = time.time() - start
+                  d.get("http://localhost:8931/index.html")
+                  b = d.find_element(By.ID, "b")
+                  b.click()
+                  ok = d.title == "Tiny shop" and b.text == "2"
+                  print(f"WT sum appium={n} ok={ok} session_secs={ready:.0f} total_secs={time.time() - start:.0f}")
+                  d.quit()
+              except Exception as e:
+                  ok = False
+                  print(f"WT sum appium={n} ok=False secs={time.time() - start:.0f} {type(e).__name__}: {str(e).strip().splitlines()[0][:260]}")
+          sys.exit(0 if ok else 1)
+          T
+          v/bin/python t.py
+          rc=$?
+          [ "$rc" = 0 ] || grep -iE 'error' ap.log | tail -5 | cut -c1-200
+          kill "$web"; pkill -P $$ node
+          exit "$rc"
