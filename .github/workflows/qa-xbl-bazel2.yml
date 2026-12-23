@@ -1,0 +1,82 @@
+name: qa-xbl-bazel2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  try:
+    name: Bazel and copied Xcode ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [one, two, three, four]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - name: write the project
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bz" && cd "$RUNNER_TEMP/bz"
+          cat > MODULE.bazel <<'T'
+          module(name = "tiny")
+          bazel_dep(name = "apple_support", version = "2.14.0")
+          bazel_dep(name = "rules_apple", version = "5.5.0")
+          bazel_dep(name = "rules_swift", version = "4.5.0")
+          T
+          cat > BUILD.bazel <<'T'
+          load("@rules_apple//apple:ios.bzl", "ios_application")
+          load("@rules_swift//swift:swift_library.bzl", "swift_library")
+
+          swift_library(
+              name = "lib",
+              srcs = ["TinyApp.swift"],
+              module_name = "TinyLib",
+          )
+
+          ios_application(
+              name = "Tiny",
+              bundle_id = "dev.example.tiny",
+              families = ["iphone"],
+              infoplists = ["Info.plist"],
+              minimum_os_version = "17.0",
+              deps = [":lib"],
+          )
+          T
+          cat > Info.plist <<'T'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>UILaunchScreen</key><dict/><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string></dict></plist>
+          T
+          cat > TinyApp.swift <<'T'
+          import SwiftUI
+          @main struct TinyApp: App {
+              let count: Int = 1
+              var body: some Scene { WindowGroup { Text("Tiny \(count)") } }
+          }
+          T
+      - name: try three ways
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP/bz" || exit 1
+          for v in 27.0 27.1 27.2; do
+            app="/Applications/Xcode_$v.app"
+            echo "BD sum job=$J folder=$v link=$([ -L "$app" ] && echo y || echo n) build=$(/usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "$app/Contents/version.plist")"
+          done
+          plan() {
+            s=$SECONDS
+            bazel --output_base="$RUNNER_TEMP/out-$1" build --nobuild //:Tiny --ios_multi_cpus=sim_arm64 > "$1.log" 2>&1
+            rc=$?
+            echo "BD sum job=$J way=$1 rc=$rc secs=$((SECONDS - s)) dir=${DEVELOPER_DIR:-default}"
+            grep -A4 'Error in fail' "$1.log" | cut -c1-200
+            bazel --output_base="$RUNNER_TEMP/out-$1" shutdown > /dev/null 2>&1
+            return "$rc"
+          }
+          plan plain && exit 0
+          found=$(grep -A6 'Error in fail' plain.log | grep '(27.2' | grep -oE '/Applications/[^ ]+' | head -1)
+          [ -n "$found" ] && (export DEVELOPER_DIR="$found"; plan developer_dir)
+          reg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          "$reg" -u /Applications/Xcode_27.0.app
+          "$reg" -u /Applications/Xcode_27.1.app
+          plan unregister
+          exit 0
