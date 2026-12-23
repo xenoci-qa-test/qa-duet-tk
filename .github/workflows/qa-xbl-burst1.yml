@@ -1,0 +1,28 @@
+name: qa-xbl-burst1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  first:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "BU4 sum first | end=$(date -u +%H:%M:%S)"
+  four:
+    needs: first
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - name: hold the Mac for 45 seconds
+        shell: bash
+        env:
+          N: ${{ matrix.n }}
+        run: |
+          s=$(date -u +%H:%M:%S)
+          sleep 45
+          echo "BU4 sum n=$N | start=$s end=$(date -u +%H:%M:%S) chip=$(sysctl -n machdep.cpu.brand_string) mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))GB"
