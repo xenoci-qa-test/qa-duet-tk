@@ -1,0 +1,27 @@
+name: qa-xbl-slowend1
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  end:
+    name: End time ${{ matrix.kind }} ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [checkout, plain]
+        n: [1, 2, 3, 4, 5, 6]
+    env:
+      J: ${{ matrix.kind }}-${{ matrix.n }}
+    steps:
+      - if: matrix.kind == 'checkout'
+        uses: actions/checkout@v5
+      - name: list node programs before the end
+        shell: bash
+        run: |
+          set +e +o pipefail
+          command -v yarn > /dev/null && kind=full || kind=small
+          echo "SE sum job=$J image=$kind node_programs=$(pgrep -x node | wc -l | tr -d ' ')"
+          ps -Ao pid,ppid,etime,command | grep -E '[/ ]node( |$)' | grep -v grep | cut -c1-200
+          exit 0
