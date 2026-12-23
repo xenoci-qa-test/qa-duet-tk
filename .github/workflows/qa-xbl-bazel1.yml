@@ -1,0 +1,93 @@
+name: qa-xbl-bazel1
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  bazel:
+    name: Bazel iOS app
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    env:
+      N: ${{ inputs.n }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - &files
+        name: write the project
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bz" && cd "$RUNNER_TEMP/bz"
+          cat > MODULE.bazel <<'T'
+          module(name = "tiny")
+          bazel_dep(name = "apple_support", version = "2.14.0")
+          bazel_dep(name = "rules_apple", version = "5.5.0")
+          bazel_dep(name = "rules_swift", version = "4.5.0")
+          T
+          cat > BUILD.bazel <<'T'
+          load("@rules_apple//apple:ios.bzl", "ios_application")
+          load("@rules_swift//swift:swift_library.bzl", "swift_library")
+
+          swift_library(
+              name = "lib",
+              srcs = ["TinyApp.swift"],
+              module_name = "TinyLib",
+          )
+
+          ios_application(
+              name = "Tiny",
+              bundle_id = "dev.example.tiny",
+              families = ["iphone"],
+              infoplists = ["Info.plist"],
+              minimum_os_version = "17.0",
+              deps = [":lib"],
+          )
+          T
+          cat > Info.plist <<'T'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>UILaunchScreen</key><dict/><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string></dict></plist>
+          T
+          cat > TinyApp.swift <<'T'
+          import SwiftUI
+          @main struct TinyApp: App {
+              let count: Int = 1
+              var body: some Scene { WindowGroup { Text("Tiny \(count)") } }
+          }
+          T
+      - name: build with a disk cache
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP/bz" || exit 1
+          keep="$HOME/.xenoci-disk/home/qa-bazel"
+          mkdir -p "$keep"
+          s=$SECONDS
+          bazel version > v.log 2>&1
+          echo "BZ sum n=$N $(grep 'Build label' v.log) secs=$((SECONDS - s)) kept_mb=$(du -sm "$keep" | cut -f1)"
+          s=$SECONDS
+          bazel build //:Tiny --ios_multi_cpus=sim_arm64 --disk_cache="$keep/disk" --repository_cache="$keep/repo" > b.log 2>&1
+          rc=$?
+          echo "BZ sum n=$N build rc=$rc secs=$((SECONDS - s)) $(grep -E 'processes?:' b.log | tail -1 | cut -c1-160)"
+          [ "$rc" = 0 ] || { grep -iE 'error' b.log | head -8 | cut -c1-240; tail -5 b.log | cut -c1-200; }
+          echo "BZ sum n=$N ipa=$(find -L bazel-bin -name 'Tiny.ipa' 2>/dev/null | head -1) kept_mb=$(du -sm "$keep" | cut -f1)"
+          bazel shutdown
+          exit "$rc"
+      - name: start run 2
+        if: inputs.n == '1'
+        run: gh workflow run qa-xbl-bazel1.yml -R "$GITHUB_REPOSITORY" -f n=2
+  mistake:
+    name: Bazel compile mistake
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    steps:
+      - *files
+      - name: build with a mistake in the code
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/bz"
+          sed -i '' 's/let count: Int = 1/let count: Int = "one"/' TinyApp.swift
+          bazel build //:Tiny --ios_multi_cpus=sim_arm64 --curses=no --show_progress_rate_limit=30
