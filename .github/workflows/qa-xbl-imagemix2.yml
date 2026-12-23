@@ -1,0 +1,57 @@
+name: qa-xbl-imagemix2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Mac details ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - name: compare simulators and versions
+        shell: bash
+        run: |
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          kind=full
+          command -v yarn > /dev/null || kind=small
+          short() { shasum | cut -c1-8; }
+          xcrun simctl list runtimes | sort > runtimes.txt
+          xcrun simctl list devices available | sed 's/ ([0-9A-F-]*) (.*//' > devices.txt
+          gem list 2>/dev/null | sort > gems.txt
+          npm ls -g --depth 0 2>/dev/null | sort > npm.txt
+          env | cut -d= -f1 | sort > env.txt
+          echo "IY sum mac=$J kind=$kind runtimes=$(short < runtimes.txt) devices=$(short < devices.txt) n=$(wc -l < devices.txt | tr -d ' ') gems=$(short < gems.txt) npm=$(short < npm.txt) env=$(wc -l < env.txt | tr -d ' ')"
+          echo "IY sum mac=$J kind=$kind node=$(node --version) python=$(python3 --version | cut -d' ' -f2) ruby=$(ruby -e 'print RUBY_VERSION') pod=$(pod --version 2>/dev/null) fastlane=$(fastlane --version 2>/dev/null | tail -1 | awk '{print $2}') cmake=$(cmake --version | head -1 | awk '{print $3}') git=$(git --version | awk '{print $3}') java=$(java -version 2>&1 | head -1 | cut -d'"' -f2)"
+          echo "IY list mac=$J runtimes $(cut -d' ' -f1-2 runtimes.txt | tr '\n' ',')"
+          echo "IY list mac=$J env $(tr '\n' ' ' < env.txt)"
+          exit 0
+  tauri:
+    name: Tauri app again
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 8
+    env:
+      CARGO_HOME: /Users/admin/.xenoci-disk/home/qa-cargo
+      CARGO_TARGET_DIR: /Users/admin/.xenoci-disk/home/qa-tauri-target
+    steps:
+      - name: build twice in one job
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          npm create tauri-app@latest qa-tauri -- --template vanilla --manager npm --identifier dev.xenobox.qatauri --yes
+          cd qa-tauri
+          npm install --no-audit --no-fund
+          s=$SECONDS
+          npx tauri build --bundles app
+          echo "IY sum tauri_first secs=$((SECONDS - s))"
+          echo '// changed' >> src-tauri/src/lib.rs
+          s=$SECONDS
+          npx tauri build --bundles app,dmg
+          echo "IY sum tauri_changed_with_dmg secs=$((SECONDS - s))"
+          find "$CARGO_TARGET_DIR/release/bundle" -name '*.dmg' -exec du -h {} +
