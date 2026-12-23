@@ -1,0 +1,83 @@
+name: qa-xbl-partest1
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [1, 3]
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: run the same iOS tests on one or three simulators
+        shell: bash
+        env:
+          W: ${{ matrix.workers }}
+        run: |
+          set +e +o pipefail
+          p="$RUNNER_TEMP/Par"
+          mkdir -p "$p/App" "$p/AppTests"
+          cd "$p" || exit 1
+          cat > project.yml <<'EOF'
+          name: Par
+          options:
+            bundleIdPrefix: com.example.qa
+          settings:
+            GENERATE_INFOPLIST_FILE: YES
+            SWIFT_VERSION: "5.0"
+          targets:
+            Par:
+              type: application
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [App]
+            ParTests:
+              type: bundle.unit-test
+              platform: iOS
+              deploymentTarget: "17.0"
+              sources: [AppTests]
+              dependencies:
+                - target: Par
+          schemes:
+            Par:
+              build:
+                targets:
+                  Par: all
+              test:
+                targets:
+                  - name: ParTests
+                    parallelizable: true
+          EOF
+          printf '%s\n' 'import SwiftUI' '@main struct ParApp: App { var body: some Scene { WindowGroup { Text("Par") } } }' > App/ParApp.swift
+          for c in A B C D E F; do
+            printf '%s\n' 'import XCTest' "final class Slow${c}Tests: XCTestCase {" '    func testOne() { Thread.sleep(forTimeInterval: 8) }' '    func testTwo() { Thread.sleep(forTimeInterval: 8) }' '}' > "AppTests/Slow${c}Tests.swift"
+          done
+          xcodegen generate > "$RUNNER_TEMP/gen.log" 2>&1 || cat "$RUNNER_TEMP/gen.log"
+          dest="platform=iOS Simulator,name=iPhone 17"
+          par=NO
+          if [ "$W" -gt 1 ]; then par=YES; fi
+          log="$RUNNER_TEMP/test.log"
+          s=$SECONDS
+          xcodebuild build-for-testing -project Par.xcodeproj -scheme Par -destination "$dest" CODE_SIGNING_ALLOWED=NO > "$log" 2>&1
+          brc=$?
+          b=$((SECONDS - s))
+          if [ "$brc" != 0 ]; then grep -E 'error:' "$log" | sort -u | head -5; exit "$brc"; fi
+          s=$SECONDS
+          xcodebuild test-without-building -project Par.xcodeproj -scheme Par -destination "$dest" -parallel-testing-enabled "$par" -parallel-testing-worker-count "$W" -resultBundlePath "$RUNNER_TEMP/r.xcresult" > "$log" 2>&1 &
+          pid=$!
+          peak=0
+          while kill -0 "$pid" 2> /dev/null; do
+            l=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+            if [ "${l:-0}" -gt "$peak" ]; then peak=$l; fi
+            sleep 3
+          done
+          wait "$pid"
+          rc=$?
+          t=$((SECONDS - s))
+          echo "PT sum workers=$W | chip=$(sysctl -n machdep.cpu.brand_string) build=${b}s test=${t}s rc=$rc peak_load=$peak swap=$(sysctl -n vm.swapusage | awk '{print $6}') clones=$(grep -oE 'Clone [0-9]+ of iPhone 17' "$log" | sort -u | wc -l | tr -d ' ')"
+          echo "PT sum workers=$W | $(xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/r.xcresult" --compact 2> /dev/null | jq -c '{result,totalTestCount,passedTests,failedTests}')"
+          if [ "$rc" != 0 ]; then grep -E 'error|failed' "$log" | sort -u | head -10 | cut -c1-300; fi
+          exit "$rc"
