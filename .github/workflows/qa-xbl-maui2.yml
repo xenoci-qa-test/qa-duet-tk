@@ -1,0 +1,63 @@
+name: qa-xbl-maui2
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  maui:
+    name: Dotnet MAUI app pinned
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.405
+      - name: install the workload that fits Xcode 27.2
+        shell: bash
+        run: |
+          s=$SECONDS
+          dotnet workload install maui-ios --version 10.0.405.1
+          echo "MU sum workload secs=$((SECONDS - s))"
+          dotnet workload list
+      - name: build the template app
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          dotnet new maui -n QaMaui > new.log 2>&1 || true
+          cd QaMaui
+          s=$SECONDS
+          dotnet build QaMaui.csproj -p:TargetFrameworks=net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64 -c Debug
+          echo "MU sum build secs=$((SECONDS - s))"
+      - name: open it on iPhone 17
+        shell: bash
+        run: |
+          app="$(find "$RUNNER_TEMP/QaMaui/bin" -name '*.app' -type d | head -1)"
+          id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          echo "MU sum app $(basename "$app") $id $(du -sh "$app" | cut -f1)"
+          xcrun simctl bootstatus "iPhone 17" -b > /dev/null
+          xcrun simctl install "iPhone 17" "$app"
+          xcrun simctl launch "iPhone 17" "$id"
+          sleep 15
+          xcrun simctl spawn "iPhone 17" launchctl list | grep "$id"
+          echo "MU sum still_open ok"
+          xcrun simctl shutdown "iPhone 17"
+  image:
+    name: Tools on Mac ${{ matrix.n }}
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    env:
+      J: ${{ matrix.n }}
+    steps:
+      - name: list the tools
+        shell: bash
+        run: |
+          set +e +o pipefail
+          echo "MU sum mac=$J model=$(sysctl -n machdep.cpu.brand_string) dotnet=$(command -v dotnet || echo none)"
+          brew list --formula --versions | sort > "$RUNNER_TEMP/f.txt"
+          brew list --cask --versions | sort > "$RUNNER_TEMP/c.txt"
+          echo "MU sum mac=$J formulas=$(wc -l < "$RUNNER_TEMP/f.txt" | tr -d ' ') casks=$(wc -l < "$RUNNER_TEMP/c.txt" | tr -d ' ') bins=$(ls /opt/homebrew/bin | wc -l | tr -d ' ') hash=$(cat "$RUNNER_TEMP/f.txt" "$RUNNER_TEMP/c.txt" | shasum | cut -c1-8)"
+          echo "MU list mac=$J $(cut -d' ' -f1 "$RUNNER_TEMP/f.txt" "$RUNNER_TEMP/c.txt" | tr '\n' ' ')"
+          exit 0
