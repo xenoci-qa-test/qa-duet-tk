@@ -1,0 +1,74 @@
+name: qa-sticky
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: run number
+        default: "1"
+permissions:
+  contents: read
+  actions: write
+env:
+  N: ${{ inputs.n }}
+jobs:
+  app:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp || exit 1
+          kept="$HOME/.xenoci-disk/home/.qa-sticky-run"
+          echo "ST sum n=$N chip=$(sysctl -n machdep.cpu.brand_string) previous=$(cat "$kept" 2> /dev/null || echo none) yarn=$(command -v yarn > /dev/null && echo yes || echo no)"
+          s=$SECONDS
+          xcodebuild test -scheme HabitCore -destination 'platform=macOS' > "$RUNNER_TEMP/t.log" 2>&1
+          rc=$?
+          echo "ST sum n=$N test rc=$rc secs=$((SECONDS - s)) compiles=$(grep -c '^SwiftCompile' "$RUNNER_TEMP/t.log") $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/t.log" | tail -1)"
+          [ "$rc" = 0 ] || grep -E 'error:' "$RUNNER_TEMP/t.log" | head -10
+          echo "run$N" > "$kept"
+          exit "$rc"
+  probe:
+    if: inputs.n == '1'
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          id=$(xcrun simctl list devices available | grep -F "    iPhone Duo (" | tail -1 | grep -oE '[0-9A-F-]{36}')
+          echo "DP sum found=${id:-none}"
+          [ -n "$id" ] || exit 0
+          s=$SECONDS
+          xcrun simctl bootstatus "$id" -b > "$RUNNER_TEMP/boot.txt" 2>&1
+          echo "DP sum boot rc=$? secs=$((SECONDS - s))"
+          grep -iE 'fail|error' "$RUNNER_TEMP/boot.txt" | head -5
+          xcrun simctl io "$id" enumerate 2>&1 | grep -iE 'class|display|screen|width|height|power' | sort | uniq -c | head -40
+          for try in 1 2 3; do
+            for d in default internal external; do
+              f="$RUNNER_TEMP/$d-$try.png"
+              if [ "$d" = default ]; then out=$(xcrun simctl io "$id" screenshot "$f" 2>&1); else out=$(xcrun simctl io "$id" screenshot --display="$d" "$f" 2>&1); fi
+              echo "DP sum try=$try display=$d rc=$? bytes=$(stat -f %z "$f" 2> /dev/null || echo 0) $(echo "$out" | tr '\n' ' ' | cut -c1-300)"
+            done
+            sleep 5
+          done
+          xcrun simctl shutdown "$id"
+          exit 0
+  tool:
+    needs: app
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$N" = 1 ]; then
+            gh workflow run qa-sticky.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/Store/Sources/Store" && cd "$RUNNER_TEMP/Store"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Store", targets: [.target(name: "Store")])' > Package.swift
+          printf '%s\n' 'final class Cart {' '  var items = 0' '}' '' 'let sharedCart = Cart()' > Sources/Store/Store.swift
+          swift build
