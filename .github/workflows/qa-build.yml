@@ -5,89 +5,122 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - shell: bash
-        working-directory: HabitApp
         run: |
           set +e
-          cat > Tests/HabitCoreTests/TravelTests.swift <<'SWIFT'
+          cat > "$RUNNER_TEMP/UpgradeTests.swift" <<'SWIFT'
           import XCTest
-          @testable import HabitCore
 
-          final class TravelTests: XCTestCase {
-              func calendar(_ zone: String) throws -> Calendar {
-                  var calendar = Calendar(identifier: .gregorian)
-                  calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
-                  return calendar
+          final class UpgradeTests: XCTestCase {
+              let app = XCUIApplication()
+
+              func testFill() {
+                  continueAfterFailure = false
+                  app.launch()
+                  let field = app.textFields["새 습관"]
+                  XCTAssertTrue(field.waitForExistence(timeout: 60))
+                  for name in ["water", "book"] {
+                      field.tap()
+                      field.typeText(name)
+                      app.buttons["추가"].tap()
+                      XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 20))
+                  }
+                  app.staticTexts["water"].tap()
+                  let check = app.buttons["오늘 체크"]
+                  XCTAssertTrue(check.waitForExistence(timeout: 20))
+                  check.tap()
+                  XCTAssertTrue(app.buttons["오늘 완료"].waitForExistence(timeout: 10))
+                  XCUIDevice.shared.press(.home)
+                  sleep(4)
+                  app.terminate()
               }
 
-              func testStreakAfterFlight() throws {
-                  let seoul = try calendar("Asia/Seoul")
-                  let plans: [(String, [Int])] = [
-                      ("every_day_at_8", [8]),
-                      ("every_day_at_22", [22]),
-                      ("8_then_22", [8, 22]),
-                      ("22_then_8", [22, 8]),
-                  ]
-                  for (plan, hours) in plans {
-                      let checkIns = try (0..<10).map { day in
-                          try XCTUnwrap(seoul.date(from: DateComponents(year: 2026, month: 12, day: 11 + day, hour: hours[day % hours.count])))
-                      }
-                      let last = try XCTUnwrap(checkIns.last)
-                      var line = "TV sum \(plan)"
-                      for zone in ["Asia/Seoul", "Asia/Tokyo", "Australia/Sydney", "Asia/Bangkok", "Europe/Paris", "America/New_York", "America/Los_Angeles"] {
-                          let there = try calendar(zone)
-                          let streak = Streak.current(checkIns: checkIns, today: last, calendar: there)
-                          let days = Set(checkIns.map { there.startOfDay(for: $0) }).count
-                          line += " \(zone.split(separator: "/")[1])=\(streak)of\(days)"
-                      }
-                      print(line)
-                  }
+              func testLook() {
+                  app.launch()
+                  XCTAssertTrue(app.textFields["새 습관"].waitForExistence(timeout: 60))
+                  sleep(2)
+                  print("UG sum water=\(app.staticTexts["water"].exists) book=\(app.staticTexts["book"].exists) checked=\(app.images["checkmark"].exists)")
               }
           }
           SWIFT
-          swift test --filter TravelTests > "$RUNNER_TEMP/travel.txt" 2>&1
-          echo "TV sum rc=$?"
-          grep '^TV sum' "$RUNNER_TEMP/travel.txt"
-          grep 'error:' "$RUNNER_TEMP/travel.txt" | sort -u | head -8
+          cat > "$RUNNER_TEMP/spec.py" <<'PY'
+          text = open("project.yml").read().rstrip("\n")
+          open("project.yml", "w").write(text + """
+            HabitUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              sources: [UITests]
+              dependencies:
+                - target: HabitTracker
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
+                  GENERATE_INFOPLIST_FILE: YES
+                  SWIFT_VERSION: "5.9"
+          schemes:
+            HabitUI:
+              build:
+                targets:
+                  HabitTracker: all
+                  HabitUITests: [test]
+              test:
+                targets: [HabitUITests]
+          """)
+          PY
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" > /dev/null
+          app=dev.minjun.habittracker
+          prepare() {
+            git worktree add --quiet --detach "$RUNNER_TEMP/$1" "$2"
+            cd "$RUNNER_TEMP/$1/HabitApp/Xcode"
+            mkdir -p UITests && cp "$RUNNER_TEMP/UpgradeTests.swift" UITests/
+            python3 "$RUNNER_TEMP/spec.py"
+            xcodegen generate --quiet
+            cd "$GITHUB_WORKSPACE"
+          }
+          run() {
+            xcodebuild test -project "$RUNNER_TEMP/$1/HabitApp/Xcode/HabitTracker.xcodeproj" -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd-$1" "-only-testing:HabitUITests/UpgradeTests/$2" > "$RUNNER_TEMP/$1-$2.txt" 2>&1
+            echo "UG sum version=$1 test=$2 rc=$? secs=$SECONDS"
+            grep '^UG sum' "$RUNNER_TEMP/$1-$2.txt"
+            grep 'error:' "$RUNNER_TEMP/$1-$2.txt" | sort -u | head -5
+          }
+          stores() {
+            own=$(xcrun simctl get_app_container "$phone" "$app" data)
+            shared=$(xcrun simctl get_app_container "$phone" "$app" groups | cut -f2 | head -1)
+            echo "UG sum own_store=$(find "$own" -name default.store | wc -l | xargs) shared_store=$(test -n "$shared" && find "$shared" -name default.store | wc -l | xargs)"
+          }
+          prepare first ef9fe28
+          prepare second 1cc29f7
+          prepare today HEAD
+          for old in second first; do
+            echo "UG sum upgrade from=$old"
+            run "$old" testFill
+            stores
+            run today testLook
+            stores
+            xcrun simctl uninstall "$phone" "$app"
+          done
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/cart" && cd "$RUNNER_TEMP/cart"
-          cat > cart.test.js <<'JS'
-          const test = require("node:test");
-          const assert = require("node:assert");
-
-          const total = (prices) => prices.reduce((sum, price) => sum + price, 1);
-
-          test("empty cart", () => assert.ok(true));
-          test("two coffees cost 8", () => assert.strictEqual(total([4, 4]), 8));
-          JS
-          node --test
+          git checkout --quiet 1cc29f7
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -m venv "$RUNNER_TEMP/env" && "$RUNNER_TEMP/env/bin/pip" install --quiet pytest
-          mkdir -p "$RUNNER_TEMP/cart" && cd "$RUNNER_TEMP/cart"
-          cat > test_cart.py <<'PY'
-          def total(prices):
-              return sum(prices) + 1
-
-
-          def test_empty():
-              assert True
-
-
-          def test_two_coffees():
-              assert total([4, 4]) == 8
-          PY
-          "$RUNNER_TEMP/env/bin/python" -m pytest
+          gh release download v9.9.9 --repo "$GITHUB_REPOSITORY" --pattern '*.zip'
