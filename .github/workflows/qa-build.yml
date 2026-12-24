@@ -2,77 +2,54 @@ name: qa-build
 on: workflow_dispatch
 permissions:
   contents: read
-env:
-  DOTNET_NOLOGO: "1"
-  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  EXPO_NO_TELEMETRY: "1"
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 7
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          set +e
           cd "$RUNNER_TEMP"
-          step() {
-            label=$1; seconds=$2; shift 2
-            SECONDS=0
-            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "PD sum $label rc=$? secs=$SECONDS"
-          }
-          size() { du -skL "$HOME/Library/Caches/CocoaPods" 2>/dev/null | cut -f1; }
-          echo "PD sum cache before=$(size)KB link=$(readlink "$HOME/Library/Caches/CocoaPods")"
-          step new 100 npx -y create-expo-app@5.0.0 cafe --template blank --yes
-          cd cafe
-          node -e 'const fs = require("fs"); const app = JSON.parse(fs.readFileSync("app.json")); app.expo.ios.bundleIdentifier = "dev.qa.cafe"; fs.writeFileSync("app.json", JSON.stringify(app, null, 2))'
-          step prebuild 60 npx expo prebuild --platform ios --no-install
-          cd ios
-          step first 150 pod install --verbose
-          echo "PD sum cache after=$(size)KB pods=$(du -sm Pods | cut -f1)MB"
-          grep -iE 'download|curl|http.*tar' first.txt | cut -c1-160 | sort | uniq -c | sort -rn | head -12
-          mv Pods Pods-first
-          step new-pods 150 pod install
-          step nothing-changed 100 pod install
-          true
+          echo "checking the price list"
+          echo "::error file=prices/menu.json,line=7,col=3::two coffees must cost 8, not 9"
+          for item in {1..60}; do echo "item $item checked"; done
+          echo "done with 1 problem, see the notes above"
+          exit 1
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
       - shell: bash
-        run: echo "NE sum preinstalled=$(command -v dotnet || echo no)"
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "10.0.x"
-      - shell: bash
         run: |
-          set +e
-          cd "$RUNNER_TEMP"
-          step() {
-            label=$1; seconds=$2; shift 2
-            SECONDS=0
-            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "NE sum $label rc=$? secs=$SECONDS"
-          }
-          echo "NE sum dotnet=$(dotnet --version) xcode=$(xcodebuild -version | tr '\n' ' ')"
-          step new-console 60 dotnet new console -o hello
-          step run-console 90 dotnet run --project hello
-          step workload 200 dotnet workload install ios
-          tail -2 workload.txt | cut -c1-200
-          step new-ios 60 dotnet new ios -o cafe
-          step build-ios 150 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64
-          grep -E 'error|Warn|Elapsed' build-ios.txt | sort -u | head -6 | cut -c1-350
-          true
+          mkdir -p "$RUNNER_TEMP/shop/src" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '[package]' 'name = "shop"' 'version = "0.1.0"' 'edition = "2021"' > Cargo.toml
+          printf '%s\n' 'fn total(prices: &[i32]) -> i32 {' '    prices.iter().sum()' '}' '' 'fn main() {' '    let price: i32 = "4";' '    println!("{}", total(&[price]));' '}' > src/main.rs
+          cargo build --message-format short 2>&1 | tee build.log || { grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | sort -u; exit 1; }
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "10.0.x"
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop" && cd "$RUNNER_TEMP/shop"
-          dotnet new console
-          printf '%s\n' 'int total = "eight";' 'Console.WriteLine(total);' > Program.cs
-          dotnet build
+          mkdir -p "$RUNNER_TEMP/cafe/App/Assets.xcassets" && cd "$RUNNER_TEMP/cafe"
+          echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
+          printf '%s\n' 'import SwiftUI' '' '@main' 'struct CafeApp: App {' '    var body: some Scene { WindowGroup { Text("Cafe") } }' '}' > App/CafeApp.swift
+          cat > project.yml <<'EOF'
+          name: Cafe
+          options:
+            deploymentTarget:
+              iOS: "17.0"
+          targets:
+            Cafe:
+              type: application
+              platform: iOS
+              sources: [App]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.cafe
+                  GENERATE_INFOPLIST_FILE: YES
+                  ASSETCATALOG_COMPILER_APPICON_NAME: CafeIcon
+                  SWIFT_VERSION: "5.9"
+          EOF
+          xcodegen generate --quiet
+          xcodebuild build -project Cafe.xcodeproj -scheme Cafe -destination 'generic/platform=iOS Simulator' 2>&1 | tee build.log || { grep -E 'error:' build.log | sort -u; exit 1; }
