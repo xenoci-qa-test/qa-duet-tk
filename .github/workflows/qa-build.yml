@@ -5,110 +5,53 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 9
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
+        working-directory: HabitApp
         run: |
           set +e
-          mkdir -p UITests
-          cat > UITests/BigTextTests.swift <<'SWIFT'
+          cat > Tests/HabitCoreTests/TravelTests.swift <<'SWIFT'
           import XCTest
+          @testable import HabitCore
 
-          final class BigTextTests: XCTestCase {
-              func box(_ frame: CGRect) -> String {
-                  "y\(Int(frame.minY))-\(Int(frame.maxY))"
+          final class TravelTests: XCTestCase {
+              func calendar(_ zone: String) throws -> Calendar {
+                  var calendar = Calendar(identifier: .gregorian)
+                  calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+                  return calendar
               }
 
-              func testWideDetail() {
-                  continueAfterFailure = false
-                  let app = XCUIApplication()
-                  var added = false
-                  for (size, category) in [("normal", "UICTContentSizeCategoryL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")] {
-                      XCUIDevice.shared.orientation = .portrait
-                      app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
-                      app.launch()
-                      let field = app.textFields["새 습관"]
-                      XCTAssertTrue(field.waitForExistence(timeout: 60))
-                      if !added {
-                          field.tap()
-                          field.typeText("water")
-                          app.buttons["추가"].tap()
-                          added = true
+              func testStreakAfterFlight() throws {
+                  let seoul = try calendar("Asia/Seoul")
+                  let plans: [(String, [Int])] = [
+                      ("every_day_at_8", [8]),
+                      ("every_day_at_22", [22]),
+                      ("8_then_22", [8, 22]),
+                      ("22_then_8", [22, 8]),
+                  ]
+                  for (plan, hours) in plans {
+                      let checkIns = try (0..<10).map { day in
+                          try XCTUnwrap(seoul.date(from: DateComponents(year: 2026, month: 12, day: 11 + day, hour: hours[day % hours.count])))
                       }
-                      let row = app.staticTexts["water"]
-                      XCTAssertTrue(row.waitForExistence(timeout: 30))
-                      row.tap()
-                      let check = app.buttons["오늘 체크"]
-                      let pink = app.buttons["분홍"]
-                      XCTAssertTrue(check.waitForExistence(timeout: 30))
-                      XCUIDevice.shared.orientation = .landscapeLeft
-                      sleep(2)
-                      let scroll = app.scrollViews.firstMatch
-                      let screen = app.windows.firstMatch.frame
-                      print("WD sum text=\(size) screen=\(Int(screen.width))x\(Int(screen.height)) scrolls=\(scroll.exists)")
-                      for step in 0...6 {
-                          print("WD sum text=\(size) step=\(step) check=\(box(check.frame)) tap=\(check.isHittable) pink=\(box(pink.frame)) tap=\(pink.isHittable)")
-                          guard scroll.exists else { break }
-                          let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.7))
-                          let to = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4))
-                          from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+                      let last = try XCTUnwrap(checkIns.last)
+                      var line = "TV sum \(plan)"
+                      for zone in ["Asia/Seoul", "Asia/Tokyo", "Australia/Sydney", "Asia/Bangkok", "Europe/Paris", "America/New_York", "America/Los_Angeles"] {
+                          let there = try calendar(zone)
+                          let streak = Streak.current(checkIns: checkIns, today: last, calendar: there)
+                          let days = Set(checkIns.map { there.startOfDay(for: $0) }).count
+                          line += " \(zone.split(separator: "/")[1])=\(streak)of\(days)"
                       }
-                      app.terminate()
+                      print(line)
                   }
-                  XCUIDevice.shared.orientation = .portrait
               }
           }
           SWIFT
-          python3 - <<'PY'
-          text = open("project.yml").read().rstrip("\n")
-          open("project.yml", "w").write(text + """
-            HabitUITests:
-              type: bundle.ui-testing
-              platform: iOS
-              sources: [UITests]
-              dependencies:
-                - target: HabitTracker
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
-                  GENERATE_INFOPLIST_FILE: YES
-                  SWIFT_VERSION: "5.9"
-          schemes:
-            HabitUI:
-              build:
-                targets:
-                  HabitTracker: all
-                  HabitUITests: [test]
-              test:
-                targets: [HabitUITests]
-          """)
-          PY
-          xcodegen generate --quiet
-          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
-          xcrun simctl boot "$phone"
-          xcrun simctl bootstatus "$phone" > /dev/null
-          check() {
-            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
-            echo "WD sum code=$1 rc=$?"
-            grep '^WD sum' "$RUNNER_TEMP/$1.txt"
-            grep 'error:' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
-            xcrun simctl uninstall "$phone" dev.minjun.habittracker
-          }
-          check now
-          python3 - <<'PY'
-          path = "../Sources/HabitCore/HabitDetailView.swift"
-          text = open(path).read()
-          for old, new in [
-              ("        VStack(spacing: 20) {\n", "        ScrollView {\n        VStack(spacing: 20) {\n"),
-              ("        .padding()\n        .navigationTitle(habit.name)\n", "        .padding()\n        .frame(maxWidth: .infinity)\n        }\n        .navigationTitle(habit.name)\n"),
-          ]:
-              assert text.count(old) == 1, old
-              text = text.replace(old, new)
-          open(path, "w").write(text)
-          PY
-          check fixed
+          swift test --filter TravelTests > "$RUNNER_TEMP/travel.txt" 2>&1
+          echo "TV sum rc=$?"
+          grep '^TV sum' "$RUNNER_TEMP/travel.txt"
+          grep 'error:' "$RUNNER_TEMP/travel.txt" | sort -u | head -8
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -116,18 +59,35 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/strict/Sources/Strict" && cd "$RUNNER_TEMP/strict"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Strict", targets: [.target(name: "Strict")])' > Package.swift
-          printf '%s\n' 'public func total(_ prices: [Int]) -> Int {' '    let tax = 10' '    return prices.reduce(0, +)' '}' > Sources/Strict/Total.swift
-          swift build -Xswiftc -warnings-as-errors
+          mkdir -p "$RUNNER_TEMP/cart" && cd "$RUNNER_TEMP/cart"
+          cat > cart.test.js <<'JS'
+          const test = require("node:test");
+          const assert = require("node:assert");
+
+          const total = (prices) => prices.reduce((sum, price) => sum + price, 1);
+
+          test("empty cart", () => assert.ok(true));
+          test("two coffees cost 8", () => assert.strictEqual(total([4, 4]), 8));
+          JS
+          node --test
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/crash/Sources/Cart" "$RUNNER_TEMP/crash/Tests/CartTests" && cd "$RUNNER_TEMP/crash"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Cart", targets: [.target(name: "Cart"), .testTarget(name: "CartTests", dependencies: ["Cart"])])' > Package.swift
-          printf '%s\n' 'public func last(_ prices: [Int]) -> Int {' '    prices[prices.count - 1]' '}' > Sources/Cart/Cart.swift
-          printf '%s\n' 'import XCTest' '@testable import Cart' '' 'final class CartTests: XCTestCase {' '    func testFull() { XCTAssertEqual(last([1, 2]), 2) }' '    func testEmpty() { XCTAssertEqual(last([]), 0) }' '}' > Tests/CartTests/CartTests.swift
-          swift test
+          python3 -m venv "$RUNNER_TEMP/env" && "$RUNNER_TEMP/env/bin/pip" install --quiet pytest
+          mkdir -p "$RUNNER_TEMP/cart" && cd "$RUNNER_TEMP/cart"
+          cat > test_cart.py <<'PY'
+          def total(prices):
+              return sum(prices) + 1
+
+
+          def test_empty():
+              assert True
+
+
+          def test_two_coffees():
+              assert total([4, 4]) == 8
+          PY
+          "$RUNNER_TEMP/env/bin/python" -m pytest
