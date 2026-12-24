@@ -5,51 +5,50 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - &kotlin
-        shell: bash
+      - shell: bash
         run: |
           set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/shared/src/commonMain/kotlin" && cd "$RUNNER_TEMP/shared"
-          extra=""; target='jvm()'
-          [ "$GITHUB_JOB" = app ] && target='iosSimulatorArm64 { binaries.framework { baseName = "Shared" } }'
-          [ "$GITHUB_JOB" = tool ] && extra='sourceSets { commonMain.dependencies { implementation("dev.qa.nowhere:cart:1.0.0") } }'
-          printf '%s\n' 'pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }' 'rootProject.name = "shared"' > settings.gradle.kts
-          printf '%s\n' 'plugins { kotlin("multiplatform") version "2.5.0" }' 'repositories { mavenCentral() }' "kotlin { $target; $extra }" > build.gradle.kts
-          printf '%s\n' 'class Greeting {' '    fun hello(name: String): String = "Hello, $name"' '}' > src/commonMain/kotlin/Greeting.kt
-          [ "$GITHUB_JOB" = probe ] && printf '%s\n' 'val total: Int = "three"' > src/commonMain/kotlin/Cart.kt
-          measure() {
-            label=$1; shift; s=$SECONDS
-            "$@" > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
-            echo "KM sum $label rc=$code secs=$((SECONDS - s))"
-            [ $code = 0 ] || grep -vE '^$|^\s+at ' "$RUNNER_TEMP/log.txt" | head -25 | cut -c 1-300
-          }
-          measure "download gradle" curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          mkdir -p "$RUNNER_TEMP/proto" && cd "$RUNNER_TEMP/proto"
+          printf '%s\n' 'rootProject.name = "proto"' > settings.gradle.kts
+          printf '%s\n' 'repositories { mavenCentral() }' 'val protoc by configurations.creating' 'dependencies { protoc("com.google.protobuf:protoc:3.25.5:osx-aarch_64@exe") }' 'tasks.register("fetchProtoc") {' '    val files = protoc.incoming.files' '    doLast { files.forEach { println("got ${it.name} ${it.length()}") } }' '}' > build.gradle.kts
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           gradle="$RUNNER_TEMP/gradle-9.9.4/bin/gradle"
-          if [ "$GITHUB_JOB" != app ]; then
-            "$gradle" --console=plain compileKotlinJvm; exit $?
-          fi
-          echo "KM sum java proxy settings=$(env | grep -cE '^(JAVA_TOOL_OPTIONS|GRADLE_OPTS)=') gradle.properties=$(ls "$HOME/.gradle/gradle.properties" 2> /dev/null | wc -l | tr -d ' ')"
-          measure "first framework" "$gradle" --console=plain linkDebugFrameworkIosSimulatorArm64
-          if [ $code != 0 ] && [ -n "$HTTPS_PROXY" ]; then
-            address=${HTTPS_PROXY#*://}; address=${address%/}; address=${address##*@}
-            export GRADLE_OPTS="-Dhttps.proxyHost=${address%:*} -Dhttps.proxyPort=${address##*:} -Dhttp.proxyHost=${address%:*} -Dhttp.proxyPort=${address##*:}"
-            "$gradle" --stop > /dev/null 2>&1
-            measure "first framework with proxy options" "$gradle" --console=plain linkDebugFrameworkIosSimulatorArm64
-          fi
-          sed -i '' 's/Hello,/Welcome,/' src/commonMain/kotlin/Greeting.kt
-          measure "after an edit" "$gradle" --console=plain linkDebugFrameworkIosSimulatorArm64
-          echo "KM sum framework=$(find build -name 'Shared.framework' | head -1) konan=$(du -sh "$HOME/.konan" 2> /dev/null | cut -f1) gradle=$(du -sh "$HOME/.gradle" 2> /dev/null | cut -f1)"
+          measure() {
+            s=$SECONDS
+            "$gradle" --console=plain --quiet fetchProtoc > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
+            echo "PB sum $1 rc=$code secs=$((SECONDS - s)) $(grep -E '^got ' "$RUNNER_TEMP/log.txt")"
+            [ $code = 0 ] || grep -E 'Could not|https?://' "$RUNNER_TEMP/log.txt" | head -5 | cut -c 1-250
+          }
+          measure "as is"
+          address=${HTTPS_PROXY#*://}; address=${address%/}; address=${address##*@}
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home"
+          [ -n "$address" ] && export GRADLE_OPTS="-Dhttps.proxyHost=${address%:*} -Dhttps.proxyPort=${address##*:}"
+          measure "own Gradle folder"
           exit 0
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - *kotlin
+      - &package
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Sources/Tax/include" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' 'let package = Package(name: "Shop", targets: [.target(name: "Tax"), .executableTarget(name: "Shop", dependencies: ["Tax"])])' > Package.swift
+          printf '%s\n' 'int tax_rate(void);' 'int tax_total(int price);' > Sources/Tax/include/Tax.h
+          printf '%s\n' '#include "Tax.h"' 'int tax_rate(void) { return 10; }' > Sources/Tax/Tax.c
+          if [ "$GITHUB_JOB" = probe ]; then
+            printf '%s\n' 'final class Cart {' '  static let shared = Cart()' '  var items: [String] = []' '}' > Sources/Shop/Cart.swift
+            printf '%s\n' 'var visits = 0' 'struct Counter {' '  func add() { visits += 1 }' '}' > Sources/Shop/Counter.swift
+            echo 'print(Cart.shared.items.count)' > Sources/Shop/main.swift
+          else
+            printf '%s\n' 'import Tax' 'print(tax_rate())' 'print(tax_total(100))' > Sources/Shop/main.swift
+          fi
+          swift build
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - *kotlin
+      - *package
