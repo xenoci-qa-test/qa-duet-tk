@@ -5,38 +5,50 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
           set +e +o pipefail
-          cd "$RUNNER_TEMP" || exit 1
-          export RCT_NO_LAUNCH_PACKAGER=1 CI=true
-          stage() {
-            label=$1; shift; s=$SECONDS
-            "$@" > "$RUNNER_TEMP/$label.txt" 2>&1; rc=$?
-            echo "RN sum stage=$label rc=$rc secs=$((SECONDS - s))"
-            if [ "$rc" != 0 ]; then tail -25 "$RUNNER_TEMP/$label.txt" | cut -c1-260; exit 1; fi
-          }
-          stage create npx --yes @react-native-community/cli@latest init Shop --skip-install --skip-git-init --install-pods false < /dev/null
-          cd Shop || exit 1
-          stage npm npm install --no-audit --no-fund
-          grep -E '"react-native":' package.json
-          stage javascript npx react-native bundle --platform ios --dev false --entry-file index.js --bundle-output "$RUNNER_TEMP/main.jsbundle"
-          cd ios || exit 1
-          stage pods pod install
-          stage build xcodebuild build -workspace Shop.xcworkspace -scheme Shop -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" ONLY_ACTIVE_ARCH=YES
-          echo "RN sum compiled=$(grep -cE '^(CompileC|SwiftCompile) ' "$RUNNER_TEMP/build.txt") app=$(du -sh "$RUNNER_TEMP"/dd/Build/Products/*/Shop.app | cut -f1) pods=$(du -sh Pods | cut -f1) node_modules=$(du -sh ../node_modules | cut -f1)"
-          touch ../App.tsx Shop/AppDelegate.swift
-          stage again xcodebuild build -workspace Shop.xcworkspace -scheme Shop -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" ONLY_ACTIVE_ARCH=YES
+          cd HabitApp
+          for try in first again; do
+            s=$SECONDS
+            xcodebuild docbuild -scheme HabitCore -destination "generic/platform=macOS" -derivedDataPath "$RUNNER_TEMP/docs" > "$RUNNER_TEMP/doc.txt" 2>&1
+            echo "DC sum docbuild $try rc=$? secs=$((SECONDS - s)) warnings=$(grep -c 'warning:' "$RUNNER_TEMP/doc.txt")"
+          done
+          grep -m 3 'error:' "$RUNNER_TEMP/doc.txt"
+          archive=$(find "$RUNNER_TEMP/docs" -name 'HabitCore.doccarchive' | head -1)
+          s=$SECONDS
+          xcrun docc process-archive transform-for-static-hosting "$archive" --output-path "$RUNNER_TEMP/site" --hosting-base-path habit
+          echo "DC sum website rc=$? secs=$((SECONDS - s)) pages=$(find "$RUNNER_TEMP/site/documentation" -name index.html | wc -l | tr -d ' ') size=$(du -sh "$RUNNER_TEMP/site" | cut -f1)"
+          exit 0
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - &broken
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/shop/App" "$RUNNER_TEMP/shop/Widget" "$RUNNER_TEMP/shop/Kit/Sources/Kit" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'settings: {base: {GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          if [ "$GITHUB_JOB" = tool ]; then
+            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Kit", platforms: [.iOS(.v18)], products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Kit/Package.swift
+            printf '%s\n' 'public let greeting = "hello"' > Kit/Sources/Kit/Kit.swift
+            printf '%s\n' 'import Kit' 'let shopGreeting = greeting' > App/Greeting.swift
+            printf '%s\n' 'packages: {Kit: {path: Kit}}' >> project.yml
+            depends='{package: Kit}'
+          else
+            printf '%s\n' 'import SwiftUI' 'import WidgetKit' 'struct Now: TimelineEntry { let date: Date }' 'struct Provider: TimelineProvider {' '  func placeholder(in context: Context) -> Now { Now(date: .now) }' '  func getSnapshot(in context: Context, completion: @escaping (Now) -> Void) { completion(Now(date: .now)) }' '  func getTimeline(in context: Context, completion: @escaping (Timeline<Now>) -> Void) { completion(Timeline(entries: [Now(date: .now)], policy: .never)) }' '}' '@main struct ShopWidget: Widget { var body: some WidgetConfiguration { StaticConfiguration(kind: "shop", provider: Provider()) { _ in Text("Shop") } } }' > Widget/ShopWidget.swift
+            depends='{target: ShopWidget}'
+          fi
+          printf '%s\n' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' "    dependencies: [$depends]" '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop}}' >> project.yml
+          [ "$GITHUB_JOB" = tool ] || printf '%s\n' '  ShopWidget:' '    type: app-extension' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [Widget]' '    info: {path: Widget/Info.plist, properties: {NSExtension: {NSExtensionPointIdentifier: com.apple.widgetkit-extension}}}' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.widget}}' >> project.yml
+          xcodegen generate --quiet
+          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/ts/src" && cd "$RUNNER_TEMP/ts"
-          echo '{"name":"shop","private":true}' > package.json
-          printf '%s\n' 'export function total(prices: number[]): number {' '  return prices.reduce((sum, price) => sum + price, 0);' '}' '' 'const label: string = total([1200, 3400]);' 'console.log(label);' > src/cart.ts
-          npm install --silent --no-audit --no-fund typescript
-          npx tsc --noEmit --strict --target es2022 src/cart.ts
+      - *broken
