@@ -9,53 +9,60 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_ENV_HINTS: "1"
+        working-directory: HabitApp
         run: |
           set +e
-          begin=$(date +%s)
-          brew install --quiet periphery > "$RUNNER_TEMP/brew.txt" 2>&1 || brew install --quiet peripheryapp/periphery/periphery >> "$RUNNER_TEMP/brew.txt" 2>&1
-          echo "PD sum install rc=$? secs=$(($(date +%s) - begin)) version=$(periphery version)"
-          command -v periphery > /dev/null || { tail -5 "$RUNNER_TEMP/brew.txt"; exit 0; }
-          xcodegen generate --quiet
-          begin=$(date +%s)
-          periphery scan --disable-update-check --quiet --project HabitTracker.xcodeproj --schemes HabitTracker -- -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/unused.txt" 2> "$RUNNER_TEMP/scan.txt"
-          rc=$?
-          echo "PD sum scan rc=$rc secs=$(($(date +%s) - begin)) unused=$(grep -c 'warning:' "$RUNNER_TEMP/unused.txt")"
-          [ "$rc" = 0 ] || tail -8 "$RUNNER_TEMP/scan.txt"
-          sed "s#$GITHUB_WORKSPACE/##" "$RUNNER_TEMP/unused.txt" | grep 'warning:' | sed 's/warning:/unused:/' | head -25
+          cat > Tests/HabitCoreTests/ZoneStreakTests.swift <<'SWIFT'
+          import XCTest
+          @testable import HabitCore
+
+          final class ZoneStreakTests: XCTestCase {
+              func testTenDaysInARow() throws {
+                  for zone in ["Asia/Seoul", "America/New_York", "America/Santiago", "Africa/Cairo", "Asia/Beirut", "Pacific/Apia"] {
+                      var calendar = Calendar(identifier: .gregorian)
+                      calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+                      let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 20, hour: 12)))
+                      var wrong: [String] = []
+                      for offset in 0..<330 {
+                          let today = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: first))
+                          let checkIns = (0..<10).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+                          let streak = Streak.current(checkIns: checkIns, today: today, calendar: calendar)
+                          if streak != 10 {
+                              let parts = calendar.dateComponents([.month, .day], from: today)
+                              wrong.append("\(parts.month ?? 0)/\(parts.day ?? 0):\(streak)")
+                          }
+                      }
+                      print("ZS sum zone=\(zone) wrong_days=\(wrong.count) \(wrong.joined(separator: " "))")
+                      XCTAssertEqual(wrong.count, 0, zone)
+                  }
+              }
+          }
+          SWIFT
+          echo "ZS sum code=now"
+          swift test --filter ZoneStreakTests > "$RUNNER_TEMP/now.txt" 2>&1
+          echo "ZS sum rc=$?"
+          grep 'ZS sum' "$RUNNER_TEMP/now.txt" || tail -15 "$RUNNER_TEMP/now.txt"
+          sed -i '' -e 's/day = y$/day = calendar.startOfDay(for: y)/' -e 's/day = prev$/day = calendar.startOfDay(for: prev)/' Sources/HabitCore/Habit.swift
+          git diff --unified=0 Sources | grep '^[+-] '
+          echo "ZS sum code=fixed"
+          swift test > "$RUNNER_TEMP/fixed.txt" 2>&1
+          echo "ZS sum rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/fixed.txt" | tail -1 | xargs)"
+          grep 'ZS sum' "$RUNNER_TEMP/fixed.txt"
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "28.4"
       - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/kit/Sources/Kit" && cd "$RUNNER_TEMP/kit"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Package.swift
-          echo '.build' > .gitignore
-          printf '%s\n' 'public func open(_ page: Int) {}' 'public func close() {}' > Sources/Kit/Kit.swift
-          save() { git -c user.name=qa -c user.email=qa@example.com commit -qam "$1"; git tag "$1"; }
-          git init -q . && git add -A
-          save 1.0.0
-          echo 'public func open(_ page: String) {}' > Sources/Kit/Kit.swift
-          save 1.1.0
-          swift package diagnose-api-breaking-changes 1.0.0
+        run: xcodebuild -version
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/twice" && cd "$RUNNER_TEMP/twice"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Twice", targets: [.target(name: "LibA"), .target(name: "LibB"), .executableTarget(name: "Twice", dependencies: ["LibA", "LibB"])])' > Package.swift
-          for lib in LibA LibB; do
-            mkdir -p "Sources/$lib/include"
-            printf '%s\n' "int start_$lib(void);" > "Sources/$lib/include/$lib.h"
-            printf '%s\n' "#include \"$lib.h\"" 'int log_level(void) { return 1; }' "int start_$lib(void) { return log_level(); }" > "Sources/$lib/$lib.c"
-          done
-          mkdir -p Sources/Twice
-          printf '%s\n' 'import LibA' 'import LibB' 'print(start_LibA() + start_LibB())' > Sources/Twice/main.swift
-          swift build
+        working-directory: HabitApp/Xcode
+        run: xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
