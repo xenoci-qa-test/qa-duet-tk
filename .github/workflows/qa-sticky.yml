@@ -5,52 +5,67 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
+    outputs:
+      sum: ${{ steps.make.outputs.sum }}
     steps:
-      - uses: actions/checkout@v5
+      - id: make
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/big" "$RUNNER_TEMP/many"
+          dd if=/dev/urandom of="$RUNNER_TEMP/big/build.bin" bs=1048576 count=200 2> /dev/null
+          echo "sum=$(shasum -a 256 "$RUNNER_TEMP/big/build.bin" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          for number in $(seq 1 1000); do head -c 10240 /dev/urandom > "$RUNNER_TEMP/many/$number.bin"; done
+          echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: big
+          path: ${{ runner.temp }}/big
+          retention-days: 1
+          compression-level: 0
       - shell: bash
         run: |
-          set +e +o pipefail
-          cd HabitApp/Xcode && xcodegen generate --quiet
-          measure() {
-            label=$1; shift; s=$SECONDS
-            "$@" > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
-            echo "SZ sum $label rc=$code secs=$((SECONDS - s))"
-            [ $code = 0 ] || grep -E 'error' "$RUNNER_TEMP/log.txt" | head -3 | cut -c 1-250
-          }
-          size() { find "$1" -type f -exec stat -f %z {} + 2> /dev/null | awk '{total += $1} END {printf "%.2fMB", total / 1000000}'; }
-          measure "archive" xcodebuild archive -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/Habit.xcarchive" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO
-          app="$RUNNER_TEMP/Habit.xcarchive/Products/Applications/HabitTracker.app"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
-          (cd "$RUNNER_TEMP/ipa" && zip -qr Habit.ipa Payload)
-          echo "SZ sum app=$(size "$app") download=$(size "$RUNNER_TEMP/ipa/Habit.ipa") symbols=$(size "$RUNNER_TEMP/Habit.xcarchive/dSYMs")"
-          find "$app" -type f -exec stat -f '%z %N' {} + | sort -rn | head -4 | sed "s#$app/##; s/^/SZ sum file /"
-          address=$(nm -arch arm64 "$app/HabitTracker" 2> /dev/null | awk '$2 == "T" {print $1; exit}')
-          uuid_app=$(dwarfdump --uuid "$app/HabitTracker" | awk '{print $2; exit}')
-          uuid_symbols=$(dwarfdump --uuid "$RUNNER_TEMP/Habit.xcarchive/dSYMs/HabitTracker.app.dSYM" | awk '{print $2; exit}')
-          echo "SZ sum symbols match=$([ -n "$uuid_app" ] && [ "$uuid_app" = "$uuid_symbols" ] && echo yes || echo no) example=$(atos -arch arm64 -o "$RUNNER_TEMP/Habit.xcarchive/dSYMs/HabitTracker.app.dSYM/Contents/Resources/DWARF/HabitTracker" "0x$address" 2> /dev/null | cut -c 1-120)"
-          exit 0
+          now=$(date +%s); echo "UP sum one 200MB file secs=$((now - start))"
+          echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: many
+          path: ${{ runner.temp }}/many
+          retention-days: 1
+          compression-level: 0
+      - shell: bash
+        run: |
+          now=$(date +%s); echo "UP sum 1000 files of 10KB secs=$((now - start))"
+  tool:
+    needs: app
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
+    steps:
+      - shell: bash
+        run: echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v6
+        with:
+          name: big
+          path: ${{ runner.temp }}/big
+      - shell: bash
+        env:
+          WANT: ${{ needs.app.outputs.sum }}
+        run: |
+          now=$(date +%s)
+          got=$(shasum -a 256 "$RUNNER_TEMP/big/build.bin" | cut -d ' ' -f 1)
+          echo "DN sum one 200MB file secs=$((now - start)) same=$([ "$got" = "$WANT" ] && echo yes || echo no)"
+          echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v6
+        with:
+          name: many
+          path: ${{ runner.temp }}/many
+      - shell: bash
+        run: |
+          now=$(date +%s); echo "DN sum 1000 files secs=$((now - start)) files=$(ls "$RUNNER_TEMP/many" | wc -l | tr -d ' ')"
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - &export
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          xcodegen generate --quiet
-          if [ "$GITHUB_JOB" = probe ]; then
-            xcodebuild build -project Shop.xcodeproj -scheme Shop -configuration Staging -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath dd
-          else
-            xcodebuild archive -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS" -archivePath Shop.xcarchive -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > archive.txt
-            plutil -create xml1 options.plist
-            plutil -insert method -string debugging options.plist
-            xcodebuild -exportArchive -archivePath Shop.xcarchive -exportOptionsPlist options.plist -exportPath out
-          fi
-  tool:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 3
-    steps:
-      - *export
+      - uses: actions/download-artifact@v6
+        with:
+          name: habit-tracker-ipa
