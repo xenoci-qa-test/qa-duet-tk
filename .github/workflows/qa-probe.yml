@@ -2,64 +2,47 @@ name: qa-probe
 on: workflow_dispatch
 permissions:
   contents: read
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - shell: bash
         run: |
           set +e
-          mkdir -p "$RUNNER_TEMP/note" && cd "$RUNNER_TEMP/note"
-          cat > package.json <<'EOF'
-          {
-            "name": "quiet-note",
-            "version": "1.0.0",
-            "description": "A tiny note app",
-            "author": "QA",
-            "main": "main.js",
-            "build": {
-              "appId": "dev.qa.note",
-              "productName": "Quiet Note",
-              "files": ["main.js", "index.html"],
-              "mac": {
-                "identity": null,
-                "target": [
-                  { "target": "dmg", "arch": ["arm64", "x64"] },
-                  { "target": "zip", "arch": ["arm64"] }
-                ]
-              }
-            }
-          }
-          EOF
-          cat > main.js <<'EOF'
-          const { app, BrowserWindow } = require("electron");
-
-          app.whenReady().then(async () => {
-            const page = new BrowserWindow({ show: false });
-            await page.loadFile("index.html");
-            const title = await page.webContents.executeJavaScript("document.title");
-            console.log(`EL sum opened title=${title} arch=${process.arch} electron=${process.versions.electron}`);
-            app.quit();
-          });
-          EOF
-          echo '<!doctype html><title>Quiet Note</title><p>hello</p>' > index.html
+          cd "$RUNNER_TEMP"
           step() {
             label=$1; seconds=$2; shift 2
             SECONDS=0
             perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "EL sum $label rc=$? secs=$SECONDS"
+            echo "NE sum $label rc=$? secs=$SECONDS"
           }
-          step install 100 npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0
-          step package 120 npx electron-builder --mac dir --arm64 --x64 --publish never
-          grep -iE 'error|⨯' package.txt | head -5 | cut -c1-300
-          echo "EL sum folders $(ls dist | tr '\n' ' ')"
-          for folder in mac-arm64 mac; do
-            bundle="dist/$folder/Quiet Note.app"
-            echo "EL sum $folder archs=$(lipo -archs "$bundle/Contents/MacOS/Quiet Note") signature=$(codesign --verify --deep "$bundle" 2>&1 | tail -1 | cut -c1-160)"
-            step "run-$folder" 60 "$bundle/Contents/MacOS/Quiet Note"
-            grep -h '^EL sum' "run-$folder.txt" || tail -3 "run-$folder.txt" | cut -c1-200
-          done
+          show() { grep -hE 'error|Elapsed' "$1.txt" | sort -u | head -4 | cut -c1-330; }
+          echo "NE sum dotnet=$(dotnet --version)"
+          step workload 200 dotnet workload install ios
+          tail -2 workload.txt | cut -c1-250
+          step new-ios 60 dotnet new ios -o cafe
+          step no-check 200 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64 -p:ValidateXcodeVersion=false
+          show no-check
+          step no-check-again 100 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64 -p:ValidateXcodeVersion=false
+          show no-check-again
+          app=$(find cafe/bin -maxdepth 5 -name '*.app' | head -1)
+          echo "NE sum app=$(basename "${app:-none}") $(du -sm "$app" 2>/dev/null | cut -f1)MB"
+          if [ -n "$app" ]; then
+            phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
+            step boot 90 xcrun simctl bootstatus "$phone" -b
+            id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+            step put-on-phone 40 xcrun simctl install "$phone" "$app"
+            step open 40 xcrun simctl launch "$phone" "$id"
+            sleep 8
+            echo "NE sum alive=$(xcrun simctl spawn "$phone" launchctl list | grep -c "$id")"
+          fi
+          step versions 60 dotnet workload search version
+          head -12 versions.txt
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -68,42 +51,43 @@ jobs:
       - shell: bash
         run: |
           set +e
-          mkdir -p "$RUNNER_TEMP/cafe/www" && cd "$RUNNER_TEMP/cafe"
-          echo '{"name":"cafe","version":"1.0.0"}' > package.json
-          echo '<!doctype html><title>Cafe</title><h1>hello</h1>' > www/index.html
+          cd "$RUNNER_TEMP"
           step() {
             label=$1; seconds=$2; shift 2
             SECONDS=0
             perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "CA sum $label rc=$? secs=$SECONDS"
+            echo "ME sum $label rc=$? secs=$SECONDS"
           }
-          step install 60 npm install --no-audit --no-fund @capacitor/core@9.2.1 @capacitor/cli@9.2.1 @capacitor/ios@9.2.1
-          step init 30 npx cap init Cafe dev.qa.cafe --web-dir www
-          step add 60 npx cap add ios
+          step download 60 curl -fsSL -o maestro.zip https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.14.0/maestro.zip
+          unzip -q maestro.zip
+          echo "ME sum size=$(du -sm maestro | cut -f1)MB java=$(java -version 2>&1 | head -1)"
+          step version 60 maestro/bin/maestro --version
+          tail -1 version.txt
           phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
-          xcrun simctl bootstatus "$phone" -b > /dev/null 2>&1 &
-          for try in build again; do
-            step "$try" 150 xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination "id=$phone" -derivedDataPath dd
-            grep -hE 'error:' "$try.txt" | sort -u | head -4 | cut -c1-250
+          step boot 90 xcrun simctl bootstatus "$phone" -b
+          cat > open.yaml <<'EOF'
+          appId: com.apple.Preferences
+          ---
+          - launchApp
+          - tapOn: "General"
+          - assertVisible: "About"
+          - takeScreenshot: about
+          EOF
+          sed 's/"About"/"Coffee"/' open.yaml > wrong.yaml
+          for try in open open-again; do
+            step "$try" 120 maestro/bin/maestro --device "$phone" test open.yaml
+            grep -E 'COMPLETED|FAILED|rror' "$try.txt" | head -8 | cut -c1-200
           done
-          wait
-          step put-on-phone 40 xcrun simctl install "$phone" dd/Build/Products/Debug-iphonesimulator/App.app
-          step open 20 xcrun simctl launch --console-pty "$phone" dev.qa.cafe
-          grep -hE 'Loading app at|WebView loaded|error' open.txt | head -5 | cut -c1-200
-          xcrun simctl io "$phone" screenshot screen.png > /dev/null 2>&1
-          echo "CA sum picture rc=$? app=$(du -sk dd/Build/Products/Debug-iphonesimulator/App.app | cut -f1)KB"
+          step wrong 90 maestro/bin/maestro --device "$phone" test wrong.yaml
+          grep -E 'FAILED|rror|Assert' wrong.txt | head -5 | cut -c1-200
           true
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/cafe/www" && cd "$RUNNER_TEMP/cafe"
-          echo '{"name":"cafe","version":"1.0.0"}' > package.json
-          echo '<!doctype html><title>Cafe</title><h1>hello</h1>' > www/index.html
-          npm install --no-audit --no-fund @capacitor/core@9.2.1 @capacitor/cli@9.2.1 @capacitor/ios@9.2.1
-          npx cap init Cafe dev.qa.cafe --web-dir www
-          npx cap add ios
-          rm -rf www
-          npx cap sync ios
+          cd "$RUNNER_TEMP"
+          dotnet workload install ios
+          dotnet new ios -o cafe
+          dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64
