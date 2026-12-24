@@ -5,63 +5,102 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
         run: |
           set +e
-          phone='platform=iOS Simulator,name=iPhone 17,OS=27.2'
-          round() {
-            label=$1; where=$2; shift 2
-            env "$@" xcodebuild test -scheme HabitCore -destination "$where" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/$label.txt" 2>&1
-            echo "ZI sum $label rc=$? $(grep -E 'Executed [0-9]+ test' "$RUNNER_TEMP/$label.txt" | tail -1 | tr -s '\t ' ' ')"
-            grep -E 'error: -\[' "$RUNNER_TEMP/$label.txt" | sort -u | sed 's/^.*Tests\//ZI sum bad /' | head -12
+          mkdir -p "$RUNNER_TEMP/note" && cd "$RUNNER_TEMP/note"
+          cat > package.json <<'EOF'
+          {
+            "name": "quiet-note",
+            "version": "1.0.0",
+            "description": "A tiny note app",
+            "author": "QA",
+            "main": "main.js",
+            "build": {
+              "appId": "dev.qa.note",
+              "productName": "Quiet Note",
+              "files": ["main.js", "index.html"],
+              "mac": {
+                "identity": null,
+                "target": [
+                  { "target": "dmg", "arch": ["arm64", "x64"] },
+                  { "target": "zip", "arch": ["arm64"] }
+                ]
+              }
+            }
           }
-          round mac-as-is 'platform=macOS' QA=1
-          round mac-utc 'platform=macOS' TEST_RUNNER_TZ=UTC
-          round iphone-as-is "$phone" QA=1
-          round iphone-utc "$phone" TEST_RUNNER_TZ=UTC
+          EOF
+          cat > main.js <<'EOF'
+          const { app, BrowserWindow } = require("electron");
+
+          app.whenReady().then(async () => {
+            const page = new BrowserWindow({ show: false });
+            await page.loadFile("index.html");
+            const title = await page.webContents.executeJavaScript("document.title");
+            console.log(`EL sum opened title=${title} arch=${process.arch} electron=${process.versions.electron}`);
+            app.quit();
+          });
+          EOF
+          echo '<!doctype html><title>Quiet Note</title><p>hello</p>' > index.html
+          step() {
+            label=$1; seconds=$2; shift 2
+            SECONDS=0
+            perl -e 'alarm shift; exec @ARGV' "$seconds" "$@" > "$label.txt" 2>&1
+            echo "EL sum $label rc=$? secs=$SECONDS"
+          }
+          step install 100 npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0
+          tail -2 install.txt | cut -c1-200
+          step open 40 npx electron .
+          grep -h '^EL sum' open.txt || tail -3 open.txt | cut -c1-200
+          step package 150 npx electron-builder --mac --publish never
+          grep -iE 'error|⨯' package.txt | head -5 | cut -c1-300
+          for file in dist/*.dmg dist/*.zip; do echo "EL sum file $(basename "$file") $(($(stat -f %z "$file") / 1000000))MB"; done
+          SECONDS=0
+          perl -e 'alarm shift; exec @ARGV' 60 "dist/mac/Quiet Note.app/Contents/MacOS/Quiet Note" > intel.txt 2>&1
+          echo "EL sum intel-app rc=$? secs=$SECONDS"
+          grep -h '^EL sum' intel.txt || tail -3 intel.txt | cut -c1-200
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
       - shell: bash
         run: |
           set +e
-          mkdir -p "$RUNNER_TEMP/zone/Sources/Zone" "$RUNNER_TEMP/zone/Tests/ZoneTests" && cd "$RUNNER_TEMP/zone"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Zone", products: [.library(name: "Zone", targets: ["Zone"])], targets: [.target(name: "Zone"), .testTarget(name: "ZoneTests", dependencies: ["Zone"])])' > Package.swift
-          printf '%s\n' 'public let ready = true' > Sources/Zone/Zone.swift
-          cat > Tests/ZoneTests/ZoneTests.swift <<'EOF'
+          cd "$RUNNER_TEMP"
+          echo "RO sum this=$(uname -m) rosetta=$(/usr/bin/pgrep -q oahd && echo running || echo no) intel=$(arch -x86_64 uname -m 2>&1 | tail -1)"
+          printf '%s\n' '#include <stdio.h>' 'int main(void) {' '#if defined(__x86_64__)' '  puts("RO sum hello from intel");' '#else' '  puts("RO sum hello from arm");' '#endif' '  return 0;' '}' > hello.c
+          clang -arch arm64 -arch x86_64 hello.c -o hello
+          echo "RO sum build rc=$? $(lipo -archs hello)"
+          arch -arm64 ./hello
+          arch -x86_64 ./hello
+          echo "RO sum intel run rc=$?"
+          mkdir -p kit/Sources/Kit kit/Tests/KitTests && cd kit
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit"), .testTarget(name: "KitTests", dependencies: ["Kit"])])' > Package.swift
+          printf '%s\n' 'public let ready = true' > Sources/Kit/Kit.swift
+          cat > Tests/KitTests/KitTests.swift <<'EOF'
           import XCTest
+          @testable import Kit
 
-          final class ZoneTests: XCTestCase {
-              func testZone() {
-                  let here = Locale.current
-                  let money = here.currency?.identifier ?? "none"
-                  print("LC sum zone=\(TimeZone.current.identifier) locale=\(here.identifier) money=\(money) firstWeekday=\(Calendar.current.firstWeekday) languages=\(Locale.preferredLanguages)")
+          final class KitTests: XCTestCase {
+              func testReady() {
+                  XCTAssertTrue(ready)
+                  #if arch(x86_64)
+                  print("RO sum test on intel")
+                  #else
+                  print("RO sum test on arm")
+                  #endif
               }
           }
           EOF
-          phone='platform=iOS Simulator,name=iPhone 17,OS=27.2'
-          try() {
-            echo "LC sum try $1"
-            xcodebuild test -scheme Zone -destination "$2" > out.txt 2>&1
-            echo "LC sum rc=$?"
-            grep -h '^LC sum zone' out.txt | sort -u
-          }
-          echo "LC sum mac locale=$(defaults read -g AppleLocale 2>&1 | tail -1)"
-          sudo systemsetup -settimezone GMT > /dev/null 2>&1
-          echo "LC sum set rc=$? mac=$(readlink /etc/localtime)"
-          try mac-after-setting 'platform=macOS'
-          id=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
-          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
-          echo "LC sum phone locale=$(xcrun simctl spawn "$id" defaults read -g AppleLocale 2>&1 | tail -1)"
-          try iphone-after-setting "$phone"
-          xcrun simctl spawn "$id" defaults write -g AppleLocale -string en_US
-          try iphone-region-us "$phone"
+          for chip in arm64 x86_64; do
+            SECONDS=0
+            perl -e 'alarm shift; exec @ARGV' 80 xcodebuild test -scheme Kit -destination "platform=macOS,arch=$chip" > "$chip.txt" 2>&1
+            echo "RO sum xcodebuild $chip rc=$? secs=$SECONDS $(grep -h '^RO sum test' "$chip.txt" | sort -u)"
+            grep -h 'error:' "$chip.txt" | sort -u | head -3 | cut -c1-250
+          done
           true
   tool:
     runs-on: xenobox-macos-latest
@@ -69,9 +108,8 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
-          printf '%s\n' 'import Foundation' 'public func day(_ date: Date) -> String {' '    let format = DateFormatter()' '    format.dateFormat = "yyyy-MM-dd"' '    return format.string(from: date)' '}' > Sources/Shop/Day.swift
-          printf '%s\n' 'import XCTest' '@testable import Shop' '' 'final class DayTests: XCTestCase {' '    func testFirstDay() { XCTAssertEqual(day(Date(timeIntervalSince1970: 0)), "1970-01-01") }' '}' > Tests/ShopTests/DayTests.swift
-          swift test && echo "swift test is green, now the same test with xcodebuild"
-          xcodebuild test -scheme Shop -destination 'platform=macOS'
+          cd "$RUNNER_TEMP"
+          printf '%s\n' 'int main(void) { return 0; }' > main.c
+          clang -arch arm64 main.c -o desk-first
+          clang -arch arm64 main.c -o desk-second
+          lipo -create desk-first desk-second -output desk
