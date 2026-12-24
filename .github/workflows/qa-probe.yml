@@ -10,45 +10,38 @@ jobs:
       - shell: bash
         run: |
           set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/p/Sources/Tiny" && cd "$RUNNER_TEMP/p" || exit 1
-          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Tiny", platforms: [.iOS(.v17), .macOS(.v14), .tvOS(.v17), .watchOS(.v10), .visionOS(.v1)], products: [.library(name: "Tiny", targets: ["Tiny"])], targets: [.target(name: "Tiny")])' > Package.swift
-          printf '%s\n' 'import SwiftUI' 'public struct TinyView: View {' '  public init() {}' '  public var body: some View { Text("hi") }' '}' > Sources/Tiny/Tiny.swift
-          for platform in "iOS" "macOS" "macOS,variant=Mac Catalyst" "tvOS" "tvOS Simulator" "watchOS" "watchOS Simulator" "visionOS" "visionOS Simulator"; do
-            s=$SECONDS
-            xcodebuild build -quiet -scheme Tiny -destination "generic/platform=$platform" -derivedDataPath "$RUNNER_TEMP/dd" > log.txt 2>&1
-            echo "PL sum build for=$platform rc=$? secs=$((SECONDS - s)) $(grep -E 'error:|not installed' log.txt | head -1 | cut -c1-220)"
-          done
-          echo "PL sum simulators: $(xcrun simctl list runtimes | grep -oE '^(iOS|tvOS|watchOS|visionOS|xrOS) [0-9.]+' | tr '\n' ',')"
-          exit 0
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v5
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          cd HabitApp/Xcode && xcodegen generate --quiet
-          s=$SECONDS
-          xcodebuild -exportLocalizations -project HabitTracker.xcodeproj -localizationPath "$RUNNER_TEMP/words" -exportLanguage ko -exportLanguage en > "$RUNNER_TEMP/words.txt" 2>&1
-          echo "PL sum export words rc=$? secs=$((SECONDS - s)) files=$(find "$RUNNER_TEMP/words" -name '*.xliff' | wc -l | tr -d ' ') entries=$(cat "$RUNNER_TEMP"/words/*/"Localized Contents"/*.xliff 2> /dev/null | grep -c '<trans-unit')"
-          grep -E 'error' "$RUNNER_TEMP/words.txt" | head -3 | cut -c1-220
-          cd .. && s=$SECONDS
-          swift format lint --recursive Sources > "$RUNNER_TEMP/style.txt" 2>&1
-          echo "PL sum swift format rc=$? secs=$((SECONDS - s)) notes=$(grep -c warning "$RUNNER_TEMP/style.txt")"
+          mkdir -p "$RUNNER_TEMP/n/App" && cd "$RUNNER_TEMP/n" || exit 1
+          printf '%s\n' 'name: PushQA' 'targets:' '  PushQA:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.push, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          printf '%s\n' 'import SwiftUI' 'import UserNotifications' '@main struct PushQA: App {' '  init() {' '    let center = UNUserNotificationCenter.current()' '    if CommandLine.arguments.contains("count") {' '      center.getDeliveredNotifications { list in print("delivered=\(list.count) \(list.first?.request.content.title ?? "-")"); fflush(stdout); exit(0) }' '    } else {' '      center.requestAuthorization(options: [.alert, .provisional]) { ok, error in print("allowed=\(ok) \(error?.localizedDescription ?? "-")"); fflush(stdout); exit(0) }' '    }' '  }' '  var body: some Scene { WindowGroup { Text("push") } }' '}' > App/PushQA.swift
+          xcodegen generate --quiet
+          xcodebuild build -quiet -project PushQA.xcodeproj -scheme PushQA -destination "generic/platform=iOS Simulator" -derivedDataPath dd > build.txt 2>&1
+          echo "PU sum build rc=$?"; grep 'error:' build.txt | head -3
+          phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
+          xcrun simctl install "$phone" dd/Build/Products/Debug-iphonesimulator/PushQA.app
+          echo '{"aps":{"alert":{"title":"QA hello","body":"test"}}}' > push.json
+          try() {
+            label=$1; shift; s=$SECONDS
+            "$@" > out.txt 2>&1 &
+            pid=$!
+            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 30 ]; do sleep 0.5; done
+            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; rc=stopped; else wait "$pid"; rc=$?; fi
+            echo "PU sum $label rc=$rc secs=$((SECONDS - s)) $(tr '\n' ' ' < out.txt | cut -c1-260)"
+          }
+          try "push before permission" xcrun simctl push "$phone" dev.qa.push push.json
+          try "ask permission" xcrun simctl launch --console-pty "$phone" dev.qa.push
+          try "push after permission" xcrun simctl push "$phone" dev.qa.push push.json
+          sleep 2
+          try "count messages" xcrun simctl launch --console-pty "$phone" dev.qa.push count
+          try "push to Safari" xcrun simctl push "$phone" com.apple.mobilesafari push.json
+          xcrun simctl shutdown "$phone"
           exit 0
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          cd HabitApp
-          swift test --enable-code-coverage 2>&1 | tail -3
-          percent=$(jq '[.data[0].files[] | select(.filename | contains("/Sources/")) | .summary.lines] | (map(.covered) | add) * 100 / (map(.count) | add) | floor' "$(swift test --show-codecov-path)")
-          echo "Line coverage: $percent%"
-          if [ "$percent" -lt 101 ]; then
-            echo "Coverage check failed: $percent% is below the required 101%"
-            exit 1
-          fi
+          mkdir -p "$RUNNER_TEMP/pods" && cd "$RUNNER_TEMP/pods"
+          printf '%s\n' "platform :ios, '17.0'" "install! 'cocoapods', :integrate_targets => false" "target 'Shop' do" "  pod 'Alamofire', '99.0'" 'end' > Podfile
+          pod install
