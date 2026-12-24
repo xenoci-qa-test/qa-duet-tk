@@ -5,50 +5,48 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
       - shell: bash
-        env:
-          TUIST_STATS_OPT_OUT: "1"
         run: |
           set +e +o pipefail
-          measure() {
-            label=$1; shift; s=$SECONDS
-            "$@" > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
-            echo "TU sum $label rc=$code secs=$((SECONDS - s))"
-            [ $code = 0 ] || tail -5 "$RUNNER_TEMP/log.txt" | cut -c 1-300
+          check() {
+            mirror=$(curl -sIL -m 20 -o /dev/null -w '%{http_code}' "http://artifacts.ci.xeno/https/repo.maven.apache.org/maven2/$1")
+            original=$(curl -sIL -m 20 -w '%{http_code}' "https://repo.maven.apache.org/maven2/$1" | tr -d '\r' | awk 'tolower($1) == "content-length:" {size = $2} END {printf "%s %.1fMB", $1, size / 1000000}')
+            echo "MR sum ${1##*/} mirror=$mirror original=$original"
           }
-          echo "TU sum already installed=$(command -v tuist > /dev/null && echo yes || echo no)"
-          mkdir -p "$RUNNER_TEMP/tuist" "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/tuist"
-          measure "download" curl -fsSL -o tuist.zip https://github.com/tuist/tuist/releases/download/4.220.3/tuist.zip
-          unzip -q tuist.zip
-          cd "$RUNNER_TEMP/shop"
-          printf '%s\n' 'import ProjectDescription' 'let tuist = Tuist(project: .tuist())' > Tuist.swift
-          printf '%s\n' 'import ProjectDescription' 'let project = Project(name: "Shop", targets: [' '  .target(name: "Shop", destinations: .iOS, product: .app, bundleId: "dev.qa.shop", deploymentTargets: .iOS("17.0"),' '    infoPlist: .extendingDefault(with: ["UILaunchScreen": [:]]), sources: ["App/**"])' '])' > Project.swift
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          echo "TU sum version=$("$RUNNER_TEMP/tuist/tuist" version 2> /dev/null | tail -1)"
-          measure "generate" "$RUNNER_TEMP/tuist/tuist" generate --no-open
-          measure "generate again" "$RUNNER_TEMP/tuist/tuist" generate --no-open
-          measure "build" xcodebuild build -workspace Shop.xcworkspace -scheme Shop -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath "$RUNNER_TEMP/dd"
+          kotlin=org/jetbrains/kotlin
+          for file in \
+            $kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.module \
+            $kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar.sha1 \
+            $kotlin/kotlin-stdlib/maven-metadata.xml \
+            $kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.jar \
+            $kotlin/kotlin-native-prebuilt/2.5.0/kotlin-native-prebuilt-2.5.0-windows-x86_64.zip \
+            $kotlin/kotlin-native-prebuilt/2.5.0/kotlin-native-prebuilt-2.5.0-linux-x86_64.tar.gz \
+            org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.tar.gz \
+            org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip \
+            org/jetbrains/kotlinx/kotlinx-coroutines-core-iossimulatorarm64/1.10.2/kotlinx-coroutines-core-iossimulatorarm64-1.10.2.klib \
+            com/airbnb/android/lottie/6.6.0/lottie-6.6.0.aar \
+            com/google/protobuf/protoc/3.25.5/protoc-3.25.5-osx-aarch_64.exe \
+            io/github/ios-driver/does-not-exist/1.0/does-not-exist-1.0.pom; do check "$file"; done
           exit 0
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
+      - &package
+        shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/lint" && cd "$RUNNER_TEMP/lint"
-          printf '%s\n' 'import Foundation' '' 'func price(from value: Any) -> Int {' '    let number = value as! Int' '    return number' '}' > Price.swift
-          swiftlint lint --quiet Price.swift
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
+          echo 'print("shop")' > Sources/Shop/main.swift
+          if [ "$GITHUB_JOB" = probe ]; then
+            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let wrong = String(repeating: "a", count: 64)' 'let package = Package(name: "Shop", targets: [' '  .executableTarget(name: "Shop", dependencies: ["SwiftLintBinary"]),' '  .binaryTarget(name: "SwiftLintBinary", url: "https://github.com/realm/SwiftLint/releases/download/0.65.1/SwiftLintBinary.artifactbundle.zip", checksum: wrong)' '])' > Package.swift
+          else
+            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Shop",' '  dependencies: [.package(url: "https://github.com/xenoci-qa-test/shop-private-kit", from: "1.0.0")],' '  targets: [.executableTarget(name: "Shop", dependencies: [.product(name: "ShopPrivateKit", package: "shop-private-kit")])])' > Package.swift
+          fi
+          swift build
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
-        env:
-          FASTLANE_SKIP_UPDATE_CHECK: "1"
-          FASTLANE_OPT_OUT_USAGE: "1"
-        run: |
-          mkdir -p "$RUNNER_TEMP/lane/fastlane" && cd "$RUNNER_TEMP/lane"
-          printf '%s\n' 'default_platform(:ios)' 'platform :ios do' '  lane :beta do' '    puts "beta"' '  end' 'end' > fastlane/Fastfile
-          fastlane ios release
+      - *package
