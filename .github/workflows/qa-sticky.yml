@@ -7,38 +7,57 @@ jobs:
     runs-on: xenobox-macos-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
         run: |
           set +e
-          cat > Tests/HabitCoreTests/SpeedTests.swift <<'SWIFT'
-          import XCTest
-          @testable import HabitCore
+          cd "$RUNNER_TEMP"
+          cat > shop.swift <<'SWIFT'
+          import Foundation
 
-          final class SpeedTests: XCTestCase {
-              func testStreakSpeed() {
-                  let calendar = Calendar(identifier: .gregorian)
-                  let today = Date(timeIntervalSince1970: 1_798_084_800)
-                  let checkIns = (0..<3650).map { today.addingTimeInterval(Double(-$0) * 86_400) }
-                  let options = XCTMeasureOptions()
-                  options.iterationCount = 10
-                  measure(metrics: [XCTClockMetric(), XCTCPUMetric()], options: options) {
-                      for _ in 0..<5 {
-                          _ = Streak.current(checkIns: checkIns, today: today, calendar: calendar)
-                      }
-                  }
-              }
+          final class Cart {
+              var owner: Cart?
+              let prices = [Int](repeating: 4, count: 1000)
           }
+
+          for _ in 0..<50 {
+              let first = Cart(), second = Cart()
+              first.owner = second
+              second.owner = first
+          }
+          print("ready")
+          fflush(stdout)
+          let end = Date().addingTimeInterval(CommandLine.arguments.contains("stay") ? 200 : 3)
+          var sum = 0
+          while Date() < end { sum = sum &+ (0..<100_000).reduce(0, &+); usleep(2000) }
+          print(sum)
           SWIFT
-          swift build --build-tests > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "SP sum build rc=$?"
-          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
-          for round in 1 2 3 4 5; do
-            swift test --skip-build --filter SpeedTests > "$RUNNER_TEMP/$round.txt" 2>&1
-            echo "SP sum round=$round rc=$?"
-            grep -o "measured \[[^]]*\] average: [0-9.]*, relative standard deviation: [0-9.]*%" "$RUNNER_TEMP/$round.txt" | sed 's/^/SP sum /'
+          swiftc -g shop.swift -o shop
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' > debug.plist
+          codesign --force --sign - --entitlements debug.plist shop
+          echo "LK sum build rc=$?"
+          ./shop stay > stay.txt &
+          pid=$!
+          sleep 3
+          try() {
+            name=$1; limit=$2; shift 2
+            begin=$SECONDS
+            perl -e 'alarm shift @ARGV; exec @ARGV' "$limit" "$@" > "$name.txt" 2>&1
+            echo "LK sum tool=$name rc=$? secs=$((SECONDS - begin)) lines=$(wc -l < "$name.txt" | xargs) program_alive=$(ps -p "$pid" -o comm= | wc -l | xargs)"
+          }
+          try leaks_running 25 leaks "$pid"
+          try leaks_at_exit 25 leaks --atExit -- ./shop
+          try heap 25 heap "$pid"
+          try vmmap 25 vmmap --summary "$pid"
+          grep -hE 'leaks for|total leaked bytes' leaks_running.txt leaks_at_exit.txt | sort -u | head -4 | sed 's/^/LK sum /'
+          try trace_attach 60 xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 5s --no-prompt --output attach.trace
+          tail -2 trace_attach.txt | sed 's/^/LK sum /'
+          try trace_launch 60 xcrun xctrace record --template 'Time Profiler' --time-limit 5s --no-prompt --output launch.trace --launch -- "$PWD/shop"
+          tail -2 trace_launch.txt | sed 's/^/LK sum /'
+          for name in attach launch; do
+            xcrun xctrace export --input $name.trace --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > $name.xml 2>/dev/null
+            echo "LK sum $name profile_rows=$(grep -o '<row>' $name.xml | wc -l | xargs)"
           done
+          kill "$pid"
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -46,24 +65,14 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/spec" && cd "$RUNNER_TEMP/spec"
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    sources: [Sources, Shared]' > project.yml
-          mkdir Sources && echo 'let ready = true' > Sources/Shop.swift
-          xcodegen generate
+          mkdir -p "$RUNNER_TEMP/kit/Sources/ShopKits" && cd "$RUNNER_TEMP/kit"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", targets: [.target(name: "ShopKit"), .target(name: "ShopUI", dependencies: ["ShopKit"])])' > Package.swift
+          echo 'public let ready = true' > Sources/ShopKits/Shop.swift
+          swift build
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/sign/Shop.app/Contents/MacOS" "$RUNNER_TEMP/sign/Shop.app/Contents/Resources" && cd "$RUNNER_TEMP/sign"
-          echo 'print("shop")' > main.swift
-          swiftc main.swift -o Shop.app/Contents/MacOS/Shop
-          plutil -create xml1 Shop.app/Contents/Info.plist
-          plutil -insert CFBundleIdentifier -string dev.qa.shop Shop.app/Contents/Info.plist
-          plutil -insert CFBundleExecutable -string Shop Shop.app/Contents/Info.plist
-          echo 4 > Shop.app/Contents/Resources/price.txt
-          codesign --force --sign - Shop.app
-          codesign --verify --strict Shop.app && echo signed
-          echo 5 > Shop.app/Contents/Resources/price.txt
-          codesign --verify --strict --verbose=2 Shop.app
+          gem install fastlane-plugin-habit-tracker-upload --no-document
