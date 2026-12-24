@@ -12,57 +12,86 @@ jobs:
         working-directory: HabitApp
         run: |
           set +e
-          cat > Tests/HabitCoreTests/ZoneStreakTests.swift <<'SWIFT'
+          cat > Tests/HabitCoreTests/StoreTests.swift <<'SWIFT'
+          import SwiftData
           import XCTest
           @testable import HabitCore
 
-          final class ZoneStreakTests: XCTestCase {
-              func testTenDaysInARow() throws {
-                  for zone in ["Asia/Seoul", "America/New_York", "America/Santiago", "Africa/Cairo", "Asia/Beirut", "Pacific/Apia"] {
-                      var calendar = Calendar(identifier: .gregorian)
-                      calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
-                      let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 20, hour: 12)))
-                      var wrong: [String] = []
-                      for offset in 0..<330 {
-                          let today = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: first))
-                          let checkIns = (0..<10).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-                          let streak = Streak.current(checkIns: checkIns, today: today, calendar: calendar)
-                          if streak != 10 {
-                              let parts = calendar.dateComponents([.month, .day], from: today)
-                              wrong.append("\(parts.month ?? 0)/\(parts.day ?? 0):\(streak)")
+          @MainActor
+          final class StoreTests: XCTestCase {
+              func milliseconds(_ work: () throws -> Void) rethrows -> Double {
+                  let begin = DispatchTime.now().uptimeNanoseconds
+                  try work()
+                  return (Double(DispatchTime.now().uptimeNanoseconds - begin) / 100_000).rounded() / 10
+              }
+
+              func testOpenAndCheck() throws {
+                  let calendar = Calendar.current
+                  let now = Date()
+                  for years in [1, 3, 10] {
+                      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                      let file = folder.appendingPathComponent("habits.store")
+                      do {
+                          let container = try ModelContainer(for: Habit.self, configurations: ModelConfiguration(url: file))
+                          for number in 0..<20 {
+                              let habit = Habit(name: "habit \(number)", sortIndex: number)
+                              habit.checkIns = (1...(365 * years)).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: now) }
+                              container.mainContext.insert(habit)
                           }
+                          try container.mainContext.save()
                       }
-                      print("ZS sum zone=\(zone) wrong_days=\(wrong.count) \(wrong.joined(separator: " "))")
-                      XCTAssertEqual(wrong.count, 0, zone)
+                      let container = try ModelContainer(for: Habit.self, configurations: ModelConfiguration(url: file))
+                      let context = container.mainContext
+                      var habits: [Habit] = []
+                      var total = 0
+                      let open = try milliseconds {
+                          habits = try context.fetch(FetchDescriptor<Habit>(sortBy: [SortDescriptor(\Habit.sortIndex)]))
+                          total = habits.reduce(0) { $0 + $1.checkIns.count }
+                      }
+                      XCTAssertEqual(total, 20 * 365 * years)
+                      var taps: [Double] = []
+                      for habit in habits.prefix(10) {
+                          taps.append(try milliseconds {
+                              habit.checkIns = CheckIn.toggleToday(habit.checkIns, now: now)
+                              try context.save()
+                          })
+                      }
+                      let bytes = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+                          .reduce(0) { try $0 + ($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+                      print("ST sum habits=20 years=\(years) first_read=\(open)ms tap_middle=\(taps.sorted()[5])ms tap_worst=\(taps.max() ?? 0)ms files=\(bytes / 1024)KB")
                   }
               }
           }
+
+          final class WidgetWhenLeavingTests: XCTestCase {
+              func testSameNumbersWhenLeaving() {
+                  let now = Date()
+                  let habits = [Habit(name: "물", checkIns: [now], colorName: "pink", weeklyGoal: 7),
+                                Habit(name: "예전 습관", colorName: "blue", isArchived: true)]
+                  let list = WidgetRefresh.snapshot(habits: habits, today: now, storedWeekStart: 2)
+                  let leaving = WidgetSnapshot.make(checkIns: habits.map(\.checkIns), today: now)
+                  print("WL sum after_check=\(list.done)/\(list.total) colors=\(list.colors) after_leaving=\(leaving.done)/\(leaving.total) colors=\(leaving.colors)")
+              }
+          }
           SWIFT
-          echo "ZS sum code=now"
-          swift test --filter ZoneStreakTests > "$RUNNER_TEMP/now.txt" 2>&1
-          echo "ZS sum rc=$?"
-          grep 'ZS sum' "$RUNNER_TEMP/now.txt" || tail -15 "$RUNNER_TEMP/now.txt"
-          sed -i '' -e 's/day = y$/day = calendar.startOfDay(for: y)/' -e 's/day = prev$/day = calendar.startOfDay(for: prev)/' Sources/HabitCore/Habit.swift
-          git diff --unified=0 Sources | grep '^[+-] '
-          echo "ZS sum code=fixed"
-          swift test > "$RUNNER_TEMP/fixed.txt" 2>&1
-          echo "ZS sum rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/fixed.txt" | tail -1 | xargs)"
-          grep 'ZS sum' "$RUNNER_TEMP/fixed.txt"
+          swift test -c release -Xswiftc -enable-testing --filter 'StoreTests|WidgetWhenLeavingTests' > "$RUNNER_TEMP/store.txt" 2>&1
+          echo "ST sum rc=$?"
+          grep -E '(ST|WL) sum' "$RUNNER_TEMP/store.txt" || grep -E 'error|failed' "$RUNNER_TEMP/store.txt" | head -20
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: "28.4"
       - shell: bash
-        run: xcodebuild -version
+        run: |
+          echo "OE sum last_step_end=$(date +%s) processes=$(ps -ax | wc -l | tr -d ' ')"
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
-        run: xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+        run: |
+          (sleep 40 &)
+          (sleep 40 &)
+          echo "OE sum left=$(pgrep -x sleep | wc -l | tr -d ' ') last_step_end=$(date +%s)"
