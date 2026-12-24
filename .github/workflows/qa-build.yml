@@ -5,79 +5,110 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
         run: |
           set +e
-          cat > Tests/HabitCoreTests/StoreTests.swift <<'SWIFT'
-          import SwiftData
+          mkdir -p UITests
+          cat > UITests/BigTextTests.swift <<'SWIFT'
           import XCTest
-          @testable import HabitCore
 
-          @MainActor
-          final class StoreTests: XCTestCase {
-              func milliseconds(_ work: () throws -> Void) rethrows -> Double {
-                  let begin = DispatchTime.now().uptimeNanoseconds
-                  try work()
-                  return (Double(DispatchTime.now().uptimeNanoseconds - begin) / 100_000).rounded() / 10
+          final class BigTextTests: XCTestCase {
+              func box(_ frame: CGRect) -> String {
+                  "y\(Int(frame.minY))-\(Int(frame.maxY))"
               }
 
-              func testOpenAndCheck() throws {
-                  let calendar = Calendar.current
-                  let now = Date()
-                  for years in [1, 3, 10] {
-                      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                      let file = folder.appendingPathComponent("habits.store")
-                      do {
-                          let container = try ModelContainer(for: Habit.self, configurations: ModelConfiguration(url: file))
-                          for number in 0..<20 {
-                              let habit = Habit(name: "habit \(number)", sortIndex: number)
-                              habit.checkIns = (1...(365 * years)).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: now) }
-                              container.mainContext.insert(habit)
-                          }
-                          try container.mainContext.save()
+              func testWideDetail() {
+                  continueAfterFailure = false
+                  let app = XCUIApplication()
+                  var added = false
+                  for (size, category) in [("normal", "UICTContentSizeCategoryL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")] {
+                      XCUIDevice.shared.orientation = .portrait
+                      app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
+                      app.launch()
+                      let field = app.textFields["새 습관"]
+                      XCTAssertTrue(field.waitForExistence(timeout: 60))
+                      if !added {
+                          field.tap()
+                          field.typeText("water")
+                          app.buttons["추가"].tap()
+                          added = true
                       }
-                      let container = try ModelContainer(for: Habit.self, configurations: ModelConfiguration(url: file))
-                      let context = container.mainContext
-                      var habits: [Habit] = []
-                      var total = 0
-                      let open = try milliseconds {
-                          habits = try context.fetch(FetchDescriptor<Habit>(sortBy: [SortDescriptor(\Habit.sortIndex)]))
-                          total = habits.reduce(0) { $0 + $1.checkIns.count }
+                      let row = app.staticTexts["water"]
+                      XCTAssertTrue(row.waitForExistence(timeout: 30))
+                      row.tap()
+                      let check = app.buttons["오늘 체크"]
+                      let pink = app.buttons["분홍"]
+                      XCTAssertTrue(check.waitForExistence(timeout: 30))
+                      XCUIDevice.shared.orientation = .landscapeLeft
+                      sleep(2)
+                      let scroll = app.scrollViews.firstMatch
+                      let screen = app.windows.firstMatch.frame
+                      print("WD sum text=\(size) screen=\(Int(screen.width))x\(Int(screen.height)) scrolls=\(scroll.exists)")
+                      for step in 0...6 {
+                          print("WD sum text=\(size) step=\(step) check=\(box(check.frame)) tap=\(check.isHittable) pink=\(box(pink.frame)) tap=\(pink.isHittable)")
+                          guard scroll.exists else { break }
+                          let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.7))
+                          let to = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4))
+                          from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
                       }
-                      XCTAssertEqual(total, 20 * 365 * years)
-                      var taps: [Double] = []
-                      for habit in habits.prefix(10) {
-                          taps.append(try milliseconds {
-                              habit.checkIns = CheckIn.toggleToday(habit.checkIns, now: now)
-                              try context.save()
-                          })
-                      }
-                      let bytes = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
-                          .reduce(0) { try $0 + ($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
-                      print("ST sum habits=20 years=\(years) first_read=\(open)ms tap_middle=\(taps.sorted()[5])ms tap_worst=\(taps.max() ?? 0)ms files=\(bytes / 1024)KB")
+                      app.terminate()
                   }
-              }
-          }
-
-          final class WidgetWhenLeavingTests: XCTestCase {
-              func testSameNumbersWhenLeaving() {
-                  let now = Date()
-                  let habits = [Habit(name: "물", checkIns: [now], colorName: "pink", weeklyGoal: 7),
-                                Habit(name: "예전 습관", colorName: "blue", isArchived: true)]
-                  let list = WidgetRefresh.snapshot(habits: habits, today: now, storedWeekStart: 2)
-                  let leaving = WidgetSnapshot.make(checkIns: habits.map(\.checkIns), today: now)
-                  print("WL sum after_check=\(list.done)/\(list.total) colors=\(list.colors) after_leaving=\(leaving.done)/\(leaving.total) colors=\(leaving.colors)")
+                  XCUIDevice.shared.orientation = .portrait
               }
           }
           SWIFT
-          swift test -c release -Xswiftc -enable-testing --filter 'StoreTests|WidgetWhenLeavingTests' > "$RUNNER_TEMP/store.txt" 2>&1
-          echo "ST sum rc=$?"
-          grep -E '(ST|WL) sum' "$RUNNER_TEMP/store.txt" || grep -E 'error|failed' "$RUNNER_TEMP/store.txt" | head -20
+          python3 - <<'PY'
+          text = open("project.yml").read().rstrip("\n")
+          open("project.yml", "w").write(text + """
+            HabitUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              sources: [UITests]
+              dependencies:
+                - target: HabitTracker
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
+                  GENERATE_INFOPLIST_FILE: YES
+                  SWIFT_VERSION: "5.9"
+          schemes:
+            HabitUI:
+              build:
+                targets:
+                  HabitTracker: all
+                  HabitUITests: [test]
+              test:
+                targets: [HabitUITests]
+          """)
+          PY
+          xcodegen generate --quiet
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" > /dev/null
+          check() {
+            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
+            echo "WD sum code=$1 rc=$?"
+            grep '^WD sum' "$RUNNER_TEMP/$1.txt"
+            grep 'error:' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
+            xcrun simctl uninstall "$phone" dev.minjun.habittracker
+          }
+          check now
+          python3 - <<'PY'
+          path = "../Sources/HabitCore/HabitDetailView.swift"
+          text = open(path).read()
+          for old, new in [
+              ("        VStack(spacing: 20) {\n", "        ScrollView {\n        VStack(spacing: 20) {\n"),
+              ("        .padding()\n        .navigationTitle(habit.name)\n", "        .padding()\n        .frame(maxWidth: .infinity)\n        }\n        .navigationTitle(habit.name)\n"),
+          ]:
+              assert text.count(old) == 1, old
+              text = text.replace(old, new)
+          open(path, "w").write(text)
+          PY
+          check fixed
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -85,13 +116,18 @@ jobs:
     steps:
       - shell: bash
         run: |
-          echo "OE sum last_step_end=$(date +%s) processes=$(ps -ax | wc -l | tr -d ' ')"
+          mkdir -p "$RUNNER_TEMP/strict/Sources/Strict" && cd "$RUNNER_TEMP/strict"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Strict", targets: [.target(name: "Strict")])' > Package.swift
+          printf '%s\n' 'public func total(_ prices: [Int]) -> Int {' '    let tax = 10' '    return prices.reduce(0, +)' '}' > Sources/Strict/Total.swift
+          swift build -Xswiftc -warnings-as-errors
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          (sleep 40 &)
-          (sleep 40 &)
-          echo "OE sum left=$(pgrep -x sleep | wc -l | tr -d ' ') last_step_end=$(date +%s)"
+          mkdir -p "$RUNNER_TEMP/crash/Sources/Cart" "$RUNNER_TEMP/crash/Tests/CartTests" && cd "$RUNNER_TEMP/crash"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Cart", targets: [.target(name: "Cart"), .testTarget(name: "CartTests", dependencies: ["Cart"])])' > Package.swift
+          printf '%s\n' 'public func last(_ prices: [Int]) -> Int {' '    prices[prices.count - 1]' '}' > Sources/Cart/Cart.swift
+          printf '%s\n' 'import XCTest' '@testable import Cart' '' 'final class CartTests: XCTestCase {' '    func testFull() { XCTAssertEqual(last([1, 2]), 2) }' '    func testEmpty() { XCTAssertEqual(last([]), 0) }' '}' > Tests/CartTests/CartTests.swift
+          swift test
