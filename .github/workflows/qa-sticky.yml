@@ -5,64 +5,45 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 7
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
-      - &pictures
-        shell: bash
+      - shell: bash
         run: |
           set +e +o pipefail
           cd HabitApp/Xcode && xcodegen generate --quiet
-          xcodebuild build -quiet -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "PY sum build rc=$?"
-          phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
-          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
-          xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
-          xcrun simctl install "$phone" "$(find "$RUNNER_TEMP/dd/Build/Products" -name 'HabitTracker.app' -maxdepth 2 | head -1)"
-          cd "$RUNNER_TEMP"
-          for open in 1 2 3; do
-            xcrun simctl terminate "$phone" dev.minjun.habittracker 2> /dev/null
-            xcrun simctl launch "$phone" dev.minjun.habittracker > /dev/null
-            for wait in 3 5 8; do
-              sleep "$wait"
-              xcrun simctl io "$phone" screenshot --type=bmp "open$open-$wait.bmp" > /dev/null 2>&1
-              echo "PY sum open=$open wait=$wait hash=$(shasum -a 256 "open$open-$wait.bmp" | cut -c1-16)"
-            done
+          build() {
+            label=$1; folder=$2; shift 2; s=$SECONDS
+            xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -derivedDataPath "$RUNNER_TEMP/$folder" "$@" > "$RUNNER_TEMP/log.txt" 2>&1
+            echo "AR sum $label rc=$? secs=$((SECONDS - s)) compiles=$(grep -c '^SwiftCompile ' "$RUNNER_TEMP/log.txt") chips=$(lipo -archs "$RUNNER_TEMP/$folder"/Build/Products/*/HabitTracker.app/HabitTracker 2> /dev/null)"
+          }
+          build "warm up" w -destination "generic/platform=iOS Simulator"
+          for try in 1 2; do
+            build "both chips try=$try" "both$try" -destination "generic/platform=iOS Simulator"
+            build "arm64 only try=$try" "arm$try" -destination "generic/platform=iOS Simulator" ARCHS=arm64
+            build "iPhone 17 try=$try" "phone$try" -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2"
           done
-          cat > box.py <<'PY'
-          import glob
-          WIDTH, HEIGHT = 1206, 2622
-          LINE = WIDTH * 4
-          def lines(name):
-              data = open(name, "rb").read()
-              start = len(data) - LINE * HEIGHT
-              return [data[start + i * LINE:start + (i + 1) * LINE] for i in range(HEIGHT)]
-          base = lines("open3-8.bmp")
-          for name in sorted(glob.glob("open*.bmp")):
-              rows = [i for i, (a, b) in enumerate(zip(lines(name), base)) if a != b]
-              if rows:
-                  other = lines(name)
-                  cols = [x // 4 for i in rows for x in range(LINE) if other[i][x] != base[i][x]]
-                  print(f"PY sum {name} differs from the last picture: rows {rows[0]}-{rows[-1]} columns {min(cols)}-{max(cols)} pixels~{len(cols) // 3}")
-              else:
-                  print(f"PY sum {name} same as the last picture")
-          PY
-          python3 box.py
-          xcrun simctl shutdown "$phone"
           exit 0
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 7
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
-      - *pictures
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '{' '  "sourceLanguage" : "en",' '  "strings" : { "Cart" : { }, "Pay now" : { },' '  "version" : "1.0"' '}' > App/Localizable.xcstrings
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          xcodegen generate --quiet
+          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          for url in https://files.qa-shop-design.invalid/a https://example.com/no-such-page https://example.com/; do
-            echo "PY sum url=$url proxy: $(curl -sS -m 15 -o /dev/null -w 'connect=%{http_connect} page=%{http_code}' "$url" 2>&1 | tr '\n' ' ') direct: $(curl -sS -m 15 --noproxy '*' -o /dev/null -w 'page=%{http_code}' "$url" 2>&1 | tr '\n' ' ')"
-          done
-          git clone https://git.qa-shop-design.invalid/shop/app.git "$RUNNER_TEMP/shop"
+          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'packages:' '  ArgumentParser: {url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"}' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    dependencies: [{package: ArgumentParser}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          xcodegen generate --quiet
+          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd -onlyUsePackageVersionsFromResolvedFile
