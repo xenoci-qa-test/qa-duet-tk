@@ -3,63 +3,49 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          printf '%s\n' 'import os, sys' 't = int(sys.argv[2]) * 10**9 + 900000000' 'os.utime(sys.argv[1], ns=(t, t))' > "$RUNNER_TEMP/settime.py"
-          for place in "$HOME/.xenoci-disk/home" "$GITHUB_WORKSPACE"; do
-            d="$place/qa-times"; mkdir -p "$d/Sources/Say"; cd "$d" || continue
-            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Say", targets: [.executableTarget(name: "Say")])' > Package.swift
-            f=Sources/Say/main.swift
-            old=0; good=0
-            for i in 1 2 3 4 5 6; do
-              echo "print(\"a$i\")" > "$f"
-              swift build > one.log 2>&1
-              [ "$(.build/debug/Say)" = "a$i" ] || { echo "SS sum place=$place try=$i first build did not take a$i"; continue; }
-              good=$((good + 1))
-              sec=$(stat -f %m "$f")
-              echo "print(\"b$i\")" > "$f"
-              python3 -I "$RUNNER_TEMP/settime.py" "$f" "$sec"
-              swift build > two.log 2>&1; rc=$?
-              got=$(.build/debug/Say)
-              [ "$got" = "b$i" ] || old=$((old + 1))
-              echo "SS sum place=$place try=$i rc=$rc wanted=b$i got=$got"
-            done
-            echo "SS sum place=$place old_code=$old of $good"
-          done
-          rm -rf "$HOME/.xenoci-disk/home/qa-times"
-          exit 0
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
         run: |
           set +e +o pipefail
-          cd HabitApp || exit 1
-          kept="$HOME/.xenoci-disk/home/.qa-sticky-run"
-          echo "ST sum previous=$(cat "$kept" 2> /dev/null || echo none)"
-          for step in unchanged edited; do
-            [ "$step" = edited ] && echo 'func qaStickyExtra() -> Int { 7 }' >> Sources/HabitCore/MonthGrid.swift
-            s=$SECONDS
-            xcodebuild test -scheme HabitCore -destination 'platform=macOS' > "$RUNNER_TEMP/t.log" 2>&1
-            echo "ST sum step=$step rc=$? secs=$((SECONDS - s)) compiles=$(grep -c '^SwiftCompile' "$RUNNER_TEMP/t.log")"
-          done
-          echo run3 > "$kept"
+          clear=(); while IFS='=' read -r name _; do case "$name" in BUNDLE_*) clear+=(-u "$name"); echo "LK sum setting name=$name";; esac; done < <(env)
+          make_dir() { mkdir -p "$1" && cd "$1" && printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile; }
+          make_dir "$RUNNER_TEMP/direct"
+          s=$SECONDS
+          env "${clear[@]}" BUNDLE_USER_HOME="$PWD/home" BUNDLE_APP_CONFIG="$PWD/config" bundle lock > lock.txt 2>&1
+          echo "LK sum lock direct rc=$? secs=$((SECONDS - s))"
+          s=$SECONDS
+          env "${clear[@]}" BUNDLE_USER_HOME="$PWD/home2" BUNDLE_APP_CONFIG="$PWD/config" BUNDLE_FROZEN=true BUNDLE_PATH="$PWD/gems" bundle install > log.txt 2>&1
+          echo "LK sum install with lock direct rc=$? secs=$((SECONDS - s)) $(grep -E '^Bundle complete|gems now installed' log.txt | tr '\n' ' ')"
+          make_dir "$RUNNER_TEMP/cached"
+          cp "$RUNNER_TEMP/direct/Gemfile.lock" .
+          s=$SECONDS
+          BUNDLE_USER_CACHE="$PWD/cache" BUNDLE_FROZEN=true BUNDLE_PATH="$PWD/gems" bundle install > log.txt 2>&1 &
+          pid=$!
+          while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 180 ]; do sleep 1; done
+          if kill -0 "$pid" 2> /dev/null; then kill "$pid"; echo "LK sum install with lock cache stopped by me after $((SECONDS - s))s"; else wait "$pid"; echo "LK sum install with lock cache rc=$? secs=$((SECONDS - s))"; fi
+          tail -3 log.txt | cut -c1-200
           exit 0
   tool:
+    needs: app
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
         run: |
-          cd HabitApp
-          xcodebuild build -scheme HabitCore -destination 'platform=macOS'
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          python3 -m venv v
+          v/bin/pip install -q --index-url https://pypi.org/simple cibuildwheel && v/bin/pip freeze > pins.txt
+          echo "LK sum pinned packages=$(wc -l < pins.txt | tr -d ' ')"
+          for try in 1 2; do
+            for way in cache direct; do
+              opt=(); [ "$way" = direct ] && opt=(--index-url https://pypi.org/simple)
+              s=$SECONDS
+              v/bin/pip download -q --no-cache-dir --no-deps "${opt[@]}" -d "$way$try" -r pins.txt > /dev/null 2>&1
+              echo "LK sum pip pinned way=$way try=$try rc=$? secs=$((SECONDS - s))"
+            done
+          done
+          exit 0
