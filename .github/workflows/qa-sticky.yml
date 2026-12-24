@@ -5,48 +5,64 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 7
     steps:
-      - shell: bash
+      - uses: actions/checkout@v5
+      - &pictures
+        shell: bash
         run: |
           set +e +o pipefail
-          cd "$RUNNER_TEMP" && mkdir web || exit 1
+          cd HabitApp/Xcode && xcodegen generate --quiet
+          xcodebuild build -quiet -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
+          echo "PY sum build rc=$?"
           phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
-          s=$SECONDS; xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
-          echo "SV sum boot secs=$((SECONDS - s))"
-          try() {
-            label=$1; shift; s=$SECONDS
-            "$@" > out.txt 2>&1 &
-            pid=$!
-            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 40 ]; do sleep 0.5; done
-            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; rc=stopped; else wait "$pid"; rc=$?; fi
-            echo "SV sum $label rc=$rc secs=$((SECONDS - s)) $(head -2 out.txt | tr '\n' ' ' | cut -c1-160)"
-          }
-          echo '{"aps":{"alert":{"title":"QA","body":"hello"},"sound":"default"}}' > push.json
-          echo '<html><body><h1>QA page</h1></body></html>' > web/index.html
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 2 -subj "/CN=QA root" > /dev/null 2>&1
-          sips -s format png /System/Library/CoreServices/DefaultDesktop.heic --resampleWidth 800 --out photo.png > /dev/null 2>&1 || xcrun simctl io "$phone" screenshot photo.png > /dev/null 2>&1
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory web > server.txt 2>&1 &
-          server=$!
-          try "push message" xcrun simctl push "$phone" com.apple.mobilesafari push.json
-          try "status bar" xcrun simctl status_bar "$phone" override --time 9:41 --batteryLevel 100 --cellularBars 4
-          try "add photo" xcrun simctl addmedia "$phone" photo.png
-          try "trust certificate" xcrun simctl keychain "$phone" add-root-cert cert.pem
-          try "location" xcrun simctl location "$phone" set 37.5665,126.9780
-          try "allow photos" xcrun simctl privacy "$phone" grant photos com.apple.mobilesafari
-          try "clipboard" bash -c "echo hello | xcrun simctl pbcopy $phone && xcrun simctl pbpaste $phone"
-          try "open local page" xcrun simctl openurl "$phone" http://127.0.0.1:8123/index.html
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do grep -q 'GET /index.html' server.txt && break; sleep 1; done
-          echo "SV sum phone reached my local server=$(grep -c 'GET /index.html' server.txt) after_secs=$i"
-          try "new phone clone" xcrun simctl clone "$phone" "QA copy"
+          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
+          xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+          xcrun simctl install "$phone" "$(find "$RUNNER_TEMP/dd/Build/Products" -name 'HabitTracker.app' -maxdepth 2 | head -1)"
+          cd "$RUNNER_TEMP"
+          for open in 1 2 3; do
+            xcrun simctl terminate "$phone" dev.minjun.habittracker 2> /dev/null
+            xcrun simctl launch "$phone" dev.minjun.habittracker > /dev/null
+            for wait in 3 5 8; do
+              sleep "$wait"
+              xcrun simctl io "$phone" screenshot --type=bmp "open$open-$wait.bmp" > /dev/null 2>&1
+              echo "PY sum open=$open wait=$wait hash=$(shasum -a 256 "open$open-$wait.bmp" | cut -c1-16)"
+            done
+          done
+          cat > box.py <<'PY'
+          import glob
+          WIDTH, HEIGHT = 1206, 2622
+          LINE = WIDTH * 4
+          def lines(name):
+              data = open(name, "rb").read()
+              start = len(data) - LINE * HEIGHT
+              return [data[start + i * LINE:start + (i + 1) * LINE] for i in range(HEIGHT)]
+          base = lines("open3-8.bmp")
+          for name in sorted(glob.glob("open*.bmp")):
+              rows = [i for i, (a, b) in enumerate(zip(lines(name), base)) if a != b]
+              if rows:
+                  other = lines(name)
+                  cols = [x // 4 for i in rows for x in range(LINE) if other[i][x] != base[i][x]]
+                  print(f"PY sum {name} differs from the last picture: rows {rows[0]}-{rows[-1]} columns {min(cols)}-{max(cols)} pixels~{len(cols) // 3}")
+              else:
+                  print(f"PY sum {name} same as the last picture")
+          PY
+          python3 box.py
           xcrun simctl shutdown "$phone"
-          try "clone while off" xcrun simctl clone "$phone" "QA copy"
-          kill "$server"
           exit 0
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v5
+      - *pictures
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          xcrun simctl openurl booted https://example.com
+          for url in https://files.qa-shop-design.invalid/a https://example.com/no-such-page https://example.com/; do
+            echo "PY sum url=$url proxy: $(curl -sS -m 15 -o /dev/null -w 'connect=%{http_connect} page=%{http_code}' "$url" 2>&1 | tr '\n' ' ') direct: $(curl -sS -m 15 --noproxy '*' -o /dev/null -w 'page=%{http_code}' "$url" 2>&1 | tr '\n' ' ')"
+          done
+          git clone https://git.qa-shop-design.invalid/shop/app.git "$RUNNER_TEMP/shop"
