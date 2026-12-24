@@ -2,114 +2,77 @@ name: qa-build
 on: workflow_dispatch
 permissions:
   contents: read
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  EXPO_NO_TELEMETRY: "1"
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 7
     steps:
       - shell: bash
         run: |
           set +e
-          mkdir -p "$RUNNER_TEMP/note" && cd "$RUNNER_TEMP/note"
-          cat > package.json <<'EOF'
-          {
-            "name": "quiet-note",
-            "version": "1.0.0",
-            "description": "A tiny note app",
-            "author": "QA",
-            "main": "main.js",
-            "build": {
-              "appId": "dev.qa.note",
-              "productName": "Quiet Note",
-              "files": ["main.js", "index.html"],
-              "mac": {
-                "identity": null,
-                "target": [
-                  { "target": "dmg", "arch": ["arm64", "x64"] },
-                  { "target": "zip", "arch": ["arm64"] }
-                ]
-              }
-            }
-          }
-          EOF
-          cat > main.js <<'EOF'
-          const { app, BrowserWindow } = require("electron");
-
-          app.whenReady().then(async () => {
-            const page = new BrowserWindow({ show: false });
-            await page.loadFile("index.html");
-            const title = await page.webContents.executeJavaScript("document.title");
-            console.log(`EL sum opened title=${title} arch=${process.arch} electron=${process.versions.electron}`);
-            app.quit();
-          });
-          EOF
-          echo '<!doctype html><title>Quiet Note</title><p>hello</p>' > index.html
+          cd "$RUNNER_TEMP"
           step() {
             label=$1; seconds=$2; shift 2
             SECONDS=0
-            perl -e 'alarm shift; exec @ARGV' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "EL sum $label rc=$? secs=$SECONDS"
+            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
+            echo "PD sum $label rc=$? secs=$SECONDS"
           }
-          step install 100 npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0
-          tail -2 install.txt | cut -c1-200
-          step open 40 npx electron .
-          grep -h '^EL sum' open.txt || tail -3 open.txt | cut -c1-200
-          step package 150 npx electron-builder --mac --publish never
-          grep -iE 'error|⨯' package.txt | head -5 | cut -c1-300
-          for file in dist/*.dmg dist/*.zip; do echo "EL sum file $(basename "$file") $(($(stat -f %z "$file") / 1000000))MB"; done
-          SECONDS=0
-          perl -e 'alarm shift; exec @ARGV' 60 "dist/mac/Quiet Note.app/Contents/MacOS/Quiet Note" > intel.txt 2>&1
-          echo "EL sum intel-app rc=$? secs=$SECONDS"
-          grep -h '^EL sum' intel.txt || tail -3 intel.txt | cut -c1-200
+          size() { du -skL "$HOME/Library/Caches/CocoaPods" 2>/dev/null | cut -f1; }
+          echo "PD sum cache before=$(size)KB link=$(readlink "$HOME/Library/Caches/CocoaPods")"
+          step new 100 npx -y create-expo-app@5.0.0 cafe --template blank --yes
+          cd cafe
+          node -e 'const fs = require("fs"); const app = JSON.parse(fs.readFileSync("app.json")); app.expo.ios.bundleIdentifier = "dev.qa.cafe"; fs.writeFileSync("app.json", JSON.stringify(app, null, 2))'
+          step prebuild 60 npx expo prebuild --platform ios --no-install
+          cd ios
+          step first 150 pod install --verbose
+          echo "PD sum cache after=$(size)KB pods=$(du -sm Pods | cut -f1)MB"
+          grep -iE 'download|curl|http.*tar' first.txt | cut -c1-160 | sort | uniq -c | sort -rn | head -12
+          mv Pods Pods-first
+          step new-pods 150 pod install
+          step nothing-changed 100 pod install
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
+      - shell: bash
+        run: echo "NE sum preinstalled=$(command -v dotnet || echo no)"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
       - shell: bash
         run: |
           set +e
           cd "$RUNNER_TEMP"
-          echo "RO sum this=$(uname -m) rosetta=$(/usr/bin/pgrep -q oahd && echo running || echo no) intel=$(arch -x86_64 uname -m 2>&1 | tail -1)"
-          printf '%s\n' '#include <stdio.h>' 'int main(void) {' '#if defined(__x86_64__)' '  puts("RO sum hello from intel");' '#else' '  puts("RO sum hello from arm");' '#endif' '  return 0;' '}' > hello.c
-          clang -arch arm64 -arch x86_64 hello.c -o hello
-          echo "RO sum build rc=$? $(lipo -archs hello)"
-          arch -arm64 ./hello
-          arch -x86_64 ./hello
-          echo "RO sum intel run rc=$?"
-          mkdir -p kit/Sources/Kit kit/Tests/KitTests && cd kit
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit"), .testTarget(name: "KitTests", dependencies: ["Kit"])])' > Package.swift
-          printf '%s\n' 'public let ready = true' > Sources/Kit/Kit.swift
-          cat > Tests/KitTests/KitTests.swift <<'EOF'
-          import XCTest
-          @testable import Kit
-
-          final class KitTests: XCTestCase {
-              func testReady() {
-                  XCTAssertTrue(ready)
-                  #if arch(x86_64)
-                  print("RO sum test on intel")
-                  #else
-                  print("RO sum test on arm")
-                  #endif
-              }
-          }
-          EOF
-          for chip in arm64 x86_64; do
+          step() {
+            label=$1; seconds=$2; shift 2
             SECONDS=0
-            perl -e 'alarm shift; exec @ARGV' 80 xcodebuild test -scheme Kit -destination "platform=macOS,arch=$chip" > "$chip.txt" 2>&1
-            echo "RO sum xcodebuild $chip rc=$? secs=$SECONDS $(grep -h '^RO sum test' "$chip.txt" | sort -u)"
-            grep -h 'error:' "$chip.txt" | sort -u | head -3 | cut -c1-250
-          done
+            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
+            echo "NE sum $label rc=$? secs=$SECONDS"
+          }
+          echo "NE sum dotnet=$(dotnet --version) xcode=$(xcodebuild -version | tr '\n' ' ')"
+          step new-console 60 dotnet new console -o hello
+          step run-console 90 dotnet run --project hello
+          step workload 200 dotnet workload install ios
+          tail -2 workload.txt | cut -c1-200
+          step new-ios 60 dotnet new ios -o cafe
+          step build-ios 150 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64
+          grep -E 'error|Warn|Elapsed' build-ios.txt | sort -u | head -6 | cut -c1-350
           true
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
       - shell: bash
         run: |
-          cd "$RUNNER_TEMP"
-          printf '%s\n' 'int main(void) { return 0; }' > main.c
-          clang -arch arm64 main.c -o desk-first
-          clang -arch arm64 main.c -o desk-second
-          lipo -create desk-first desk-second -output desk
+          mkdir -p "$RUNNER_TEMP/shop" && cd "$RUNNER_TEMP/shop"
+          dotnet new console
+          printf '%s\n' 'int total = "eight";' 'Console.WriteLine(total);' > Program.cs
+          dotnet build
