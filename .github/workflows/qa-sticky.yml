@@ -2,145 +2,60 @@ name: qa-sticky
 on: workflow_dispatch
 permissions:
   contents: read
+env:
+  EXPO_NO_TELEMETRY: "1"
 jobs:
   app:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 9
+    steps:
+      - shell: bash
+        run: |
+          set +e
+          cd "$RUNNER_TEMP"
+          step() {
+            label=$1; seconds=$2; shift 2
+            SECONDS=0
+            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
+            echo "EX sum $label rc=$? secs=$SECONDS"
+          }
+          step new 100 npx -y create-expo-app@5.0.0 cafe --template blank --yes
+          cd cafe
+          node -e 'const fs = require("fs"); const app = JSON.parse(fs.readFileSync("app.json")); app.expo.ios.bundleIdentifier = "dev.qa.cafe"; fs.writeFileSync("app.json", JSON.stringify(app, null, 2))'
+          step prebuild 60 npx expo prebuild --platform ios --no-install
+          cd ios
+          step pods 150 pod install
+          tail -2 pods.txt | cut -c1-200
+          phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
+          for try in build again; do
+            step "$try" 240 xcodebuild build -workspace cafe.xcworkspace -scheme cafe -configuration Release -destination "id=$phone" -derivedDataPath dd
+            grep -hE 'error:' "$try.txt" | sort -u | head -4 | cut -c1-250
+          done
+          step boot 90 xcrun simctl bootstatus "$phone" -b
+          app=dd/Build/Products/Release-iphonesimulator/cafe.app
+          step put-on-phone 40 xcrun simctl install "$phone" "$app"
+          step open 40 xcrun simctl launch "$phone" dev.qa.cafe
+          sleep 8
+          echo "EX sum alive=$(xcrun simctl spawn "$phone" launchctl list | grep -c dev.qa.cafe) app=$(du -sm "$app" | cut -f1)MB pods=$(du -sm Pods | cut -f1)MB modules=$(du -sm ../node_modules | cut -f1)MB"
+          true
+  probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 5
     steps:
       - shell: bash
         run: |
           set +e
-          mkdir -p "$RUNNER_TEMP/desk/App" "$RUNNER_TEMP/desk/UITests" && cd "$RUNNER_TEMP/desk"
-          cat > project.yml <<'EOF'
-          name: Desk
-          options:
-            deploymentTarget:
-              macOS: "14.0"
-          settings:
-            base:
-              GENERATE_INFOPLIST_FILE: YES
-              CODE_SIGN_IDENTITY: "-"
-              SWIFT_VERSION: "5.9"
-          targets:
-            Desk:
-              type: application
-              platform: macOS
-              sources: [App]
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.desk
-            DeskUITests:
-              type: bundle.ui-testing
-              platform: macOS
-              sources: [UITests]
-              dependencies:
-                - target: Desk
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.desk.uitests
-          schemes:
-            Desk:
-              build:
-                targets:
-                  Desk: all
-              test:
-                targets: [DeskUITests]
-          EOF
-          cat > App/DeskApp.swift <<'EOF'
-          import SwiftUI
-
-          @main
-          struct DeskApp: App {
-              var body: some Scene {
-                  WindowGroup { CounterView() }
-              }
-          }
-
-          struct CounterView: View {
-              @State private var count = 0
-              @State private var name = ""
-
-              var body: some View {
-                  VStack(spacing: 12) {
-                      Text("Count \(count)").accessibilityIdentifier("count")
-                      Button("Add") { count += 1 }.accessibilityIdentifier("add")
-                      TextField("Name", text: $name).accessibilityIdentifier("name")
-                  }
-                  .padding()
-                  .frame(width: 320, height: 200)
-              }
-          }
-          EOF
-          cat > UITests/DeskUITests.swift <<'EOF'
-          import XCTest
-
-          final class DeskUITests: XCTestCase {
-              func testClickTypeAndMenu() {
-                  let app = XCUIApplication()
-                  app.launch()
-                  let add = app.buttons["add"]
-                  XCTAssertTrue(add.waitForExistence(timeout: 20), "the Add button did not show up")
-                  add.click()
-                  add.click()
-                  let count = app.staticTexts["count"]
-                  print("MU sum count value=\(count.value ?? "none") label=\(count.label)")
-                  let name = app.textFields["name"]
-                  name.click()
-                  name.typeText("latte")
-                  print("MU sum name value=\(name.value ?? "none")")
-                  print("MU sum menus \(app.menuBars.menuBarItems.count)")
-                  print("MU sum screen \(XCUIScreen.main.screenshot().image.size)")
-              }
-          }
-          EOF
-          xcodegen generate --quiet
-          echo "MU sum before: $(automationmodetool 2>&1 | tr -s '\n ' ' ' | cut -c1-200)"
-          perl -e 'alarm shift; exec @ARGV' 20 sudo -n automationmodetool enable-automationmode-without-authentication < /dev/null > "$RUNNER_TEMP/mode.txt" 2>&1
-          echo "MU sum allow rc=$? $(tail -1 "$RUNNER_TEMP/mode.txt" | cut -c1-200)"
-          echo "MU sum after: $(automationmodetool 2>&1 | tr -s '\n ' ' ' | cut -c1-200)"
-          for round in 1 2; do
-            SECONDS=0
-            perl -e 'alarm shift; exec @ARGV' 100 xcodebuild test -scheme Desk -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/ui$round.txt" 2>&1
-            code=$?
-            echo "MU sum round $round rc=$code secs=$SECONDS"
-            grep -hE '^MU sum|error:|Executed [0-9]+ test|automation mode' "$RUNNER_TEMP/ui$round.txt" | sort -u | cut -c1-300 | head -14
-            if [ "$code" != 0 ] && [ "$round" = 1 ]; then break; fi
-          done
-          true
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 4
-    steps:
-      - shell: bash
-        run: |
-          set +e
           cd "$RUNNER_TEMP"
-          mkdir -p box/Desk.app/Contents/MacOS && echo hello > box/Desk.app/Contents/MacOS/Desk
-          python3 -m venv env && env/bin/pip install -q dmgbuild > pip.txt 2>&1
-          echo "DB sum install rc=$? $(env/bin/pip list 2>/dev/null | grep -i dmgbuild | tr -s ' ')"
-          cat > settings.py <<'EOF'
-          files = ["box/Desk.app"]
-          symlinks = {"Applications": "/Applications"}
-          icon_locations = {"Desk.app": (130, 150), "Applications": (370, 150)}
-          window_rect = ((200, 120), (500, 300))
-          default_view = "icon-view"
-          EOF
-          SECONDS=0
-          env/bin/dmgbuild -s settings.py Desk Desk.dmg > make.txt 2>&1
-          echo "DB sum make rc=$? secs=$SECONDS size=$(stat -f %z Desk.dmg) $(tail -1 make.txt | cut -c1-200)"
-          hdiutil attach Desk.dmg -noautoopen -mountpoint "$RUNNER_TEMP/look" > /dev/null 2>&1
-          echo "DB sum attach rc=$? files=$(ls look | tr '\n' ' ')"
-          cat > places.py <<'EOF'
-          from ds_store import DSStore
-
-          with DSStore.open("look/.DS_Store", "r") as store:
-              for name in ["Desk.app", "Applications"]:
-                  print("DB sum place", name, store[name]["Iloc"])
-          EOF
-          env/bin/python places.py
-          hdiutil detach look > /dev/null 2>&1
-          hdiutil verify Desk.dmg > /dev/null 2>&1
-          echo "DB sum verify rc=$?"
+          times=""
+          for try in {1..12}; do
+            mkdir "try$try"
+            SECONDS=0
+            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' 45 npm install --no-audit --no-fund --prefix "try$try" --cache "cache$try" @tauri-apps/cli@2.13.1 > "try$try.txt" 2>&1
+            code=$?
+            times="$times $SECONDS"
+            if [ "$code" != 0 ] || [ "$SECONDS" -gt 5 ]; then echo "NT sum slow try=$try rc=$code secs=$SECONDS $(tail -1 "try$try.txt" | cut -c1-200)"; fi
+          done
+          echo "NT sum registry=$(npm config get registry) secs:$times"
           true
   tool:
     runs-on: xenobox-macos-latest
@@ -148,62 +63,8 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/desk/App" "$RUNNER_TEMP/desk/UITests" && cd "$RUNNER_TEMP/desk"
-          cat > project.yml <<'EOF'
-          name: Desk
-          options:
-            deploymentTarget:
-              macOS: "14.0"
-          settings:
-            base:
-              GENERATE_INFOPLIST_FILE: YES
-              CODE_SIGN_IDENTITY: "-"
-              SWIFT_VERSION: "5.9"
-          targets:
-            Desk:
-              type: application
-              platform: macOS
-              sources: [App]
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.desk
-            DeskUITests:
-              type: bundle.ui-testing
-              platform: macOS
-              sources: [UITests]
-              dependencies:
-                - target: Desk
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.desk.uitests
-          schemes:
-            Desk:
-              build:
-                targets:
-                  Desk: all
-              test:
-                targets: [DeskUITests]
-          EOF
-          cat > App/DeskApp.swift <<'EOF'
-          import SwiftUI
-
-          @main
-          struct DeskApp: App {
-              var body: some Scene {
-                  WindowGroup { Text("Desk").padding() }
-              }
-          }
-          EOF
-          cat > UITests/DeskUITests.swift <<'EOF'
-          import XCTest
-
-          final class DeskUITests: XCTestCase {
-              func testOpens() {
-                  let app = XCUIApplication()
-                  app.launch()
-                  XCTAssertTrue(app.staticTexts["Desk"].waitForExistence(timeout: 20))
-              }
-          }
-          EOF
-          xcodegen generate --quiet
-          xcodebuild test -scheme Desk -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd"
+          cd "$RUNNER_TEMP"
+          npx -y create-expo-app@5.0.0 cafe --template blank --yes
+          cd cafe
+          printf '%s\n' "import { price } from './cart';" "import { Text } from 'react-native';" 'export default function App() { return <Text>{price}</Text>; }' > App.js
+          npx expo export --platform ios
