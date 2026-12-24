@@ -5,47 +5,57 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
+    env:
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_OPT_OUT_USAGE: "1"
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          set +e +o pipefail
-          clear=(); while IFS='=' read -r name _; do case "$name" in BUNDLE_*) clear+=(-u "$name"); echo "LK sum setting name=$name";; esac; done < <(env)
-          make_dir() { mkdir -p "$1" && cd "$1" && printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile; }
-          make_dir "$RUNNER_TEMP/direct"
-          s=$SECONDS
-          env "${clear[@]}" BUNDLE_USER_HOME="$PWD/home" BUNDLE_APP_CONFIG="$PWD/config" bundle lock > lock.txt 2>&1
-          echo "LK sum lock direct rc=$? secs=$((SECONDS - s))"
-          s=$SECONDS
-          env "${clear[@]}" BUNDLE_USER_HOME="$PWD/home2" BUNDLE_APP_CONFIG="$PWD/config" BUNDLE_FROZEN=true BUNDLE_PATH="$PWD/gems" bundle install > log.txt 2>&1
-          echo "LK sum install with lock direct rc=$? secs=$((SECONDS - s)) $(grep -E '^Bundle complete|gems now installed' log.txt | tr '\n' ' ')"
-          make_dir "$RUNNER_TEMP/cached"
-          cp "$RUNNER_TEMP/direct/Gemfile.lock" .
-          s=$SECONDS
-          BUNDLE_USER_CACHE="$PWD/cache" BUNDLE_FROZEN=true BUNDLE_PATH="$PWD/gems" bundle install > log.txt 2>&1 &
-          pid=$!
-          while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 180 ]; do sleep 1; done
-          if kill -0 "$pid" 2> /dev/null; then kill "$pid"; echo "LK sum install with lock cache stopped by me after $((SECONDS - s))s"; else wait "$pid"; echo "LK sum install with lock cache rc=$? secs=$((SECONDS - s))"; fi
-          tail -3 log.txt | cut -c1-200
-          exit 0
-  tool:
-    needs: app
+          mkdir -p fastlane
+          printf '%s\n' 'lane :check do' '  run_tests(package_path: "HabitApp", scheme: "HabitCore", device: "iPhone 17", output_directory: File.expand_path("../report#{ENV["TRY"]}"), output_types: "junit", result_bundle: true)' 'end' > fastlane/Fastfile
+          for try in 1 2 3; do
+            s=$SECONDS
+            TRY=$try fastlane check > "$RUNNER_TEMP/log$try.txt" 2>&1 || { tail -30 "$RUNNER_TEMP/log$try.txt"; exit 1; }
+            echo "PG sum fastlane tests try=$try secs=$((SECONDS - s)) $(grep -oE 'Executed 1[0-9]+ tests, with [0-9]+ failures' "$RUNNER_TEMP/log$try.txt" | tail -1) booted=$(xcrun simctl list devices | grep -c Booted)"
+          done
+  probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 7
     steps:
       - shell: bash
         run: |
           set +e +o pipefail
           cd "$RUNNER_TEMP" || exit 1
-          python3 -m venv v
-          v/bin/pip install -q --index-url https://pypi.org/simple cibuildwheel && v/bin/pip freeze > pins.txt
-          echo "LK sum pinned packages=$(wc -l < pins.txt | tr -d ' ')"
-          for try in 1 2; do
-            for way in cache direct; do
-              opt=(); [ "$way" = direct ] && opt=(--index-url https://pypi.org/simple)
-              s=$SECONDS
-              v/bin/pip download -q --no-cache-dir --no-deps "${opt[@]}" -d "$way$try" -r pins.txt > /dev/null 2>&1
-              echo "LK sum pip pinned way=$way try=$try rc=$? secs=$((SECONDS - s))"
-            done
-          done
+          printf '%s\n' '#include <stdlib.h>' '#include <string.h>' '#include <unistd.h>' 'void loadPhoto(void) { char *photo = malloc(4096); memset(photo, 1, 4096); }' 'int main(void) { for (int i = 0; i < 80; i++) { loadPhoto(); usleep(100000); } return 0; }' > photos.c
+          clang -g -O0 photos.c -o photos
+          record() {
+            label=$1; template=$2; s=$SECONDS
+            xcrun xctrace record --template "$template" --time-limit 5s --output "$label.trace" --launch -- "$PWD/photos" > "$label.txt" 2>&1 &
+            pid=$!
+            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 45 ]; do sleep 1; done
+            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; rc=stopped; else wait "$pid"; rc=$?; fi
+            echo "PG sum trace=$label rc=$rc secs=$((SECONDS - s)) $(grep -iE 'error|authorize' "$label.txt" | head -2 | tr '\n' ' ' | cut -c1-200)"
+          }
+          DevToolsSecurity -status
+          echo "PG sum developer group=$(id -Gn | tr ' ' '\n' | grep -c '^_developer$')"
+          record before Allocations
+          sudo DevToolsSecurity -enable
+          DevToolsSecurity -status
+          record enabled Allocations
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' > debug.plist
+          codesign -f -s - --entitlements debug.plist photos
+          record signed Allocations
+          record leaks Leaks
           exit 0
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/k/Sources/Shop" && cd "$RUNNER_TEMP/k"
+          echo 'print("shop")' > Sources/Shop/main.swift
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Shop", dependencies: [.package(url: "https://github.com/xenoci-qa-test/our-private-payments", from: "1.0.0")], targets: [.executableTarget(name: "Shop")])' > Package.swift
+          swift build
