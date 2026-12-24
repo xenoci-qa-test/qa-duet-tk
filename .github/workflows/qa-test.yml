@@ -5,7 +5,7 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v5
       - shell: bash
@@ -13,46 +13,56 @@ jobs:
         run: |
           set +e
           mkdir -p UITests
-          cat > UITests/AuditTests.swift <<'SWIFT'
+          cat > UITests/MidnightTests.swift <<'SWIFT'
           import XCTest
 
-          final class AuditTests: XCTestCase {
-              func audit(_ app: XCUIApplication, _ screen: String) throws {
-                  var count = 0
-                  try app.performAccessibilityAudit { issue in
-                      count += 1
-                      let label = issue.element.map { "\($0.elementType.rawValue):\($0.label)" } ?? "-"
-                      print("AX item screen=\(screen) what=\(issue.compactDescription) where=\(label)")
-                      return true
-                  }
-                  print("AX sum screen=\(screen) issues=\(count)")
-              }
-
-              func testScreens() throws {
+          final class MidnightTests: XCTestCase {
+              func testMidnight() {
                   continueAfterFailure = false
+                  var utc = Calendar(identifier: .gregorian)
+                  utc.timeZone = TimeZone(secondsFromGMT: 0)!
+                  let parts = utc.dateComponents([.hour, .minute, .second], from: Date())
+                  let late = parts.second! > 10 ? 1 : 0
+                  var offset = (1439 - late - parts.hour! * 60 - parts.minute! + 1440) % 1440
+                  if offset > 720 { offset -= 1440 }
+                  let zone = String(format: "GMT%@%02d%02d", offset < 0 ? "-" : "+", abs(offset) / 60, abs(offset) % 60)
+                  let midnight = Date().addingTimeInterval(Double(60 + late * 60 - parts.second!))
+
                   let app = XCUIApplication()
+                  app.launchEnvironment["TZ"] = zone
+                  func show(_ step: String) {
+                      let left = Int(midnight.timeIntervalSinceNow)
+                      print("MN sum \(step) midnight_in=\(left)s checkmark=\(app.images["checkmark"].exists)")
+                  }
                   app.launch()
                   let field = app.textFields["새 습관"]
-                  XCTAssertTrue(field.waitForExistence(timeout: 60))
+                  XCTAssertTrue(field.waitForExistence(timeout: 40))
                   field.tap()
                   field.typeText("water")
                   app.buttons["추가"].tap()
                   let row = app.staticTexts["water"]
-                  XCTAssertTrue(row.waitForExistence(timeout: 30))
-                  try audit(app, "list")
+                  XCTAssertTrue(row.waitForExistence(timeout: 20))
                   row.tap()
-                  XCTAssertTrue(app.buttons["분홍"].waitForExistence(timeout: 30))
-                  try audit(app, "detail")
-                  app.buttons["월간 보기"].tap()
+                  let check = app.buttons["오늘 체크"]
+                  XCTAssertTrue(check.waitForExistence(timeout: 20))
+                  check.tap()
+                  app.navigationBars.buttons.firstMatch.tap()
+                  XCTAssertTrue(field.waitForExistence(timeout: 20))
+                  show("checked zone=\(zone)")
+                  let wait = midnight.timeIntervalSinceNow + 8
+                  if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+                  show("left_open")
+                  XCUIDevice.shared.press(.home)
                   sleep(3)
-                  try audit(app, "month")
+                  app.activate()
+                  XCTAssertTrue(field.waitForExistence(timeout: 20))
+                  sleep(2)
+                  show("came_back")
                   app.terminate()
                   app.launch()
-                  let settings = app.buttons["설정"]
-                  XCTAssertTrue(settings.waitForExistence(timeout: 60))
-                  settings.tap()
-                  sleep(3)
-                  try audit(app, "settings")
+                  XCTAssertTrue(row.waitForExistence(timeout: 20))
+                  sleep(1)
+                  show("restarted")
               }
           }
           SWIFT
@@ -84,48 +94,60 @@ jobs:
           phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
           xcrun simctl boot "$phone"
           xcrun simctl bootstatus "$phone" > /dev/null
-          xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/audit.txt" 2>&1
-          echo "AX sum rc=$?"
-          grep -E '^AX (sum|item)' "$RUNNER_TEMP/audit.txt" | head -60
-          grep -E 'error:' "$RUNNER_TEMP/audit.txt" | sort -u | head -8
+          check() {
+            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
+            echo "MN sum code=$1 rc=$?"
+            grep '^MN sum' "$RUNNER_TEMP/$1.txt"
+            grep 'error:' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
+            xcrun simctl uninstall "$phone" dev.minjun.habittracker
+          }
+          check now
+          python3 - <<'PY'
+          path = "../Sources/HabitCore/HabitListView.swift"
+          text = open(path).read()
+          assert text.count(".now") >= 4
+          head, rest = text.split("    public var body: some View {", 1)
+          body, tail = rest.split("    private func toggle(", 1)
+          body = body.replace("on: .now", "on: today").replace("today: .now", "today: today")
+          body = body.replace("            .onAppear {\n", """            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+                          today = .now
+                      }
+                      .onChange(of: phase) { _, new in
+                          if new == .active { today = .now }
+                      }
+                      .onAppear {
+                          today = .now
+          """, 1)
+          head = head.replace('    @State private var newName = ""\n', '    @State private var newName = ""\n    @State private var today = Date.now\n    @Environment(\\.scenePhase) private var phase\n')
+          open(path, "w").write(head + "    public var body: some View {" + body + "    private func toggle(" + tail)
+          PY
+          check fixed
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/three/Sources/Three" && cd "$RUNNER_TEMP/three"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Three", targets: [.target(name: "Three")])' > Package.swift
-          printf '%s\n' 'public func price() -> Int {' '    "free"' '}' '' 'public func name() -> String {' '    titel' '}' > Sources/Three/Shop.swift
-          printf '%s\n' 'public func total() -> Int {' '    price(tax: 10)' '}' > Sources/Three/Cart.swift
-          swift build
-  tool:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 4
-    steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
         run: |
-          set +e
-          cat > Tests/HabitCoreTests/OtherCalendarTests.swift <<'SWIFT'
-          import XCTest
-          @testable import HabitCore
-
-          final class OtherCalendarTests: XCTestCase {
-              func testExportedDay() {
-                  let noon = Date(timeIntervalSince1970: 1_798_084_800)
-                  for (name, kind) in [("gregorian", Calendar.Identifier.gregorian), ("buddhist", .buddhist), ("japanese", .japanese), ("persian", .persian)] {
-                      var calendar = Calendar(identifier: kind)
-                      calendar.timeZone = TimeZone(identifier: "UTC")!
-                      let csv = HabitExport.csv([.init(name: "water", checkIns: [noon])], calendar: calendar)
-                      print("CX sum calendar=\(name) line=\(csv.split(separator: "\n").last ?? "") title=\(MonthGrid.title(noon, calendar: calendar))")
-                  }
-              }
-          }
-          SWIFT
-          swift test --filter OtherCalendarTests > "$RUNNER_TEMP/csv.txt" 2>&1
-          echo "CX sum rc=$?"
-          grep 'CX sum' "$RUNNER_TEMP/csv.txt" || tail -15 "$RUNNER_TEMP/csv.txt"
-          true
+          xcodegen generate --quiet
+          python3 - <<'PY'
+          path = "HabitTracker.xcodeproj/project.pbxproj"
+          lines = open(path).read().split("\n")
+          lines[8:8] = ["<" * 7 + " HEAD", "=" * 7, ">" * 7 + " feature/widget"]
+          open(path, "w").write("\n".join(lines))
+          PY
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator'
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: |
+          git init -q -b main "$RUNNER_TEMP/merge" && cd "$RUNNER_TEMP/merge"
+          git config user.name qa && git config user.email qa@example.com
+          echo 'let price = 4' > Price.swift && git add . && git commit -qm base
+          git switch -qc release && echo 'let price = 5' > Price.swift && git commit -qam release
+          git switch -q main && echo 'let price = 6' > Price.swift && git commit -qam main
+          git merge release
