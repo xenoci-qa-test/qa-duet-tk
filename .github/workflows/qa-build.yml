@@ -10,43 +10,37 @@ jobs:
       - shell: bash
         run: |
           set +e +o pipefail
-          check() {
-            mirror=$(curl -sIL -m 20 -o /dev/null -w '%{http_code}' "http://artifacts.ci.xeno/https/repo.maven.apache.org/maven2/$1")
-            original=$(curl -sIL -m 20 -w '%{http_code}' "https://repo.maven.apache.org/maven2/$1" | tr -d '\r' | awk 'tolower($1) == "content-length:" {size = $2} END {printf "%s %.1fMB", $1, size / 1000000}')
-            echo "MR sum ${1##*/} mirror=$mirror original=$original"
-          }
-          kotlin=org/jetbrains/kotlin
-          for file in \
-            $kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.module \
-            $kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar.sha1 \
-            $kotlin/kotlin-stdlib/maven-metadata.xml \
-            $kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.jar \
-            $kotlin/kotlin-native-prebuilt/2.5.0/kotlin-native-prebuilt-2.5.0-windows-x86_64.zip \
-            $kotlin/kotlin-native-prebuilt/2.5.0/kotlin-native-prebuilt-2.5.0-linux-x86_64.tar.gz \
-            org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.tar.gz \
-            org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip \
-            org/jetbrains/kotlinx/kotlinx-coroutines-core-iossimulatorarm64/1.10.2/kotlinx-coroutines-core-iossimulatorarm64-1.10.2.klib \
-            com/airbnb/android/lottie/6.6.0/lottie-6.6.0.aar \
-            com/google/protobuf/protoc/3.25.5/protoc-3.25.5-osx-aarch_64.exe \
-            io/github/ios-driver/does-not-exist/1.0/does-not-exist-1.0.pom; do check "$file"; done
+          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App {' '  #if DEBUG' '  let mode = "mode-is-debug"' '  #else' '  let mode = "mode-is-release"' '  #endif' '  var body: some Scene { WindowGroup { Text(mode) } }' '}' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          xcodegen generate --quiet
+          for name in Debug Release Staging debug; do
+            s=$SECONDS
+            xcodebuild build -project Shop.xcodeproj -scheme Shop -configuration "$name" -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath "dd-$name" > log.txt 2>&1
+            code=$?
+            text=$(find "dd-$name/Build/Products" -type f \( -name Shop -o -name '*.dylib' \) -exec strings - {} + 2> /dev/null | grep -oE 'mode-is-[a-z]+' | sort -u | tr '\n' ' ')
+            echo "CF sum asked=$name rc=$code secs=$((SECONDS - s)) folder=$(ls "dd-$name/Build/Products" 2> /dev/null | grep iphonesimulator | tr '\n' ' ') built=$text mentions=$(grep -ciE "configuration.*$name|$name.*configuration" log.txt)"
+            grep -iE '(warning|note|error):.*config' log.txt | head -2 | cut -c 1-250
+          done
           exit 0
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - &package
-        shell: bash
+      - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          echo 'print("shop")' > Sources/Shop/main.swift
-          if [ "$GITHUB_JOB" = probe ]; then
-            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let wrong = String(repeating: "a", count: 64)' 'let package = Package(name: "Shop", targets: [' '  .executableTarget(name: "Shop", dependencies: ["SwiftLintBinary"]),' '  .binaryTarget(name: "SwiftLintBinary", url: "https://github.com/realm/SwiftLint/releases/download/0.65.1/SwiftLintBinary.artifactbundle.zip", checksum: wrong)' '])' > Package.swift
-          else
-            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Shop",' '  dependencies: [.package(url: "https://github.com/xenoci-qa-test/shop-private-kit", from: "1.0.0")],' '  targets: [.executableTarget(name: "Shop", dependencies: [.product(name: "ShopPrivateKit", package: "shop-private-kit")])])' > Package.swift
-          fi
-          swift build
+          mkdir -p "$RUNNER_TEMP/flows"
+          printf '%s\n' 'appId: dev.qa.shop' '---' '- launchApp' > "$RUNNER_TEMP/flows/open.yaml"
+          maestro test "$RUNNER_TEMP/flows/open.yaml"
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - *package
+      - shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=QA throwaway" -keyout qa.key -out qa.crt 2> /dev/null
+          openssl pkcs12 -export -inkey qa.key -in qa.crt -name qa -passout pass:right -out qa.p12
+          security create-keychain -p qa qa.keychain-db
+          security unlock-keychain -p qa qa.keychain-db
+          security import qa.p12 -k qa.keychain-db -P wrong -T /usr/bin/codesign
