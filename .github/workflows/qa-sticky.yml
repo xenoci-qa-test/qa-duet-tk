@@ -5,140 +5,65 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 9
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
+        working-directory: HabitApp
         run: |
           set +e
-          mkdir -p UITests
-          cat > UITests/MidnightTests.swift <<'SWIFT'
+          cat > Tests/HabitCoreTests/SpeedTests.swift <<'SWIFT'
           import XCTest
+          @testable import HabitCore
 
-          final class MidnightTests: XCTestCase {
-              func testMidnight() {
-                  continueAfterFailure = false
-                  var utc = Calendar(identifier: .gregorian)
-                  utc.timeZone = TimeZone(secondsFromGMT: 0)!
-                  let parts = utc.dateComponents([.hour, .minute, .second], from: Date())
-                  let late = parts.second! > 10 ? 1 : 0
-                  var offset = (1439 - late - parts.hour! * 60 - parts.minute! + 1440) % 1440
-                  if offset > 720 { offset -= 1440 }
-                  let zone = String(format: "GMT%@%02d%02d", offset < 0 ? "-" : "+", abs(offset) / 60, abs(offset) % 60)
-                  let midnight = Date().addingTimeInterval(Double(60 + late * 60 - parts.second!))
-
-                  let app = XCUIApplication()
-                  app.launchEnvironment["TZ"] = zone
-                  func show(_ step: String) {
-                      let left = Int(midnight.timeIntervalSinceNow)
-                      print("MN sum \(step) midnight_in=\(left)s checkmark=\(app.images["checkmark"].exists)")
+          final class SpeedTests: XCTestCase {
+              func testStreakSpeed() {
+                  let calendar = Calendar(identifier: .gregorian)
+                  let today = Date(timeIntervalSince1970: 1_798_084_800)
+                  let checkIns = (0..<3650).map { today.addingTimeInterval(Double(-$0) * 86_400) }
+                  let options = XCTMeasureOptions()
+                  options.iterationCount = 10
+                  measure(metrics: [XCTClockMetric(), XCTCPUMetric()], options: options) {
+                      for _ in 0..<5 {
+                          _ = Streak.current(checkIns: checkIns, today: today, calendar: calendar)
+                      }
                   }
-                  app.launch()
-                  let field = app.textFields["새 습관"]
-                  XCTAssertTrue(field.waitForExistence(timeout: 40))
-                  field.tap()
-                  field.typeText("water")
-                  app.buttons["추가"].tap()
-                  let row = app.staticTexts["water"]
-                  XCTAssertTrue(row.waitForExistence(timeout: 20))
-                  row.tap()
-                  let check = app.buttons["오늘 체크"]
-                  XCTAssertTrue(check.waitForExistence(timeout: 20))
-                  check.tap()
-                  app.navigationBars.buttons.firstMatch.tap()
-                  XCTAssertTrue(field.waitForExistence(timeout: 20))
-                  show("checked zone=\(zone)")
-                  let wait = midnight.timeIntervalSinceNow + 8
-                  if wait > 0 { Thread.sleep(forTimeInterval: wait) }
-                  show("left_open")
-                  XCUIDevice.shared.press(.home)
-                  sleep(3)
-                  app.activate()
-                  XCTAssertTrue(field.waitForExistence(timeout: 20))
-                  sleep(2)
-                  show("came_back")
-                  app.terminate()
-                  app.launch()
-                  XCTAssertTrue(row.waitForExistence(timeout: 20))
-                  sleep(1)
-                  show("restarted")
               }
           }
           SWIFT
-          python3 - <<'PY'
-          text = open("project.yml").read().rstrip("\n")
-          open("project.yml", "w").write(text + """
-            HabitUITests:
-              type: bundle.ui-testing
-              platform: iOS
-              sources: [UITests]
-              dependencies:
-                - target: HabitTracker
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
-                  GENERATE_INFOPLIST_FILE: YES
-                  SWIFT_VERSION: "5.9"
-          schemes:
-            HabitUI:
-              build:
-                targets:
-                  HabitTracker: all
-                  HabitUITests: [test]
-              test:
-                targets: [HabitUITests]
-          """)
-          PY
-          xcodegen generate --quiet
-          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
-          xcrun simctl boot "$phone"
-          xcrun simctl bootstatus "$phone" > /dev/null
-          check() {
-            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
-            echo "MN sum code=$1 rc=$?"
-            grep '^MN sum' "$RUNNER_TEMP/$1.txt"
-            grep 'error:' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
-            xcrun simctl uninstall "$phone" dev.minjun.habittracker
-          }
-          python3 - <<'PY'
-          path = "../Sources/HabitCore/HabitListView.swift"
-          text = open(path).read()
-          assert text.count(".now") >= 4
-          head, rest = text.split("    public var body: some View {", 1)
-          body, tail = rest.split("    private func toggle(", 1)
-          body = body.replace("on: .now", "on: today").replace("today: .now", "today: today")
-          body = body.replace("            .onAppear {\n", """            .task(id: today) {
-                          let calendar = Calendar.current
-                          guard let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: today)) else { return }
-                          try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow) + 1))
-                          if !Task.isCancelled { today = .now }
-                      }
-                      .onChange(of: phase) { _, new in
-                          if new == .active { today = .now }
-                      }
-                      .onAppear {
-                          today = .now
-          """, 1)
-          head = head.replace('    @State private var newName = ""\n', '    @State private var newName = ""\n    @State private var today = Date.now\n    @Environment(\\.scenePhase) private var phase\n')
-          open(path, "w").write(head + "    public var body: some View {" + body + "    private func toggle(" + tail)
-          PY
-          check fixed
+          swift build --build-tests > "$RUNNER_TEMP/build.txt" 2>&1
+          echo "SP sum build rc=$?"
+          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
+          for round in 1 2 3 4 5; do
+            swift test --skip-build --filter SpeedTests > "$RUNNER_TEMP/$round.txt" 2>&1
+            echo "SP sum round=$round rc=$?"
+            grep -o "measured \[[^]]*\] average: [0-9.]*, relative standard deviation: [0-9.]*%" "$RUNNER_TEMP/$round.txt" | sed 's/^/SP sum /'
+          done
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "99"
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/spec" && cd "$RUNNER_TEMP/spec"
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    sources: [Sources, Shared]' > project.yml
+          mkdir Sources && echo 'let ready = true' > Sources/Shop.swift
+          xcodegen generate
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          branch=main
-          if [ "$branch" = main ]; then
-            echo release
-          echo finished
+          mkdir -p "$RUNNER_TEMP/sign/Shop.app/Contents/MacOS" "$RUNNER_TEMP/sign/Shop.app/Contents/Resources" && cd "$RUNNER_TEMP/sign"
+          echo 'print("shop")' > main.swift
+          swiftc main.swift -o Shop.app/Contents/MacOS/Shop
+          plutil -create xml1 Shop.app/Contents/Info.plist
+          plutil -insert CFBundleIdentifier -string dev.qa.shop Shop.app/Contents/Info.plist
+          plutil -insert CFBundleExecutable -string Shop Shop.app/Contents/Info.plist
+          echo 4 > Shop.app/Contents/Resources/price.txt
+          codesign --force --sign - Shop.app
+          codesign --verify --strict Shop.app && echo signed
+          echo 5 > Shop.app/Contents/Resources/price.txt
+          codesign --verify --strict --verbose=2 Shop.app
