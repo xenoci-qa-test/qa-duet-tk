@@ -3,59 +3,44 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  probe:
+  app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - shell: bash
         run: |
           set +e +o pipefail
           cd "$RUNNER_TEMP" || exit 1
           python3 -m venv v
-          one() {
-            local s; s=$(python3 -c 'import time; print(int(time.time()*1000))')
-            if [ "$1" = direct ]; then
-              v/bin/pip --isolated download -q --no-cache-dir -d "d-$1-$2" --index-url https://pypi.org/simple/ cibuildwheel > "p-$1-$2.log" 2>&1
-            else
-              v/bin/pip download -q --no-cache-dir -d "d-$1-$2" cibuildwheel > "p-$1-$2.log" 2>&1
-            fi
-            echo "MR sum pip way=$1 try=$2 rc=$? ms=$(($(python3 -c 'import time; print(int(time.time()*1000))') - s)) files=$(ls "d-$1-$2" | wc -l | tr -d ' ')"
-          }
-          one direct 1; one default 1; one direct 2
-          tail -2 p-*.log | cut -c1-200
-          exit 0
-  app:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 6
-    steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
+          index=$(v/bin/pip config list | sed -n "s/.*index-url='\(.*\)'/\1/p" | head -1); index=${index:-$PIP_INDEX_URL}
+          page() { for i in 1 2 3 4 5; do curl -s -m 30 -o /dev/null -H 'Accept: application/vnd.pypi.simple.v1+json' -w '%{time_starttransfer} ' "${index%/}/packaging/"; done; }
+          echo "GM sum cache idle first_byte_s=$(page)"
           clear=(); while IFS='=' read -r name _; do case "$name" in BUNDLE_*) clear+=(-u "$name");; esac; done < <(env)
-          one() {
-            local d="$RUNNER_TEMP/b-$1-$2" s; mkdir -p "$d" && cd "$d" || return
-            printf '%s\n' 'source "https://rubygems.org"' 'gem "rake"' 'gem "minitest"' 'gem "plist"' > Gemfile
+          gemfile() { mkdir -p "$1" && cd "$1" && printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile; }
+          for try in 1 2; do
+            gemfile "$RUNNER_TEMP/direct$try"
             s=$SECONDS
-            if [ "$1" = direct ]; then
-              env "${clear[@]}" BUNDLE_USER_HOME="$d/home" BUNDLE_APP_CONFIG="$d/config" BUNDLE_PATH="$d/gems" bundle install > log.txt 2>&1
-            else
-              BUNDLE_PATH="$d/gems" bundle install > log.txt 2>&1
-            fi
-            echo "MR sum bundle way=$1 try=$2 rc=$? secs=$((SECONDS - s)) $(grep -m1 -i 'metadata' log.txt | cut -c1-120)"
-          }
-          one direct 1; one default 1; one direct 2
+            env "${clear[@]}" BUNDLE_USER_HOME="$PWD/home" BUNDLE_APP_CONFIG="$PWD/config" bundle lock > log.txt 2>&1
+            echo "GM sum bundle direct try=$try rc=$? secs=$((SECONDS - s)) gems=$(grep -cE '^    [a-z]' Gemfile.lock)"
+          done
+          gemfile "$RUNNER_TEMP/cached"
+          s=$SECONDS
+          BUNDLE_USER_CACHE="$PWD/cache" bundle lock > log.txt 2>&1 &
+          pid=$!
+          sleep 5
+          echo "GM sum cache while bundler runs first_byte_s=$(page)"
+          while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 90 ]; do sleep 1; done
+          if kill -0 "$pid" 2> /dev/null; then kill "$pid"; echo "GM sum bundle cache stopped by me after $((SECONDS - s))s"; else wait "$pid"; echo "GM sum bundle cache rc=$? secs=$((SECONDS - s))"; fi
+          sleep 3
+          echo "GM sum cache after first_byte_s=$(page)"
           exit 0
   tool:
+    needs: app
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          for way in default direct direct default; do
-            d=$(mktemp -d); cd "$d"; echo '{"name":"qa","version":"1.0.0","private":true}' > package.json
-            args=(); [ "$way" = direct ] && args=(--registry=https://registry.npmjs.org/)
-            s=$SECONDS
-            npm install --silent --cache "$d/cache" ${args[@]+"${args[@]}"} express eslint
-            echo "MR sum npm way=$way secs=$((SECONDS - s)) packages=$(ls node_modules | wc -l | tr -d ' ')"
-          done
-          npm install left-pad@99.0.0
+          mkdir -p "$RUNNER_TEMP/g" && cd "$RUNNER_TEMP/g"
+          printf '%s\n' 'source "https://rubygems.org"' 'gem "rake", "99.0"' > Gemfile
+          bundle install
