@@ -5,53 +5,105 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/note" && cd "$RUNNER_TEMP/note"
+          cat > package.json <<'EOF'
+          {
+            "name": "quiet-note",
+            "version": "1.0.0",
+            "description": "A tiny note app",
+            "author": "QA",
+            "main": "main.js",
+            "build": {
+              "appId": "dev.qa.note",
+              "productName": "Quiet Note",
+              "files": ["main.js", "index.html"],
+              "mac": {
+                "identity": null,
+                "target": [
+                  { "target": "dmg", "arch": ["arm64", "x64"] },
+                  { "target": "zip", "arch": ["arm64"] }
+                ]
+              }
+            }
+          }
+          EOF
+          cat > main.js <<'EOF'
+          const { app, BrowserWindow } = require("electron");
+
+          app.whenReady().then(async () => {
+            const page = new BrowserWindow({ show: false });
+            await page.loadFile("index.html");
+            const title = await page.webContents.executeJavaScript("document.title");
+            console.log(`EL sum opened title=${title} arch=${process.arch} electron=${process.versions.electron}`);
+            app.quit();
+          });
+          EOF
+          echo '<!doctype html><title>Quiet Note</title><p>hello</p>' > index.html
+          step() {
+            label=$1; seconds=$2; shift 2
+            SECONDS=0
+            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
+            echo "EL sum $label rc=$? secs=$SECONDS"
+          }
+          step install 100 npm install --no-audit --no-fund --save-dev electron@45.8.2 electron-builder@26.18.0
+          step package 120 npx electron-builder --mac dir --arm64 --x64 --publish never
+          grep -iE 'error|⨯' package.txt | head -5 | cut -c1-300
+          echo "EL sum folders $(ls dist | tr '\n' ' ')"
+          for folder in mac-arm64 mac; do
+            bundle="dist/$folder/Quiet Note.app"
+            echo "EL sum $folder archs=$(lipo -archs "$bundle/Contents/MacOS/Quiet Note") signature=$(codesign --verify --deep "$bundle" 2>&1 | tail -1 | cut -c1-160)"
+            step "run-$folder" 60 "$bundle/Contents/MacOS/Quiet Note"
+            grep -h '^EL sum' "run-$folder.txt" || tail -3 "run-$folder.txt" | cut -c1-200
+          done
+          true
+  probe:
+    runs-on: xenobox-macos-latest
     timeout-minutes: 6
     steps:
       - shell: bash
         run: |
           set +e
-          cd "$RUNNER_TEMP"
-          run() {
-            name=$1; label=$2; action=$3; shift 3
-            env "$@" xcodebuild "$action" -scheme "$name" -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd-$name" > "$RUNNER_TEMP/$name-$label.txt" 2>&1
-            code=$?
-            grep -oE "error: -\[[^]]+\]" "$RUNNER_TEMP/$name-$label.txt" | sort -u > "$RUNNER_TEMP/$name-$label.bad"
-            echo "OS sum $name $label rc=$code failing=$(wc -l < "$RUNNER_TEMP/$name-$label.bad" | tr -d ' ') $(grep -E 'Executed [0-9]+ test' "$RUNNER_TEMP/$name-$label.txt" | tail -1 | tr -s '\t ' ' ')"
+          mkdir -p "$RUNNER_TEMP/cafe/www" && cd "$RUNNER_TEMP/cafe"
+          echo '{"name":"cafe","version":"1.0.0"}' > package.json
+          echo '<!doctype html><title>Cafe</title><h1>hello</h1>' > www/index.html
+          step() {
+            label=$1; seconds=$2; shift 2
+            SECONDS=0
+            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
+            echo "CA sum $label rc=$? secs=$SECONDS"
           }
-          for repo in malcommac/SwiftDate jpsim/Yams weichsel/ZIPFoundation; do
-            name=${repo#*/}
-            git clone -q --depth 1 "https://github.com/$repo" && cd "$name" && rm -rf ./*.xcodeproj
-            echo "OS sum $name commit=$(git rev-parse --short HEAD)"
-            run "$name" as-is test QA=1
-            run "$name" utc test-without-building TEST_RUNNER_TZ=UTC
-            echo "OS sum $name only as-is:"
-            comm -23 "$RUNNER_TEMP/$name-as-is.bad" "$RUNNER_TEMP/$name-utc.bad" | head -8
-            echo "OS sum $name only utc:"
-            comm -13 "$RUNNER_TEMP/$name-as-is.bad" "$RUNNER_TEMP/$name-utc.bad" | head -8
-            grep -E ': error: ' "$RUNNER_TEMP/$name-as-is.txt" | sort -u | cut -c1-260 | head -4
-            cd "$RUNNER_TEMP"
+          step install 60 npm install --no-audit --no-fund @capacitor/core@9.2.1 @capacitor/cli@9.2.1 @capacitor/ios@9.2.1
+          step init 30 npx cap init Cafe dev.qa.cafe --web-dir www
+          step add 60 npx cap add ios
+          phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
+          xcrun simctl bootstatus "$phone" -b > /dev/null 2>&1 &
+          for try in build again; do
+            step "$try" 150 xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination "id=$phone" -derivedDataPath dd
+            grep -hE 'error:' "$try.txt" | sort -u | head -4 | cut -c1-250
           done
+          wait
+          step put-on-phone 40 xcrun simctl install "$phone" dd/Build/Products/Debug-iphonesimulator/App.app
+          step open 20 xcrun simctl launch --console-pty "$phone" dev.qa.cafe
+          grep -hE 'Loading app at|WebView loaded|error' open.txt | head -5 | cut -c1-200
+          xcrun simctl io "$phone" screenshot screen.png > /dev/null 2>&1
+          echo "CA sum picture rc=$? app=$(du -sk dd/Build/Products/Debug-iphonesimulator/App.app | cut -f1)KB"
           true
-  probe:
+  tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          set +e
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", targets: [.target(name: "Shop")])' > Package.swift
-          printf '%s\n' 'public func total(_ prices: [Int]) -> Int {' '    let sum: Int = "0"' '    return prices.reduce(sum, +)' '}' > Sources/Shop/Total.swift
-          swift build
-          result=$?
-          for step in {1..1500}; do echo "cleaning up old build folder $step of 1500, nothing to do here"; done
-          exit $result
-  tool:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/upload-artifact@v5
-        with:
-          name: shop-app
-          path: build/Shop.ipa
-          if-no-files-found: error
+          mkdir -p "$RUNNER_TEMP/cafe/www" && cd "$RUNNER_TEMP/cafe"
+          echo '{"name":"cafe","version":"1.0.0"}' > package.json
+          echo '<!doctype html><title>Cafe</title><h1>hello</h1>' > www/index.html
+          npm install --no-audit --no-fund @capacitor/core@9.2.1 @capacitor/cli@9.2.1 @capacitor/ios@9.2.1
+          npx cap init Cafe dev.qa.cafe --web-dir www
+          npx cap add ios
+          rm -rf www
+          npx cap sync ios
