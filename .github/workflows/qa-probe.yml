@@ -5,43 +5,43 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 12
-    env:
-      FLUTTER_SUPPRESS_ANALYTICS: "true"
-      CI: "true"
+    timeout-minutes: 6
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
           set +e +o pipefail
-          cd "$RUNNER_TEMP" || exit 1
-          stage() {
+          cd HabitApp
+          measure() {
             label=$1; shift; s=$SECONDS
-            "$@" > "$RUNNER_TEMP/$label.txt" 2>&1; rc=$?
-            echo "FT sum stage=$label rc=$rc secs=$((SECONDS - s))"
-            if [ "$rc" != 0 ]; then tail -25 "$RUNNER_TEMP/$label.txt" | cut -c1-260; exit 1; fi
+            "$@" > "$RUNNER_TEMP/log.txt" 2>&1
+            echo "SZ sum $label rc=$? secs=$((SECONDS - s)) passed=$(grep -c "' passed (" "$RUNNER_TEMP/log.txt") found=$(grep -cE 'ERROR: (Address|Thread|Undefined)Sanitizer|WARNING: ThreadSanitizer|runtime error:' "$RUNNER_TEMP/log.txt")"
           }
-          echo "FT sum flutter already installed=$(command -v flutter > /dev/null && echo yes || echo no)"
-          stage download git clone --quiet --depth 1 --branch stable https://github.com/flutter/flutter.git sdk
-          export PATH="$RUNNER_TEMP/sdk/bin:$PATH"
-          stage prepare flutter precache --ios
-          flutter --version 2> /dev/null | head -1
-          stage create flutter create --platforms ios --project-name shop shop
-          cd shop || exit 1
-          stage test flutter test
-          stage build flutter build ios --simulator --debug
-          echo "// changed" >> lib/main.dart
-          stage again flutter build ios --simulator --debug
-          stage release flutter build ios --release --no-codesign
-          echo "FT sum app=$(du -sh build/ios/iphoneos/Runner.app | cut -f1) sdk=$(du -sh ../sdk | cut -f1) packages=$(du -sh ~/.pub-cache 2> /dev/null | cut -f1)"
+          measure "plain" swift test --scratch-path "$RUNNER_TEMP/plain"
+          measure "memory check" swift test --scratch-path "$RUNNER_TEMP/address" --sanitize address
+          measure "thread check" swift test --scratch-path "$RUNNER_TEMP/thread" --sanitize thread
+          exit 0
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/race/Sources/Race" "$RUNNER_TEMP/race/Tests/RaceTests" && cd "$RUNNER_TEMP/race"
+          printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Race", targets: [.target(name: "Race"), .testTarget(name: "RaceTests", dependencies: ["Race"])])' > Package.swift
+          printf '%s\n' 'import Dispatch' 'public final class Counter {' '  public var value = 0' '  public init() {}' '  public func run() {' '    DispatchQueue.concurrentPerform(iterations: 1000) { _ in' '      self.value += 1' '    }' '  }' '}' > Sources/Race/Counter.swift
+          printf '%s\n' 'import XCTest' '@testable import Race' 'final class RaceTests: XCTestCase {' '  func testCounter() {' '    let counter = Counter()' '    counter.run()' '    XCTAssertGreaterThan(counter.value, 0)' '  }' '}' > Tests/RaceTests/RaceTests.swift
+          swift test --sanitize thread
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/icon/App/Assets.xcassets" && cd "$RUNNER_TEMP/icon"
-          echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9", ASSETCATALOG_COMPILER_APPICON_NAME: ShopIcon}}' > project.yml
+          mkdir -p "$RUNNER_TEMP/shop/App" "$RUNNER_TEMP/shop/Kit/Sources/Kit" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' 'let package = Package(name: "Kit", platforms: [.iOS(.v18)], products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Kit/Package.swift
+          printf '%s\n' 'public let greeting = "hello"' > Kit/Sources/Kit/Kit.swift
+          printf '%s\n' 'import SwiftUI' 'import Kit' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text(greeting) } } }' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'packages: {Kit: {path: Kit}}' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    dependencies: [{package: Kit}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
           xcodegen generate --quiet
           xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
