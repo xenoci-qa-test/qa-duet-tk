@@ -1,0 +1,71 @@
+name: qa-probe
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: write
+jobs:
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          tick() { python3 -c 'import time; time.sleep(1 - time.time() % 1)'; }
+          for place in "$HOME/.xenoci-disk/home" /tmp; do
+            d="$place/qa-times"; mkdir -p "$d/Sources/Say"; cd "$d" || continue
+            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Say", targets: [.executableTarget(name: "Say")])' > Package.swift
+            f=Sources/Say/main.swift
+            echo 'print("v0")' > "$f"
+            swift build > first.log 2>&1; rc=$?
+            echo "HT sum place=$place first rc=$rc fraction_ns=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns % 10**9)' "$f")"
+            [ "$rc" = 0 ] || { tail -5 first.log; continue; }
+            old=0; useful=0
+            for wait in 0.3 0.4 0.5 0.6 0.7 0.8; do
+              tick
+              echo 'print("v1")' > "$f"
+              swift build > one.log 2>&1 &
+              sleep "$wait"
+              echo 'print("v2")' > "$f"
+              wait
+              one=$(.build/debug/Say)
+              swift build > two.log 2>&1; rc=$?
+              two=$(.build/debug/Say)
+              [ "$one" = v1 ] && useful=$((useful + 1))
+              [ "$two" = v2 ] || old=$((old + 1))
+              echo "HT sum place=$place swift wait=$wait first_build=$one second_build=$two rc=$rc"
+            done
+            echo "HT sum place=$place swift old_code=$old of $useful useful tries"
+            mkdir -p c && cd c || continue
+            printf 'say: say.c\n\tcc -o say say.c\n' > Makefile
+            old=0
+            for i in 1 2 3 4 5; do
+              tick
+              echo '#include <stdio.h>
+              int main(void) { puts("v1"); }' > say.c
+              make > /dev/null 2>&1
+              echo '#include <stdio.h>
+              int main(void) { puts("v2"); }' > say.c
+              make > make.log 2>&1
+              [ "$(./say)" = v2 ] || old=$((old + 1))
+            done
+            echo "HT sum place=$place make old_code=$old of 5 last=$(tail -1 make.log)"
+          done
+          rm -rf "$HOME/.xenoci-disk/home/qa-times"
+          exit 0
+  app:
+    needs: probe
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd HabitApp
+          xcodebuild test -scheme HabitCore -destination 'platform=macOS' > "$RUNNER_TEMP/t.log" 2>&1 &
+          sleep 5
+          echo "CA sum cancel asked at $(date -u +%T)"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          for i in $(seq 1 60); do echo "CA sum still running $(date -u +%T)"; sleep 1; done
