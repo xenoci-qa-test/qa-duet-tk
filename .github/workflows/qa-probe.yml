@@ -3,22 +3,6 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 4
-    steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          for url in https://pypi.org/simple/packaging/ https://files.pythonhosted.org/ https://registry.npmjs.org/semver https://index.crates.io/config.json https://formulae.brew.sh/api/formula/tree.json https://github.com/robots.txt; do
-            urls=(); for i in 1 2 3 4 5 6; do urls+=(-o /dev/null "$url"); done
-            echo "NT sum $url first_byte_s=$(curl -s -m 30 -w '%{time_starttransfer} ' "${urls[@]}" | tr -d '\n')"
-          done
-          cd "$RUNNER_TEMP" || exit 1
-          s=$SECONDS; python3 -m venv v; echo "NT sum venv secs=$((SECONDS - s))"
-          s=$SECONDS; v/bin/pip install -q cibuildwheel; echo "NT sum pip first secs=$((SECONDS - s))"
-          s=$SECONDS; v/bin/pip install -q --force-reinstall cibuildwheel; echo "NT sum pip again secs=$((SECONDS - s))"
-          exit 0
   app:
     runs-on: xenobox-macos-latest
     timeout-minutes: 5
@@ -26,18 +10,52 @@ jobs:
       - shell: bash
         run: |
           set +e +o pipefail
-          stamp() { while IFS= read -r line; do echo "BT $1 $((SECONDS - s))s ${line:0:160}"; done; }
-          s=$SECONDS; brew install tree 2>&1 | stamp install
-          s=$SECONDS; brew test --verbose tree 2>&1 | stamp test1
-          echo "BT sum first test secs=$((SECONDS - s))"
-          s=$SECONDS; brew test tree > /dev/null 2>&1
-          echo "BT sum second test secs=$((SECONDS - s))"
+          slow=0
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            [ "$SECONDS" -gt 200 ] && break
+            d=$(mktemp -d); cd "$d"; echo '{"name":"qa","version":"1.0.0","private":true}' > package.json
+            s=$SECONDS
+            npm install --loglevel http --cache "$d/cache" express eslint > log.txt 2>&1
+            t=$((SECONDS - s)); [ "$t" -gt 5 ] && slow=$((slow + 1))
+            echo "SL sum npm try=$i secs=$t"
+            grep -E ' [0-9]{4,}ms' log.txt | sort -t' ' -k6 | head -3 | cut -c1-160
+          done
+          echo "SL sum npm slow=$slow of $i"
           exit 0
-  tool:
+  probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - shell: bash
         run: |
-          python3 -m venv "$RUNNER_TEMP/v"
-          "$RUNNER_TEMP/v/bin/pip" install 'packaging==99.0'
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          python3 -m venv v
+          index=$(v/bin/pip config list | sed -n "s/.*index-url='\(.*\)'/\1/p" | head -1); index=${index:-$PIP_INDEX_URL}
+          for name in packaging build delocate; do
+            for way in cache direct; do
+              if [ "$way" = cache ]; then base=${index%/}; else base=https://pypi.org/simple; fi
+              echo "SL sum page=$name way=$way first_byte_s=$(for i in 1 2 3 4; do curl -s -m 30 -o /dev/null -H 'Accept: application/vnd.pypi.simple.v1+json' -w '%{time_starttransfer} ' "$base/$name/"; done)"
+            done
+          done
+          for i in 1 2 3 4 5; do
+            s=$SECONDS; v/bin/pip download -q --no-cache-dir -d "d$i" cibuildwheel > /dev/null 2>&1
+            echo "SL sum pip cache try=$i rc=$? secs=$((SECONDS - s))"
+          done
+          exit 0
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          for i in 1 2 3 4 5 6 7 8; do
+            [ "$SECONDS" -gt 200 ] && break
+            d=$(mktemp -d); cd "$d"
+            printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile
+            s=$SECONDS
+            BUNDLE_USER_CACHE="$d/cache" bundle lock > log.txt 2>&1
+            echo "SL sum bundle try=$i rc=$? secs=$((SECONDS - s)) gems=$(grep -cE '^    [a-z]' Gemfile.lock 2> /dev/null)"
+          done
+          exit 0
