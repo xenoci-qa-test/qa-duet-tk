@@ -2,92 +2,34 @@ name: qa-probe
 on: workflow_dispatch
 permissions:
   contents: read
-env:
-  DOTNET_NOLOGO: "1"
-  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  MAESTRO_CLI_NO_ANALYTICS: "1"
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          set +e
-          cd "$RUNNER_TEMP"
-          step() {
-            label=$1; seconds=$2; shift 2
-            SECONDS=0
-            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "NE sum $label rc=$? secs=$SECONDS"
-          }
-          show() { grep -hE 'error|Elapsed' "$1.txt" | sort -u | head -4 | cut -c1-330; }
-          echo "NE sum dotnet=$(dotnet --version)"
-          step workload 200 dotnet workload install ios
-          tail -2 workload.txt | cut -c1-250
-          step new-ios 60 dotnet new ios -o cafe
-          step no-check 200 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64 -p:ValidateXcodeVersion=false
-          show no-check
-          step no-check-again 100 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64 -p:ValidateXcodeVersion=false
-          show no-check-again
-          app=$(find cafe/bin -maxdepth 5 -name '*.app' | head -1)
-          echo "NE sum app=$(basename "${app:-none}") $(du -sm "$app" 2>/dev/null | cut -f1)MB"
-          if [ -n "$app" ]; then
-            phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
-            step boot 90 xcrun simctl bootstatus "$phone" -b
-            id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
-            step put-on-phone 40 xcrun simctl install "$phone" "$app"
-            step open 40 xcrun simctl launch "$phone" "$id"
-            sleep 8
-            echo "NE sum alive=$(xcrun simctl spawn "$phone" launchctl list | grep -c "$id")"
-          fi
-          step versions 60 dotnet workload search version
-          head -12 versions.txt
-          true
+          mkdir -p "$RUNNER_TEMP/shop/src" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '[package]' 'name = "shop"' 'version = "0.1.0"' 'edition = "2021"' > Cargo.toml
+          printf '%s\n' 'fn total(prices: &[i32]) -> i32 {' '    prices.iter().sum()' '}' '' 'fn main() {' '    let price: i32 = "4";' '    println!("{}", total(&[price]));' '}' > src/main.rs
+          cargo build --message-format short 2>&1 | tee build.log || { grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | sort -u | sed 's/^/error: /'; exit 1; }
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          set +e
-          cd "$RUNNER_TEMP"
-          step() {
-            label=$1; seconds=$2; shift 2
-            SECONDS=0
-            perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "ME sum $label rc=$? secs=$SECONDS"
-          }
-          step download 60 curl -fsSL -o maestro.zip https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.14.0/maestro.zip
-          unzip -q maestro.zip
-          echo "ME sum size=$(du -sm maestro | cut -f1)MB java=$(java -version 2>&1 | head -1)"
-          step version 60 maestro/bin/maestro --version
-          tail -1 version.txt
-          phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
-          step boot 90 xcrun simctl bootstatus "$phone" -b
-          cat > open.yaml <<'EOF'
-          appId: com.apple.Preferences
-          ---
-          - launchApp
-          - tapOn: "General"
-          - assertVisible: "About"
-          - takeScreenshot: about
-          EOF
-          sed 's/"About"/"Coffee"/' open.yaml > wrong.yaml
-          for try in open open-again; do
-            step "$try" 120 maestro/bin/maestro --device "$phone" test open.yaml
-            grep -E 'COMPLETED|FAILED|rror' "$try.txt" | head -8 | cut -c1-200
-          done
-          step wrong 90 maestro/bin/maestro --device "$phone" test wrong.yaml
-          grep -E 'FAILED|rror|Assert' wrong.txt | head -5 | cut -c1-200
-          true
+          mkdir -p "$RUNNER_TEMP/shop/src" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '[package]' 'name = "shop"' 'version = "0.1.0"' 'edition = "2021"' > Cargo.toml
+          printf '%s\n' 'fn total(prices: &[i32]) -> i32 {' '    prices.iter().sum()' '}' '' 'fn main() {' '    let price: i32 = "4";' '    println!("{}", total(&[price]));' '}' > src/main.rs
+          cargo build --message-format short > build.log 2>&1 || { grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | sort -u; exit 1; }
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          cd "$RUNNER_TEMP"
-          dotnet workload install ios
-          dotnet new ios -o cafe
-          dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64
+          mkdir -p "$RUNNER_TEMP/shop/src" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '[package]' 'name = "shop"' 'version = "0.1.0"' 'edition = "2021"' > Cargo.toml
+          printf '%s\n' 'fn total(prices: &[i32]) -> i32 {' '    prices.iter().sum()' '}' '' 'fn main() {' '    let price: i32 = "4";' '    println!("{}", total(&[price]));' '}' > src/main.rs
+          cargo build --message-format short 2>&1 | tee build.log || { grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | sort -u | sed -E 's/^([^:]+):([0-9]+):([0-9]+): (.*)/::error file=\1,line=\2,col=\3::\4/'; exit 1; }
