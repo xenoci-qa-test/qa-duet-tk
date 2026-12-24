@@ -1,0 +1,68 @@
+name: qa-test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          tick() { python3 -c 'import time; time.sleep(1 - time.time() % 1)'; }
+          for place in "$HOME/.xenoci-disk/home" "$GITHUB_WORKSPACE"; do
+            d="$place/qa-times"; mkdir -p "$d/Sources/Say"; cd "$d" || continue
+            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Say", targets: [.executableTarget(name: "Say")])' > Package.swift
+            f=Sources/Say/main.swift
+            echo 'print("v0")' > "$f"
+            swift build > first.log 2>&1 || { tail -5 first.log; continue; }
+            echo "PT sum place=$place build_folder=$(python3 -c 'import os; print(os.path.realpath(".build"))')"
+            old=0; useful=0
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              tick
+              echo 'print("v1")' > "$f"
+              swift build > one.log 2>&1 &
+              sleep 0.85
+              echo 'print("v2")' > "$f"
+              wait
+              one=$(.build/debug/Say)
+              swift build > two.log 2>&1
+              two=$(.build/debug/Say)
+              if [ "$one" = v1 ]; then
+                useful=$((useful + 1))
+                [ "$two" = v2 ] || old=$((old + 1))
+              fi
+            done
+            echo "PT sum place=$place old_code=$old of $useful useful tries"
+          done
+          rm -rf "$HOME/.xenoci-disk/home/qa-times"
+          exit 0
+  app:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: date +%s > "$RUNNER_TEMP/start"
+      - uses: actions/checkout@v5
+        with:
+          repository: swiftlang/swift
+          path: big
+      - shell: bash
+        run: |
+          echo "BG sum checkout secs=$(($(date +%s) - $(cat "$RUNNER_TEMP/start"))) files=$(git -C big ls-files | wc -l | tr -d ' ') mb=$(du -sm big | cut -f1)"
+          s=$SECONDS
+          git -C big status --short | wc -l
+          echo "BG sum status secs=$((SECONDS - s))"
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          hdiutil create -quiet -size 20m -fs APFS -volname Small "$RUNNER_TEMP/small.dmg"
+          hdiutil attach -quiet "$RUNNER_TEMP/small.dmg"
+          df -m /Volumes/Small | tail -1
+          cd HabitApp
+          swift build --scratch-path /Volumes/Small/build
