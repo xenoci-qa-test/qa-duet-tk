@@ -2,58 +2,92 @@ name: qa-test
 on: workflow_dispatch
 permissions:
   contents: read
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 7
     steps:
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
       - shell: bash
         run: |
           set +e
           cd "$RUNNER_TEMP"
+          echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
           step() {
             label=$1; seconds=$2; shift 2
             SECONDS=0
             perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "TA sum $label rc=$? secs=$SECONDS"
+            echo "NE sum $label rc=$? secs=$SECONDS"
           }
-          echo "TA sum CI=$CI $(rustc --version) $(cargo --version)"
-          step new 60 npm create -y tauri-app@4.7.5 cafe -- --template vanilla --manager npm --identifier dev.qa.cafe --yes
-          cd cafe
-          step install 60 npm install --no-audit --no-fund
-          step app 260 npx tauri build --bundles app
-          grep -E '^error|Error ' app.txt | sort -u | head -4 | cut -c1-250
-          echo "TA sum crates=$(grep -c 'Compiling' app.txt)"
-          step dmg 90 npx tauri build --bundles dmg
-          grep -E '^error|Error ' dmg.txt | sort -u | head -4 | cut -c1-250
-          find src-tauri/target/release/bundle -maxdepth 2 -name 'cafe*' -exec du -sk {} + | sed 's/^/TA sum file KB /'
-          bundle=src-tauri/target/release/bundle/macos/cafe.app
-          open "$bundle"
-          sleep 5
-          echo "TA sum opened=$(pgrep -f 'cafe.app/Contents/MacOS' | wc -l | tr -d ' ') target=$(du -sm src-tauri/target | cut -f1)MB"
+          echo "NE sum dotnet=$(dotnet --version)"
+          step workload 150 dotnet workload install ios
+          step new-ios 60 dotnet new ios -o cafe
+          for try in build again; do
+            step "$try" 150 dotnet build cafe -p:RuntimeIdentifier=iossimulator-arm64 -p:ValidateXcodeVersion=false
+            grep -hE 'error|Elapsed' "$try.txt" | sort -u | head -5 | cut -c1-330
+          done
+          app=$(find cafe/bin -maxdepth 5 -name '*.app' 2>/dev/null | head -1)
+          if [ -n "$app" ]; then
+            echo "NE sum app=$(basename "$app") $(du -sm "$app" | cut -f1)MB"
+            phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
+            step boot 90 xcrun simctl bootstatus "$phone" -b
+            id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+            step put-on-phone 40 xcrun simctl install "$phone" "$app"
+            step open 40 xcrun simctl launch "$phone" "$id"
+            sleep 8
+            echo "NE sum alive=$(xcrun simctl spawn "$phone" launchctl list | grep -c "$id")"
+          fi
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
           set +e
+          cp -R HabitApp "$RUNNER_TEMP/HabitApp"
           cd "$RUNNER_TEMP"
           step() {
             label=$1; seconds=$2; shift 2
             SECONDS=0
             perl -e 'alarm shift; exec {$ARGV[0]} @ARGV or exit 127' "$seconds" "$@" > "$label.txt" 2>&1
-            echo "CD sum $label rc=$? secs=$SECONDS"
+            echo "ME sum $label rc=$? secs=$SECONDS"
           }
-          step brew 90 brew install create-dmg
-          mkdir -p box/Cafe.app/Contents/MacOS && echo hello > box/Cafe.app/Contents/MacOS/Cafe
-          step with-finder 60 create-dmg --volname Cafe --window-size 500 300 --icon Cafe.app 130 150 --app-drop-link 370 150 Cafe-pretty.dmg box
-          tail -2 with-finder.txt | cut -c1-200
-          for disk in /Volumes/Cafe* /Volumes/dmg.*; do if [ -d "$disk" ]; then hdiutil detach "$disk" -force > /dev/null 2>&1; echo "CD sum left mounted $(basename "$disk")"; fi; done
-          step without-finder 60 create-dmg --skip-jenkins --volname Plain --app-drop-link 370 150 Cafe-plain.dmg box
-          tail -2 without-finder.txt | cut -c1-200
-          ls -l ./*.dmg | awk '{print "CD sum file", $5, $9}'
+          (cd HabitApp/Xcode && xcodegen generate --quiet)
+          phone=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
+          xcrun simctl bootstatus "$phone" -b > /dev/null 2>&1 &
+          curl -fsSL -o maestro.zip https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.14.0/maestro.zip &
+          step build 150 xcodebuild build -project HabitApp/Xcode/HabitTracker.xcodeproj -scheme HabitTracker -destination "id=$phone" -derivedDataPath dd
+          grep -h 'error:' build.txt | sort -u | head -3 | cut -c1-250
+          wait
+          unzip -q maestro.zip
+          step put-on-phone 40 xcrun simctl install "$phone" dd/Build/Products/Debug-iphonesimulator/HabitTracker.app
+          cat > habit.yaml <<'EOF'
+          appId: dev.minjun.habittracker
+          ---
+          - launchApp:
+              clearState: true
+          - tapOn: "새 습관"
+          - inputText: "water"
+          - tapOn: "추가"
+          - assertVisible: ".*water.*"
+          - tapOn: "설정"
+          - assertVisible: "매일 알림"
+          EOF
+          for try in flow flow-again; do
+            step "$try" 100 maestro/bin/maestro --device "$phone" test habit.yaml
+            grep -E 'COMPLETED|FAILED|rror' "$try.txt" | head -9 | cut -c1-160
+          done
+          if grep -q FAILED flow-again.txt; then
+            maestro/bin/maestro --device "$phone" hierarchy 2>/dev/null | grep -oE '"(accessibilityText|text|title|value)" ?: ?"[^"]+"' | sort -u | head -25
+          fi
           true
   tool:
     runs-on: xenobox-macos-latest
@@ -61,9 +95,4 @@ jobs:
     steps:
       - shell: bash
         run: |
-          cd "$RUNNER_TEMP"
-          npm create -y tauri-app@4.7.5 cafe -- --template vanilla --manager npm --identifier dev.qa.cafe --yes
-          cd cafe
-          npm install --no-audit --no-fund
-          sed -i '' 's/"productName"/"productNam"/' src-tauri/tauri.conf.json
-          npx tauri build
+          xcrun simctl create "Cafe phone" "iPhone 99 Pro" "iOS27.2"
