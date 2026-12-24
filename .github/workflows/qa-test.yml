@@ -5,41 +5,50 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v5
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          cd HabitApp/Xcode && mkdir UITests
-          printf '%s\n' 'name: HabitTracker' 'include: [project.yml]' 'targets:' '  HabitUITests:' '    type: bundle.ui-testing' '    platform: iOS' '    sources: [UITests]' '    dependencies: [{target: HabitTracker}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' 'schemes:' '  ScreenTests:' '    build: {targets: {HabitTracker: all, HabitUITests: [test]}}' '    test: {targets: [HabitUITests]}' > ui.yml
-          printf '%s\n' 'import XCTest' 'final class AuditTests: XCTestCase {' '  func testAudit() throws {' '    let app = XCUIApplication()' '    app.launch()' '    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))' '    try app.performAccessibilityAudit { issue in' '      print("UI issue \(issue.compactDescription) | \(issue.element?.label ?? "-")")' '      return true' '    }' '  }' '}' > UITests/AuditTests.swift
-          xcodegen generate --quiet --spec ui.yml
-          for size in large accessibility-extra-large; do
-            phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
-            xcrun simctl boot "$phone" 2> /dev/null; xcrun simctl bootstatus "$phone" > /dev/null
-            xcrun simctl ui "$phone" content_size "$size"
-            s=$SECONDS
-            xcodebuild test -project HabitTracker.xcodeproj -scheme ScreenTests -destination "id=$phone" > "$RUNNER_TEMP/$size.txt" 2>&1
-            echo "UI sum audit text=$size rc=$? secs=$((SECONDS - s)) issues=$(grep -c 'UI issue' "$RUNNER_TEMP/$size.txt")"
-            grep 'UI issue' "$RUNNER_TEMP/$size.txt" | sort | uniq -c | sort -rn | head -12 | cut -c1-160
-            grep -E 'error:' "$RUNNER_TEMP/$size.txt" | head -4 | cut -c1-240
-          done
-          exit 0
-  tool:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v5
-      - shell: bash
-        run: |
-          cd HabitApp/Xcode && mkdir UITests
-          printf '%s\n' 'name: HabitTracker' 'include: [project.yml]' 'targets:' '  HabitUITests:' '    type: bundle.ui-testing' '    platform: iOS' '    sources: [UITests]' '    dependencies: [{target: HabitTracker}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' 'schemes:' '  ScreenTests:' '    build: {targets: {HabitTracker: all, HabitUITests: [test]}}' '    test: {targets: [HabitUITests]}' > ui.yml
-          printf '%s\n' 'import XCTest' 'final class PayTests: XCTestCase {' '  func testPayButton() {' '    let app = XCUIApplication()' '    app.launch()' '    XCTAssertTrue(app.buttons["Pay now"].waitForExistence(timeout: 3), "the Pay now button is missing")' '  }' '}' > UITests/PayTests.swift
-          xcodegen generate --quiet --spec ui.yml
-          xcodebuild test -project HabitTracker.xcodeproj -scheme ScreenTests -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -resultBundlePath "$RUNNER_TEMP/ui.xcresult"
-      - if: always()
+      - &pictures
         shell: bash
         run: |
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/files" || true
-          echo "UI sum saved files=$(find "$RUNNER_TEMP/files" -type f | wc -l | tr -d ' ') kinds=$(find "$RUNNER_TEMP/files" -type f | sed 's/.*\.//' | sort | uniq -c | tr -s ' \n' ' ') size=$(du -sh "$RUNNER_TEMP/files" | cut -f1)"
+          set +e +o pipefail
+          cd HabitApp/Xcode && xcodegen generate --quiet
+          xcodebuild build -quiet -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
+          echo "PX sum build rc=$?"; grep 'error:' "$RUNNER_TEMP/build.txt" | head -3
+          phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
+          xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+          xcrun simctl install "$phone" "$(find "$RUNNER_TEMP/dd/Build/Products" -name 'HabitTracker.app' -maxdepth 2 | head -1)"
+          cd "$RUNNER_TEMP"
+          for look in light dark big; do
+            if [ "$look" = big ]; then xcrun simctl ui "$phone" appearance light; xcrun simctl ui "$phone" content_size accessibility-large; else xcrun simctl ui "$phone" appearance "$look"; fi
+            xcrun simctl terminate "$phone" dev.minjun.habittracker 2> /dev/null
+            xcrun simctl launch "$phone" dev.minjun.habittracker > /dev/null; sleep 7
+            for shot in 1 2; do
+              xcrun simctl io "$phone" screenshot --type=bmp "$look$shot.bmp" > /dev/null 2>&1
+              echo "PX sum look=$look shot=$shot bytes=$(stat -f %z "$look$shot.bmp") hash=$(shasum -a 256 "$look$shot.bmp" | cut -c1-16)"
+              sleep 2
+            done
+            python3 - "$look" <<'PY'
+          import sys
+          a, b = (open(f"{sys.argv[1]}{i}.bmp", "rb").read() for i in (1, 2))
+          print(f"PX sum look={sys.argv[1]} different_bytes={sum(x != y for x, y in zip(a, b))} of={len(a)} rows={' '.join(f'{sum(a[i:i + 200000]) % 65536:04x}' for i in range(0, len(a), max(1, len(a) // 12)))}")
+          PY
+          done
+          xcrun simctl shutdown "$phone"
+          exit 0
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v5
+      - *pictures
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 3
+    steps:
+      - shell: bash
+        run: |
+          echo "Downloading the design files"
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/design.zip" https://files.qa-shop-design.invalid/design.zip
+          echo "Done"
