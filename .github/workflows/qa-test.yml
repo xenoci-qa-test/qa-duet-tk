@@ -5,62 +5,141 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
         run: |
           set +e
+          mkdir -p "$RUNNER_TEMP/desk/App" "$RUNNER_TEMP/desk/UITests" && cd "$RUNNER_TEMP/desk"
+          cat > project.yml <<'EOF'
+          name: Desk
+          options:
+            deploymentTarget:
+              macOS: "14.0"
+          settings:
+            base:
+              GENERATE_INFOPLIST_FILE: YES
+              CODE_SIGN_IDENTITY: "-"
+              SWIFT_VERSION: "5.9"
+          targets:
+            Desk:
+              type: application
+              platform: macOS
+              sources: [App]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.desk
+            DeskUITests:
+              type: bundle.ui-testing
+              platform: macOS
+              sources: [UITests]
+              dependencies:
+                - target: Desk
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.qa.desk.uitests
+          schemes:
+            Desk:
+              build:
+                targets:
+                  Desk: all
+              test:
+                targets: [DeskUITests]
+          EOF
+          cat > App/DeskApp.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct DeskApp: App {
+              var body: some Scene {
+                  WindowGroup { CounterView() }
+              }
+          }
+
+          struct CounterView: View {
+              @State private var count = 0
+              @State private var name = ""
+
+              var body: some View {
+                  VStack(spacing: 12) {
+                      Text("Count \(count)").accessibilityIdentifier("count")
+                      Button("Add") { count += 1 }.accessibilityIdentifier("add")
+                      TextField("Name", text: $name).accessibilityIdentifier("name")
+                  }
+                  .padding()
+                  .frame(width: 320, height: 200)
+              }
+          }
+          EOF
+          cat > UITests/DeskUITests.swift <<'EOF'
+          import XCTest
+
+          final class DeskUITests: XCTestCase {
+              func testClickTypeAndMenu() {
+                  let app = XCUIApplication()
+                  app.launch()
+                  let add = app.buttons["add"]
+                  XCTAssertTrue(add.waitForExistence(timeout: 20), "the Add button did not show up")
+                  add.click()
+                  add.click()
+                  let count = app.staticTexts["count"]
+                  print("MU sum count value=\(count.value ?? "none") label=\(count.label)")
+                  let name = app.textFields["name"]
+                  name.click()
+                  name.typeText("latte")
+                  print("MU sum name value=\(name.value ?? "none")")
+                  print("MU sum menus \(app.menuBars.menuBarItems.count)")
+                  print("MU sum screen \(XCUIScreen.main.screenshot().image.size)")
+              }
+          }
+          EOF
           xcodegen generate --quiet
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" -configuration Release CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "SB sum build rc=$?"
-          cat > "$RUNNER_TEMP/look.py" <<'PY'
-          import pathlib, plistlib, sys
-
-          app = pathlib.Path(sys.argv[1])
-          def load(path):
-              return plistlib.loads((path / "Info.plist").read_bytes())
-          def say(name, value):
-              print("SB sum", name, value)
-
-          info = load(app)
-          say("families", info.get("UIDeviceFamily"))
-          say("icon_name", info.get("CFBundleIconName") or info.get("CFBundleIcons"))
-          say("asset_catalog", (app / "Assets.car").exists())
-          say("orientations", len(info.get("UISupportedInterfaceOrientations", [])))
-          say("orientations_ipad", len(info.get("UISupportedInterfaceOrientations~ipad", [])))
-          say("full_screen", info.get("UIRequiresFullScreen"))
-          say("launch_screen", "UILaunchScreen" in info)
-          say("encryption_answer", info.get("ITSAppUsesNonExemptEncryption"))
-          say("privacy_files", [str(p.relative_to(app)) for p in app.rglob("PrivacyInfo.xcprivacy")])
-          say("languages", [p.name for p in app.glob("*.lproj")])
-          for part in [app, *app.glob("PlugIns/*.appex")]:
-              data = load(part)
-              text = b"".join(p.read_bytes() for p in part.iterdir() if p.is_file())
-              say(part.name, dict(version=data.get("CFBundleShortVersionString"), build=data.get("CFBundleVersion"), minimum=data.get("MinimumOSVersion"), user_defaults=b"NSUserDefaults" in text))
-          PY
-          python3 "$RUNNER_TEMP/look.py" "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/HabitTracker.app"
+          echo "MU sum xcodegen rc=$?"
+          for round in 1 2; do
+            SECONDS=0
+            perl -e 'alarm shift; exec @ARGV' 110 xcodebuild test -scheme Desk -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/ui$round.txt" 2>&1
+            echo "MU sum round $round rc=$? secs=$SECONDS"
+            grep -hE '^MU sum|error:|Executed [0-9]+ test|automation|not permitted' "$RUNNER_TEMP/ui$round.txt" | sort -u | cut -c1-300 | head -14
+          done
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
-          printf '%s\n' 'public func total(_ prices: [Int]) -> Int { prices.reduce(1, +) }' > Sources/Shop/Total.swift
-          printf '%s\n' 'import XCTest' '@testable import Shop' '' 'final class TotalTests: XCTestCase {' '    func testEmpty() { XCTAssertGreaterThan(total([]), 0) }' '    func testTwoCoffees() { XCTAssertEqual(total([4, 4]), 8, "two coffees") }' '}' > Tests/ShopTests/TotalTests.swift
-          xcodebuild test -scheme Shop -destination 'platform=macOS' | xcbeautify
+          set +e
+          cd "$RUNNER_TEMP"
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          mkdir -p box/Desk.app/Contents/MacOS && echo hello > box/Desk.app/Contents/MacOS/Desk && ln -s /Applications box/Applications
+          SECONDS=0
+          limit 60 hdiutil create -volname Desk -srcfolder box -ov -format UDRW rw.dmg > make.txt 2>&1
+          echo "DM sum create rc=$? secs=$SECONDS"
+          limit 40 hdiutil attach rw.dmg -noverify -noautoopen > attach.txt 2>&1
+          echo "DM sum attach rc=$? volume=$(ls /Volumes | grep -c '^Desk$')"
+          SECONDS=0
+          limit 40 osascript -e 'tell application "Finder"' -e 'tell disk "Desk"' -e 'open' -e 'set current view of container window to icon view' -e 'set the bounds of container window to {200, 120, 700, 420}' -e 'set position of item "Desk.app" of container window to {130, 150}' -e 'set position of item "Applications" of container window to {370, 150}' -e 'close' -e 'end tell' -e 'end tell' > finder.txt 2>&1
+          echo "DM sum finder rc=$? secs=$SECONDS $(tail -1 finder.txt | cut -c1-200)"
+          sync
+          echo "DM sum layout_saved=$(ls -a /Volumes/Desk | grep -c DS_Store)"
+          limit 40 hdiutil detach /Volumes/Desk > /dev/null 2>&1
+          echo "DM sum detach rc=$?"
+          limit 60 hdiutil convert rw.dmg -format UDZO -o Desk.dmg > convert.txt 2>&1
+          echo "DM sum convert rc=$? size=$(stat -f %z Desk.dmg)"
+          limit 30 hdiutil verify Desk.dmg > verify.txt 2>&1
+          echo "DM sum verify rc=$?"
+          limit 20 screencapture -x screen.png > shot.txt 2>&1
+          echo "DM sum screenshot rc=$? $(sips -g pixelWidth -g pixelHeight screen.png 2>/dev/null | tail -2 | tr -s '\n ' ' ') $(tail -1 shot.txt)"
+          limit 20 osascript -e 'tell application "System Events" to keystroke "a"' > keys.txt 2>&1
+          echo "DM sum keystroke rc=$? $(tail -1 keys.txt | cut -c1-200)"
+          true
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
-          printf '%s\n' 'public func total(_ prices: [Int]) -> Int { prices.reduce(1, +) }' > Sources/Shop/Total.swift
-          printf '%s\n' 'import XCTest' '@testable import Shop' '' 'final class TotalTests: XCTestCase {' '    func testEmpty() { XCTAssertGreaterThan(total([]), 0) }' '    func testTwoCoffees() { XCTAssertEqual(total([4, 4]), 8, "two coffees") }' '}' > Tests/ShopTests/TotalTests.swift
-          xcodebuild test -scheme Shop -destination 'platform=macOS' 2>&1 | tee build.log | xcbeautify --quiet || { grep -E 'error:' build.log | sort -u; exit 1; }
+          mkdir -p "$RUNNER_TEMP/desk" && cd "$RUNNER_TEMP/desk"
+          printf '%s\n' 'print("hello")' > main.swift
+          swiftc main.swift -o desk
+          codesign --force --options runtime --timestamp --sign "Developer ID Application: Quiet Cafe" desk
