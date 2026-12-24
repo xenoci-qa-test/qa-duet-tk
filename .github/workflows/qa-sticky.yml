@@ -12,40 +12,33 @@ jobs:
         working-directory: HabitApp
         run: |
           set +e
-          round=0
-          for kind in usual own usual own; do
-            round=$((round + 1))
-            flags='$(inherited)'
-            [ "$kind" = own ] && flags='$(inherited) -Xfrontend -symbol-graph-skip-synthesized-members'
-            out="$RUNNER_TEMP/docs-$round"
-            begin=$(date +%s)
-            xcodebuild docbuild -scheme HabitCore -destination 'generic/platform=iOS' -derivedDataPath "$out" OTHER_SWIFT_FLAGS="$flags" > "$out.txt" 2>&1
+          swift build --build-tests > "$RUNNER_TEMP/build.txt" 2>&1 || tail -15 "$RUNNER_TEMP/build.txt"
+          for zone in UTC Asia/Seoul America/New_York America/Santiago Pacific/Apia Asia/Kathmandu Africa/Cairo; do
+            out="$RUNNER_TEMP/$(basename "$zone").txt"
+            TZ="$zone" swift test --skip-build > "$out" 2>&1
             rc=$?
-            secs=$(($(date +%s) - begin))
-            archive=$(find "$out/Build/Products" -name 'HabitCore.doccarchive' -maxdepth 3 | head -1)
-            pages=$(find "$archive/data/documentation" -name '*.json' | wc -l | tr -d ' ')
-            echo "DC sum round=$round kind=$kind rc=$rc secs=$secs pages=$pages mb=$(du -sm "$archive" | cut -f1) habit=$(find "$archive/data/documentation" -name 'habit.json' | wc -l | tr -d ' ')"
-            [ "$rc" = 0 ] || tail -15 "$out.txt"
+            echo "TZ sum zone=$zone rc=$rc clock=$(TZ="$zone" date '+%d %H:%M') $(grep -E 'Executed [0-9]+ tests' "$out" | tail -1 | xargs)"
+            [ "$rc" = 0 ] || grep -E 'error: ' "$out" | sed 's/^.*Tests\///; s/error:/problem:/' | head -12
           done
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 1
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/clash/Sources/Clash" && cd "$RUNNER_TEMP/clash"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(' '    name: "Clash",' '    dependencies: [' '        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.80.0"),' '        .package(url: "https://github.com/apple/swift-collections.git", exact: "1.0.0")' '    ],' '    targets: [.target(name: "Clash", dependencies: [.product(name: "NIOCore", package: "swift-nio"), .product(name: "Collections", package: "swift-collections")])]' ')' > Package.swift
-          echo 'public let ready = true' > Sources/Clash/Clash.swift
-          swift build
+          echo "waiting for the simulator"
+          sleep 150
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp/Xcode
         run: |
-          mkdir -p "$RUNNER_TEMP/gems" && cd "$RUNNER_TEMP/gems"
-          printf '%s\n' "source 'https://rubygems.org'" "gem 'rake', '13.2.1'" > Gemfile
-          bundle lock
-          printf '%s\n' "source 'https://rubygems.org'" "gem 'rake', '13.2.1'" "gem 'plist', '3.7.1'" > Gemfile
-          BUNDLE_FROZEN=true bundle install
+          mkdir -p App/Assets.xcassets/AppLogo.appiconset
+          echo '{"info": {"author": "xcode", "version": 1}}' > App/Assets.xcassets/Contents.json
+          echo '{"images": [{"idiom": "universal", "platform": "ios", "size": "1024x1024"}], "info": {"author": "xcode", "version": 1}}' > App/Assets.xcassets/AppLogo.appiconset/Contents.json
+          xcodegen generate --quiet
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon
