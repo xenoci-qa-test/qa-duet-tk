@@ -5,97 +5,110 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
         run: |
           set +e
-          cat > Tests/HabitCoreTests/FastHistoryTests.swift <<'SWIFT'
+          mkdir -p UITests
+          cat > UITests/BigTextTests.swift <<'SWIFT'
           import XCTest
-          @testable import HabitCore
 
-          final class FastHistoryTests: XCTestCase {
-              func bestMilliseconds(_ work: () -> Int) -> Double {
-                  var best = Double.infinity
-                  for _ in 0..<7 {
-                      let begin = DispatchTime.now().uptimeNanoseconds
-                      let answer = work()
-                      let spent = Double(DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000
-                      XCTAssertGreaterThan(answer, 0)
-                      best = min(best, spent)
+          final class BigTextTests: XCTestCase {
+              func look(_ app: XCUIApplication, _ size: String, _ way: String) {
+                  for name in ["월간 보기", "오늘 체크", "분홍"] {
+                      let button = app.buttons[name]
+                      var swipes = 0
+                      while !(button.exists && button.isHittable) && swipes < 5 {
+                          app.swipeUp()
+                          swipes += 1
+                      }
+                      let reachable = button.exists && button.isHittable
+                      print("BT sum text=\(size) way=\(way) button=\(name) reachable=\(reachable) swipes=\(swipes)")
                   }
-                  return (best * 100).rounded() / 100
               }
 
-              func testOneDrawOfTheList() {
-                  let calendar = Calendar.current
-                  let today = Date()
-                  for years in [3, 10] {
-                      for pattern in ["everyday", "monthly-miss"] {
-                          let checkIns = (0..<(365 * years)).reversed()
-                              .filter { pattern == "everyday" || $0 % 30 != 20 }
-                              .compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-                          let habits = Array(repeating: checkIns, count: 20)
-                          let checked = bestMilliseconds { habits.filter { CheckIn.isChecked($0, on: today) }.count }
-                          let week = bestMilliseconds { habits.reduce(0) { $0 + WeeklyGoal.doneThisWeek(checkIns: $1, today: today, weekStart: .monday) } }
-                          let streak = bestMilliseconds { habits.reduce(0) { $0 + Streak.current(checkIns: $1, today: today) } }
-                          let days = Streak.current(checkIns: checkIns, today: today)
-                          print("FH sum years=\(years) pattern=\(pattern) checked=\(checked)ms week=\(week)ms streak=\(streak)ms list=\(((checked + week + streak) * 10).rounded() / 10)ms streak_days=\(days)")
+              func testDetail() {
+                  continueAfterFailure = false
+                  let app = XCUIApplication()
+                  var added = false
+                  for (size, category) in [("normal", "UICTContentSizeCategoryL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")] {
+                      for (way, turn) in [("tall", UIDeviceOrientation.portrait), ("wide", .landscapeLeft)] {
+                          XCUIDevice.shared.orientation = .portrait
+                          app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
+                          app.launch()
+                          let field = app.textFields["새 습관"]
+                          XCTAssertTrue(field.waitForExistence(timeout: 60))
+                          if !added {
+                              field.tap()
+                              field.typeText("water")
+                              app.buttons["추가"].tap()
+                              added = true
+                          }
+                          let row = app.staticTexts["water"]
+                          XCTAssertTrue(row.waitForExistence(timeout: 30))
+                          row.tap()
+                          XCTAssertTrue(app.buttons["월간 보기"].waitForExistence(timeout: 30))
+                          XCUIDevice.shared.orientation = turn
+                          sleep(2)
+                          look(app, size, way)
+                          app.terminate()
                       }
                   }
+                  XCUIDevice.shared.orientation = .portrait
               }
           }
           SWIFT
-          measure() {
-            swift test -c release -Xswiftc -enable-testing > "$RUNNER_TEMP/$1.txt" 2>&1
-            echo "FH sum code=$1 rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/$1.txt" | tail -1 | xargs)"
-            grep 'FH sum years' "$RUNNER_TEMP/$1.txt" || tail -20 "$RUNNER_TEMP/$1.txt"
-          }
-          measure now
           python3 - <<'PY'
-          def swap(path, old, new):
-              text = open(path).read()
-              assert text.count(old) == 1, (path, old)
-              open(path, "w").write(text.replace(old, new))
-          base = "Sources/HabitCore/"
-          swap(base + "CheckIn.swift", "        checkIns.contains { calendar.isDate($0, inSameDayAs: day) }\n", """        let start = calendar.startOfDay(for: day)
-                  guard let next = calendar.date(byAdding: .day, value: 1, to: start) else { return false }
-                  let end = calendar.startOfDay(for: next)
-                  return checkIns.contains { $0 >= start && $0 < end }
+          text = open("project.yml").read().rstrip("\n")
+          open("project.yml", "w").write(text + """
+            HabitUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              sources: [UITests]
+              dependencies:
+                - target: HabitTracker
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
+                  GENERATE_INFOPLIST_FILE: YES
+                  SWIFT_VERSION: "5.9"
+          schemes:
+            HabitUI:
+              build:
+                targets:
+                  HabitTracker: all
+                  HabitUITests: [test]
+              test:
+                targets: [HabitUITests]
           """)
-          swap(base + "WeeklyGoal.swift", "        let checked = Set(checkIns.map { calendar.startOfDay(for: $0) })\n", """        guard let begin = days.min() else { return 0 }
-                  let checked = Set(checkIns.lazy.filter { $0 >= begin }.map { calendar.startOfDay(for: $0) })
-          """)
-          text = open(base + "Habit.swift").read()
-          head, rest = text.split("        let days = Set(checkIns.map { calendar.startOfDay(for: $0) })\n        var day = calendar.startOfDay(for: today)\n", 1)
-          tail = rest.split("        return count\n", 1)[1]
-          body = """        func before(_ day: Date) -> Date? {
-                      calendar.date(byAdding: .day, value: -1, to: day).map { calendar.startOfDay(for: $0) }
-                  }
-                  var day = calendar.startOfDay(for: today)
-                  guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return 0 }
-                  let end = calendar.startOfDay(for: next)
-                  var past = checkIns.sorted()
-                  while let last = past.last, last >= end { past.removeLast() }
-                  if let last = past.last, last < day {
-                      guard let yesterday = before(day) else { return 0 }
-                      day = yesterday
-                  }
-                  var count = 0
-                  while let last = past.last, last >= day {
-                      count += 1
-                      while let same = past.last, same >= day { past.removeLast() }
-                      guard let previous = before(day) else { break }
-                      day = previous
-                  }
-                  return count
-          """
-          open(base + "Habit.swift", "w").write(head + body + tail)
           PY
-          git diff --stat Sources
-          measure fast
+          xcodegen generate --quiet
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" > /dev/null
+          check() {
+            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
+            echo "BT sum code=$1 rc=$?"
+            grep '^BT sum' "$RUNNER_TEMP/$1.txt"
+            grep 'error:' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
+            xcrun simctl uninstall "$phone" dev.minjun.habittracker
+          }
+          check now
+          python3 - <<'PY'
+          path = "../Sources/HabitCore/HabitDetailView.swift"
+          text = open(path).read()
+          for old, new in [
+              ("        VStack(spacing: 20) {\n", "        ScrollView {\n        VStack(spacing: 20) {\n"),
+              ("        .padding()\n        .navigationTitle(habit.name)\n", "        .padding()\n        .frame(maxWidth: .infinity)\n        }\n        .navigationTitle(habit.name)\n"),
+          ]:
+              assert text.count(old) == 1, old
+              text = text.replace(old, new)
+          open(path, "w").write(text)
+          PY
+          check fixed
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -103,14 +116,48 @@ jobs:
     steps:
       - shell: bash
         run: |
-          set -u
-          echo "Uploading build $APP_VERSION"
+          mkdir -p "$RUNNER_TEMP/vault/Sources/Vault" && cd "$RUNNER_TEMP/vault"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Vault", targets: [.executableTarget(name: "Vault", linkerSettings: [.linkedLibrary("sqlcipher")])])' > Package.swift
+          echo 'print("ready")' > Sources/Vault/main.swift
+          swift build
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp
         run: |
-          mkdir -p "$RUNNER_TEMP/kit/scripts" && cd "$RUNNER_TEMP/kit"
-          printf '%s\n' '#!/bin/bash' 'echo ready' > scripts/setup.sh
-          ./scripts/setup.sh
+          set +e
+          cat > Tests/HabitCoreTests/OtherCalendarTests.swift <<'SWIFT'
+          import XCTest
+          @testable import HabitCore
+
+          final class OtherCalendarTests: XCTestCase {
+              func testExportedDay() {
+                  let noon = Date(timeIntervalSince1970: 1_798_084_800)
+                  for kind in [Calendar.Identifier.gregorian, .buddhist, .japanese, .persian] {
+                      var calendar = Calendar(identifier: kind)
+                      calendar.timeZone = TimeZone(identifier: "Asia/Bangkok")!
+                      let csv = HabitExport.csv([.init(name: "water", checkIns: [noon])], calendar: calendar)
+                      print("CF sum calendar=\(kind) line=\(csv.split(separator: "\n").last ?? "")")
+                      XCTAssertTrue(csv.contains("water,2026-12-24"))
+                  }
+              }
+          }
+          SWIFT
+          python3 - <<'PY'
+          path = "Sources/HabitCore/HabitExport.swift"
+          text = open(path).read()
+          old = "        let c = calendar.dateComponents([.year, .month, .day], from: date)\n"
+          assert text.count(old) == 1
+          open(path, "w").write(text.replace(old, """        var gregorian = Calendar(identifier: .gregorian)
+                  gregorian.timeZone = calendar.timeZone
+                  let c = gregorian.dateComponents([.year, .month, .day], from: date)
+          """))
+          PY
+          git diff --stat Sources
+          swift test > "$RUNNER_TEMP/csv.txt" 2>&1
+          echo "CF sum rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/csv.txt" | tail -1 | xargs)"
+          grep '^CF sum' "$RUNNER_TEMP/csv.txt" || tail -15 "$RUNNER_TEMP/csv.txt"
+          true
