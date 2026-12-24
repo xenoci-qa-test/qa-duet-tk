@@ -10,45 +10,43 @@ jobs:
       - shell: bash
         run: |
           set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/proto" && cd "$RUNNER_TEMP/proto"
-          printf '%s\n' 'rootProject.name = "proto"' > settings.gradle.kts
-          printf '%s\n' 'repositories { mavenCentral() }' 'val protoc by configurations.creating' 'dependencies { protoc("com.google.protobuf:protoc:3.25.5:osx-aarch_64@exe") }' 'tasks.register("fetchProtoc") {' '    val files = protoc.incoming.files' '    doLast { files.forEach { println("got ${it.name} ${it.length()}") } }' '}' > build.gradle.kts
-          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          gradle="$RUNNER_TEMP/gradle-9.9.4/bin/gradle"
-          measure() {
+          mkdir -p "$RUNNER_TEMP/Tiny/Sources/Tiny" && cd "$RUNNER_TEMP/Tiny"
+          printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Tiny", products: [.library(name: "Tiny", targets: ["Tiny"])], targets: [.target(name: "Tiny")])' > Package.swift
+          printf '%s\n' 'import SwiftUI' 'public struct Badge: View {' '  public init() {}' '  public var body: some View { Text("ok") }' '}' > Sources/Tiny/Badge.swift
+          for place in "macOS" "macOS,variant=Mac Catalyst" "iOS" "iOS Simulator" "watchOS" "watchOS Simulator" "tvOS" "tvOS Simulator" "visionOS" "visionOS Simulator"; do
             s=$SECONDS
-            "$gradle" --console=plain --quiet fetchProtoc > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
-            echo "PB sum $1 rc=$code secs=$((SECONDS - s)) $(grep -E '^got ' "$RUNNER_TEMP/log.txt")"
-            [ $code = 0 ] || grep -E 'Could not|https?://' "$RUNNER_TEMP/log.txt" | head -5 | cut -c 1-250
-          }
-          measure "as is"
-          address=${HTTPS_PROXY#*://}; address=${address%/}; address=${address##*@}
-          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home"
-          [ -n "$address" ] && export GRADLE_OPTS="-Dhttps.proxyHost=${address%:*} -Dhttps.proxyPort=${address##*:}"
-          measure "own Gradle folder"
+            xcodebuild build -scheme Tiny -destination "generic/platform=$place" -destination-timeout 5 -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > log.txt 2>&1
+            code=$?
+            echo "PF sum $place rc=$code secs=$((SECONDS - s)) $([ $code = 0 ] || grep -E 'error:|not installed' log.txt | tail -1 | cut -c 1-250)"
+          done
+          echo "PF sum phones and other simulators: $(xcrun simctl list runtimes | grep -oE '^(iOS|watchOS|tvOS|visionOS) [0-9.]+' | tr '\n' ' ')"
           exit 0
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - &package
-        shell: bash
+      - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Sources/Tax/include" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' 'let package = Package(name: "Shop", targets: [.target(name: "Tax"), .executableTarget(name: "Shop", dependencies: ["Tax"])])' > Package.swift
-          printf '%s\n' 'int tax_rate(void);' 'int tax_total(int price);' > Sources/Tax/include/Tax.h
-          printf '%s\n' '#include "Tax.h"' 'int tax_rate(void) { return 10; }' > Sources/Tax/Tax.c
-          if [ "$GITHUB_JOB" = probe ]; then
-            printf '%s\n' 'final class Cart {' '  static let shared = Cart()' '  var items: [String] = []' '}' > Sources/Shop/Cart.swift
-            printf '%s\n' 'var visits = 0' 'struct Counter {' '  func add() { visits += 1 }' '}' > Sources/Shop/Counter.swift
-            echo 'print(Cart.shared.items.count)' > Sources/Shop/main.swift
-          else
-            printf '%s\n' 'import Tax' 'print(tax_rate())' 'print(tax_total(100))' > Sources/Shop/main.swift
-          fi
-          swift build
+          xcodebuild -downloadComponent MetalToolchain > "$RUNNER_TEMP/download.txt"
+          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '#include <metal_stdlib>' '#include <SwiftUI/SwiftUI_Metal.h>' 'using namespace metal;' '[[ stitchable ]] half4 warm(float2 position, half4 color) {' '  flaot4 tint = float4(1.0, 0.9, 0.8, 1.0);' '  return color * half4(tint);' '}' > App/Warm.metal
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App {' '  var body: some Scene { WindowGroup { Text("Shop").colorEffect(ShaderLibrary.warm()) } }' '}' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          xcodegen generate --quiet
+          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath dd
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - *package
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp/Xcode && xcodegen generate --quiet
+          s=$SECONDS
+          xcodebuild -exportLocalizations -project HabitTracker.xcodeproj -localizationPath "$RUNNER_TEMP/words" -exportLanguage en -exportLanguage ko > "$RUNNER_TEMP/log.txt" 2>&1
+          echo "LO sum export rc=$? secs=$((SECONDS - s))"
+          find "$RUNNER_TEMP/words" -name '*.xliff' -print0 | while IFS= read -r -d '' file; do
+            echo "LO sum ${file##*/} texts=$(grep -c '<trans-unit' "$file") translated=$(grep -c '<target' "$file")"
+          done
+          exit 0
