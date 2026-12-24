@@ -10,52 +10,43 @@ jobs:
       - shell: bash
         run: |
           set +e +o pipefail
-          slow=0
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            [ "$SECONDS" -gt 200 ] && break
-            d=$(mktemp -d); cd "$d"; echo '{"name":"qa","version":"1.0.0","private":true}' > package.json
-            s=$SECONDS
-            npm install --loglevel http --cache "$d/cache" express eslint > log.txt 2>&1
-            t=$((SECONDS - s)); [ "$t" -gt 5 ] && slow=$((slow + 1))
-            echo "SL sum npm try=$i secs=$t"
-            grep -E ' [0-9]{4,}ms' log.txt | sort -t' ' -k6 | head -3 | cut -c1-160
-          done
-          echo "SL sum npm slow=$slow of $i"
-          exit 0
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          cd "$RUNNER_TEMP" || exit 1
-          python3 -m venv v
-          index=$(v/bin/pip config list | sed -n "s/.*index-url='\(.*\)'/\1/p" | head -1); index=${index:-$PIP_INDEX_URL}
-          for name in packaging build delocate; do
-            for way in cache direct; do
-              if [ "$way" = cache ]; then base=${index%/}; else base=https://pypi.org/simple; fi
-              echo "SL sum page=$name way=$way first_byte_s=$(for i in 1 2 3 4; do curl -s -m 30 -o /dev/null -H 'Accept: application/vnd.pypi.simple.v1+json' -w '%{time_starttransfer} ' "$base/$name/"; done)"
+          make_dir() { mkdir -p "$1" && cd "$1" && printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile; }
+          make_dir "$RUNNER_TEMP/look"
+          bundle config list > config.txt 2>&1
+          grep -iA3 mirror config.txt | cut -c1-200
+          mirror=$(grep -oE 'http://artifacts[^" ]*' config.txt | head -1); mirror=${mirror%/}
+          timed() {
+            label=$1; shift; s=$SECONDS
+            "$@" > log.txt 2>&1 &
+            pid=$!
+            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 40 ]; do sleep 1; done
+            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; echo "WA sum $label stopped by me after 40s"; else wait "$pid"; echo "WA sum $label rc=$? secs=$((SECONDS - s)) from=$(grep -oE 'https?://[^ ]*' log.txt | head -1)"; fi
+          }
+          make_dir "$RUNNER_TEMP/one"; timed "new user home" env BUNDLE_USER_HOME="$PWD/home" bundle lock
+          names=$(sed -n 's/^    \([a-zA-Z0-9_.-]*\) (.*/\1/p' Gemfile.lock | sort -u | head -50)
+          echo "WA sum names=$(echo "$names" | wc -l | tr -d ' ') mirror_found=$([ -n "$mirror" ] && echo yes || echo no)"
+          for base in "$mirror" https://rubygems.org; do
+            [ -z "$base" ] && continue
+            for together in 1 5 25; do
+              s=$SECONDS
+              times=$(echo "$names" | xargs -P "$together" -I{} curl -s -m 40 -o /dev/null -w '%{http_code} %{time_total}\n' "$base/info/{}")
+              echo "WA sum pages=50 together=$together from=${base#*//} secs=$((SECONDS - s)) $(echo "$times" | awk '{n[$1]++; t+=$2; if ($2>m) m=$2} END {for (c in n) printf "code%s=%d ", c, n[c]; printf "avg=%.2f max=%.2f", t/NR, m}')"
             done
           done
-          for i in 1 2 3 4 5; do
-            s=$SECONDS; v/bin/pip download -q --no-cache-dir -d "d$i" cibuildwheel > /dev/null 2>&1
-            echo "SL sum pip cache try=$i rc=$? secs=$((SECONDS - s))"
-          done
+          make_dir "$RUNNER_TEMP/two"
+          bundle config unset --global mirror.https://rubygems.org
+          bundle config unset --global mirror.https://rubygems.org/
+          timed "after bundle config unset" env BUNDLE_USER_CACHE="$PWD/cache" bundle lock
           exit 0
   tool:
+    needs: app
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          set +e +o pipefail
-          for i in 1 2 3 4 5 6 7 8; do
-            [ "$SECONDS" -gt 200 ] && break
-            d=$(mktemp -d); cd "$d"
-            printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile
-            s=$SECONDS
-            BUNDLE_USER_CACHE="$d/cache" bundle lock > log.txt 2>&1
-            echo "SL sum bundle try=$i rc=$? secs=$((SECONDS - s)) gems=$(grep -cE '^    [a-z]' Gemfile.lock 2> /dev/null)"
-          done
-          exit 0
+          mkdir -p "$RUNNER_TEMP/f/fastlane" && cd "$RUNNER_TEMP/f"
+          printf '%s\n' 'platform :ios do' '  lane :beta do' '    puts "hello"' '  end' 'end' > fastlane/Fastfile
+          export FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_OPT_OUT_USAGE=1
+          fastlane ios beta
+          fastlane ios release
