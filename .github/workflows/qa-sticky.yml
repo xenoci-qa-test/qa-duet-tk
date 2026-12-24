@@ -1,16 +1,38 @@
 name: qa-sticky
-on:
-  workflow_dispatch:
-    inputs:
-      n:
-        description: run number
-        default: "1"
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: write
-env:
-  N: ${{ inputs.n }}
 jobs:
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          printf '%s\n' 'import os, sys' 't = int(sys.argv[2]) * 10**9 + 900000000' 'os.utime(sys.argv[1], ns=(t, t))' > "$RUNNER_TEMP/settime.py"
+          for place in "$HOME/.xenoci-disk/home" "$GITHUB_WORKSPACE"; do
+            d="$place/qa-times"; mkdir -p "$d/Sources/Say"; cd "$d" || continue
+            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Say", targets: [.executableTarget(name: "Say")])' > Package.swift
+            f=Sources/Say/main.swift
+            old=0; good=0
+            for i in 1 2 3 4 5 6; do
+              echo "print(\"a$i\")" > "$f"
+              swift build > one.log 2>&1
+              [ "$(.build/debug/Say)" = "a$i" ] || { echo "SS sum place=$place try=$i first build did not take a$i"; continue; }
+              good=$((good + 1))
+              sec=$(stat -f %m "$f")
+              echo "print(\"b$i\")" > "$f"
+              python3 -I "$RUNNER_TEMP/settime.py" "$f" "$sec"
+              swift build > two.log 2>&1; rc=$?
+              got=$(.build/debug/Say)
+              [ "$got" = "b$i" ] || old=$((old + 1))
+              echo "SS sum place=$place try=$i rc=$rc wanted=b$i got=$got"
+            done
+            echo "SS sum place=$place old_code=$old of $good"
+          done
+          rm -rf "$HOME/.xenoci-disk/home/qa-times"
+          exit 0
   app:
     runs-on: xenobox-macos-latest
     timeout-minutes: 5
@@ -21,54 +43,23 @@ jobs:
           set +e +o pipefail
           cd HabitApp || exit 1
           kept="$HOME/.xenoci-disk/home/.qa-sticky-run"
-          echo "ST sum n=$N chip=$(sysctl -n machdep.cpu.brand_string) previous=$(cat "$kept" 2> /dev/null || echo none) yarn=$(command -v yarn > /dev/null && echo yes || echo no)"
-          s=$SECONDS
-          xcodebuild test -scheme HabitCore -destination 'platform=macOS' > "$RUNNER_TEMP/t.log" 2>&1
-          rc=$?
-          echo "ST sum n=$N test rc=$rc secs=$((SECONDS - s)) compiles=$(grep -c '^SwiftCompile' "$RUNNER_TEMP/t.log") $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/t.log" | tail -1)"
-          [ "$rc" = 0 ] || grep -E 'error:' "$RUNNER_TEMP/t.log" | head -10
-          echo "run$N" > "$kept"
-          exit "$rc"
-  probe:
-    if: inputs.n == '1'
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 5
-    steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          id=$(xcrun simctl list devices available | grep -F "    iPhone Duo (" | tail -1 | grep -oE '[0-9A-F-]{36}')
-          echo "DP sum found=${id:-none}"
-          [ -n "$id" ] || exit 0
-          s=$SECONDS
-          xcrun simctl bootstatus "$id" -b > "$RUNNER_TEMP/boot.txt" 2>&1
-          echo "DP sum boot rc=$? secs=$((SECONDS - s))"
-          grep -iE 'fail|error' "$RUNNER_TEMP/boot.txt" | head -5
-          xcrun simctl io "$id" enumerate 2>&1 | grep -iE 'class|display|screen|width|height|power' | sort | uniq -c | head -40
-          for try in 1 2 3; do
-            for d in default internal external; do
-              f="$RUNNER_TEMP/$d-$try.png"
-              if [ "$d" = default ]; then out=$(xcrun simctl io "$id" screenshot "$f" 2>&1); else out=$(xcrun simctl io "$id" screenshot --display="$d" "$f" 2>&1); fi
-              echo "DP sum try=$try display=$d rc=$? bytes=$(stat -f %z "$f" 2> /dev/null || echo 0) $(echo "$out" | tr '\n' ' ' | cut -c1-300)"
-            done
-            sleep 5
+          echo "ST sum previous=$(cat "$kept" 2> /dev/null || echo none)"
+          for step in unchanged edited; do
+            [ "$step" = edited ] && echo 'func qaStickyExtra() -> Int { 7 }' >> Sources/HabitCore/MonthGrid.swift
+            s=$SECONDS
+            xcodebuild test -scheme HabitCore -destination 'platform=macOS' > "$RUNNER_TEMP/t.log" 2>&1
+            echo "ST sum step=$step rc=$? secs=$((SECONDS - s)) compiles=$(grep -c '^SwiftCompile' "$RUNNER_TEMP/t.log")"
           done
-          xcrun simctl shutdown "$id"
+          echo run3 > "$kept"
           exit 0
   tool:
-    needs: app
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
         run: |
-          if [ "$N" = 1 ]; then
-            gh workflow run qa-sticky.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=2
-            exit 0
-          fi
-          mkdir -p "$RUNNER_TEMP/Store/Sources/Store" && cd "$RUNNER_TEMP/Store"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Store", targets: [.target(name: "Store")])' > Package.swift
-          printf '%s\n' 'final class Cart {' '  var items = 0' '}' '' 'let sharedCart = Cart()' > Sources/Store/Store.swift
-          swift build
+          cd HabitApp
+          xcodebuild build -scheme HabitCore -destination 'platform=macOS'
