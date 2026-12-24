@@ -1,0 +1,73 @@
+name: qa-build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          tick() { python3 -c 'import time; time.sleep(1 - time.time() % 1)'; }
+          for place in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" /tmp; do
+            d="$place/qa-times"; mkdir -p "$d/Sources/Say"; cd "$d" || continue
+            fs=$(df "$d" | tail -1 | awk '{print $1}'); fs=$(mount | grep "^$fs on" | sed 's/.*(//; s/,.*//')
+            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Say", targets: [.executableTarget(name: "Say")])' > Package.swift
+            f=Sources/Say/main.swift
+            echo 'print("v0")' > "$f"
+            swift build > first.log 2>&1; rc=$?
+            echo "FT sum place=$place fs=$fs first rc=$rc fraction_ns=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns % 10**9)' "$f")"
+            [ "$rc" = 0 ] || { tail -5 first.log; continue; }
+            missed=0; tries=0
+            for wait in 0.2 0.4 0.6 0.8; do
+              tick
+              echo 'print("v1")' > "$f"
+              swift build > one.log 2>&1 &
+              sleep "$wait"
+              echo 'print("v2")' > "$f"
+              wait
+              swift build > two.log 2>&1; rc=$?
+              got=$(.build/debug/Say)
+              tries=$((tries + 1)); [ "$got" = v2 ] || missed=$((missed + 1))
+              echo "FT sum place=$place wait=$wait build rc=$rc wanted=v2 got=$got"
+            done
+            echo "FT sum place=$place fs=$fs missed=$missed of $tries"
+          done
+          exit 0
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          cd HabitApp/Xcode || exit 1
+          id=$(xcrun simctl list devices available | grep -F "    iPhone Duo (" | tail -1 | grep -oE '[0-9A-F-]{36}')
+          echo "DD sum found=${id:-none}"
+          [ -n "$id" ] || exit 0
+          xcrun simctl boot "$id"
+          xcodegen generate > /dev/null
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1 || { grep error: "$RUNNER_TEMP/b.log" | head; exit 1; }
+          app=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          bid=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+          xcrun simctl install "$id" "$app"
+          xcrun simctl launch "$id" "$bid"
+          sleep 8
+          for d in 1 3; do
+            f="$RUNNER_TEMP/duo-$d.png"
+            s=$SECONDS
+            xcrun simctl io "$id" screenshot --display="$d" "$f" 2> "$RUNNER_TEMP/e.txt"
+            echo "DD sum display=$d rc=$? secs=$((SECONDS - s)) bytes=$(stat -f %z "$f" 2> /dev/null || echo 0) size=$(sips -g pixelWidth -g pixelHeight "$f" 2> /dev/null | awk '/pixel/{printf "%s ", $2}') $(tail -1 "$RUNNER_TEMP/e.txt" | cut -c1-200)"
+          done
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duo-pictures
+          path: ${{ runner.temp }}/duo-*.png
+          if-no-files-found: ignore
