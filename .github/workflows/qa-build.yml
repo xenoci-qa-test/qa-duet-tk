@@ -1,41 +1,42 @@
 name: qa-build
-on:
-  workflow_dispatch:
-    inputs:
-      n:
-        default: "1"
+on: workflow_dispatch
 permissions:
   contents: read
-  actions: write
-env:
-  N: ${{ inputs.n || '1' }}
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 12
     steps:
-      - &mark
-        shell: bash
+      - shell: bash
         run: |
-          file="$HOME/.xenoci-disk/home/qa-mark-$GITHUB_JOB.txt"
-          got=$(cat "$file" 2> /dev/null || echo none)
-          want=$((N - 1))
-          if [ "$N" = 1 ]; then state=start; elif [ "$got" = "$want" ]; then state=kept; else state=LOST; fi
-          echo "KP sum run=$N job=$GITHUB_JOB state=$state found=$got wanted=$want"
-          if [ "$N" = 5 ]; then rm -f "$file"; else echo "$N" > "$file"; fi
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 4
-    steps:
-      - *mark
+          set +e +o pipefail
+          cd "$RUNNER_TEMP" || exit 1
+          export RCT_NO_LAUNCH_PACKAGER=1 CI=true
+          stage() {
+            label=$1; shift; s=$SECONDS
+            "$@" > "$RUNNER_TEMP/$label.txt" 2>&1; rc=$?
+            echo "RN sum stage=$label rc=$rc secs=$((SECONDS - s))"
+            if [ "$rc" != 0 ]; then tail -25 "$RUNNER_TEMP/$label.txt" | cut -c1-260; exit 1; fi
+          }
+          stage create npx --yes @react-native-community/cli@latest init Shop --skip-install --skip-git-init --install-pods false < /dev/null
+          cd Shop || exit 1
+          stage npm npm install --no-audit --no-fund
+          grep -E '"react-native":' package.json
+          stage javascript npx react-native bundle --platform ios --dev false --entry-file index.js --bundle-output "$RUNNER_TEMP/main.jsbundle"
+          cd ios || exit 1
+          stage pods pod install
+          stage build xcodebuild build -workspace Shop.xcworkspace -scheme Shop -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" ONLY_ACTIVE_ARCH=YES
+          echo "RN sum compiled=$(grep -cE '^(CompileC|SwiftCompile) ' "$RUNNER_TEMP/build.txt") app=$(du -sh "$RUNNER_TEMP"/dd/Build/Products/*/Shop.app | cut -f1) pods=$(du -sh Pods | cut -f1) node_modules=$(du -sh ../node_modules | cut -f1)"
+          touch ../App.tsx Shop/AppDelegate.swift
+          stage again xcodebuild build -workspace Shop.xcworkspace -scheme Shop -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" ONLY_ACTIVE_ARCH=YES
   tool:
-    needs: [app, probe]
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - *mark
-      - if: env.N != '5'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run qa-build.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/ts/src" && cd "$RUNNER_TEMP/ts"
+          echo '{"name":"shop","private":true}' > package.json
+          printf '%s\n' 'export function total(prices: number[]): number {' '  return prices.reduce((sum, price) => sum + price, 0);' '}' '' 'const label: string = total([1200, 3400]);' 'console.log(label);' > src/cart.ts
+          npm install --silent --no-audit --no-fund typescript
+          npx tsc --noEmit --strict --target es2022 src/cart.ts
