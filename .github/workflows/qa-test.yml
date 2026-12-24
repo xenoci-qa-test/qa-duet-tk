@@ -5,7 +5,7 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 7
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v5
       - shell: bash
@@ -13,55 +13,54 @@ jobs:
         run: |
           set +e
           xcodegen generate --quiet
-          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
-          app=dev.minjun.habittracker
-          xcrun simctl boot "$phone"
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination "id=$phone" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "PR sum build rc=$?"
-          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
-          xcrun simctl bootstatus "$phone" > /dev/null
-          xcrun simctl install "$phone" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/HabitTracker.app"
-          echo "PR sum devtools=$(DevToolsSecurity -status 2>&1 | head -1) sudo=$(sudo -n true 2>/dev/null && echo yes || echo no)"
-          open_app() {
-            xcrun simctl terminate "$phone" "$app" 2>/dev/null
-            pid=$(xcrun simctl launch "$phone" "$app" | awk '{print $NF}')
-            sleep 6
-          }
-          try() {
-            name=$1; limit=$2; shift 2
-            begin=$SECONDS
-            perl -e 'alarm shift @ARGV; exec @ARGV' "$limit" "$@" > "$RUNNER_TEMP/$name.txt" 2>&1
-            echo "PR sum tool=$name rc=$? secs=$((SECONDS - begin)) lines=$(wc -l < "$RUNNER_TEMP/$name.txt" | xargs) app_alive=$(ps -p "$pid" -o comm= | wc -l | xargs)"
-          }
-          open_app
-          try trace 60 xcrun xctrace record --template 'Time Profiler' --device "$phone" --attach "$pid" --time-limit 5s --no-prompt --output "$RUNNER_TEMP/app.trace"
-          tail -3 "$RUNNER_TEMP/trace.txt" | sed 's/^/PR sum /'
-          try export 60 xcrun xctrace export --input "$RUNNER_TEMP/app.trace" --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
-          echo "PR sum profile_rows=$(grep -o '<row>' "$RUNNER_TEMP/export.txt" | wc -l | xargs)"
-          open_app
-          try leaks_sudo 40 sudo -n leaks "$pid"
-          grep -E 'leaks for|Physical footprint:' "$RUNNER_TEMP/leaks_sudo.txt" | head -3 | sed 's/^/PR sum /'
-          open_app
-          try leaks_in_phone 40 xcrun simctl spawn "$phone" leaks "$pid"
-          grep -E 'leaks for|Physical footprint:' "$RUNNER_TEMP/leaks_in_phone.txt" | head -3 | sed 's/^/PR sum /'
-          tail -2 "$RUNNER_TEMP/leaks_sudo.txt" "$RUNNER_TEMP/leaks_in_phone.txt" | cut -c1-200 | sed 's/^/PR sum /'
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" -configuration Release CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.txt" 2>&1
+          echo "SB sum build rc=$?"
+          cat > "$RUNNER_TEMP/look.py" <<'PY'
+          import pathlib, plistlib, sys
+
+          app = pathlib.Path(sys.argv[1])
+          def load(path):
+              return plistlib.loads((path / "Info.plist").read_bytes())
+          def say(name, value):
+              print("SB sum", name, value)
+
+          info = load(app)
+          say("families", info.get("UIDeviceFamily"))
+          say("icon_name", info.get("CFBundleIconName") or info.get("CFBundleIcons"))
+          say("asset_catalog", (app / "Assets.car").exists())
+          say("orientations", len(info.get("UISupportedInterfaceOrientations", [])))
+          say("orientations_ipad", len(info.get("UISupportedInterfaceOrientations~ipad", [])))
+          say("full_screen", info.get("UIRequiresFullScreen"))
+          say("launch_screen", "UILaunchScreen" in info)
+          say("encryption_answer", info.get("ITSAppUsesNonExemptEncryption"))
+          say("privacy_files", [str(p.relative_to(app)) for p in app.rglob("PrivacyInfo.xcprivacy")])
+          say("languages", [p.name for p in app.glob("*.lproj")])
+          for part in [app, *app.glob("PlugIns/*.appex")]:
+              data = load(part)
+              text = b"".join(p.read_bytes() for p in part.iterdir() if p.is_file())
+              say(part.name, dict(version=data.get("CFBundleShortVersionString"), build=data.get("CFBundleVersion"), minimum=data.get("MinimumOSVersion"), user_defaults=b"NSUserDefaults" in text))
+          PY
+          python3 "$RUNNER_TEMP/look.py" "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/HabitTracker.app"
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
         run: |
-          xcodegen generate --quiet
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTraker -destination 'generic/platform=iOS Simulator'
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
+          printf '%s\n' 'public func total(_ prices: [Int]) -> Int { prices.reduce(1, +) }' > Sources/Shop/Total.swift
+          printf '%s\n' 'import XCTest' '@testable import Shop' '' 'final class TotalTests: XCTestCase {' '    func testEmpty() { XCTAssertGreaterThan(total([]), 0) }' '    func testTwoCoffees() { XCTAssertEqual(total([4, 4]), 8, "two coffees") }' '}' > Tests/ShopTests/TotalTests.swift
+          xcodebuild test -scheme Shop -destination 'platform=macOS' | xcbeautify
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/notes" && cd "$RUNNER_TEMP/notes"
-          printf '%s\n' 'def total(prices):' '    result = 0' '    for price in prices' '        result += price' '    return result' > notes.py
-          python3 notes.py
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
+          printf '%s\n' 'public func total(_ prices: [Int]) -> Int { prices.reduce(1, +) }' > Sources/Shop/Total.swift
+          printf '%s\n' 'import XCTest' '@testable import Shop' '' 'final class TotalTests: XCTestCase {' '    func testEmpty() { XCTAssertGreaterThan(total([]), 0) }' '    func testTwoCoffees() { XCTAssertEqual(total([4, 4]), 8, "two coffees") }' '}' > Tests/ShopTests/TotalTests.swift
+          xcodebuild test -scheme Shop -destination 'platform=macOS' 2>&1 | tee build.log | xcbeautify --quiet || { grep -E 'error:' build.log | sort -u; exit 1; }
