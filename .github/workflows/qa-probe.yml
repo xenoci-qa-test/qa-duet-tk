@@ -5,50 +5,48 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp/Xcode
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          url=https://github.com/wordpress-mobile/WordPress-iOS.git
-          measure() {
-            local kind=$1; shift
-            local dir="$RUNNER_TEMP/$kind" begin=$(date +%s)
-            git clone --quiet "$@" "$url" "$dir" 2> "$RUNNER_TEMP/$kind.txt"
-            local rc=$? secs=$(($(date +%s) - begin))
-            local count=$(git -C "$dir" rev-list --count HEAD)
-            local mb=$(du -sm "$dir/.git" | cut -f1)
-            echo "BR sum kind=$kind rc=$rc secs=$secs build_number=$count git_mb=$mb"
-            [ "$rc" = 0 ] || tail -3 "$RUNNER_TEMP/$kind.txt"
-            rm -rf "$dir"
-          }
-          measure latest --depth 1
-          measure history --filter=blob:none
-          measure whole --single-branch
+          get="$RUNNER_TEMP/get"
+          mkdir -p "$get"
+          gh release download --repo peripheryapp/periphery --pattern 'periphery-*.zip' --dir "$get"
+          ls "$get"
+          for zip in "$get"/*.zip; do unzip -q -o "$zip" -d "$get/out"; done
+          scan=$(find "$get/out" -type f -name periphery -perm +111 | head -1)
+          [ -n "$scan" ] || { echo "PE sum no program found"; exit 0; }
+          echo "PE sum version=$("$scan" version)"
+          xcodegen generate --quiet
+          begin=$(date +%s)
+          "$scan" scan --disable-update-check --quiet --project HabitTracker.xcodeproj --schemes HabitTracker -- -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/unused.txt" 2> "$RUNNER_TEMP/scan.txt"
+          rc=$?
+          echo "PE sum scan rc=$rc secs=$(($(date +%s) - begin)) unused=$(grep -c 'warning:' "$RUNNER_TEMP/unused.txt")"
+          [ "$rc" = 0 ] || tail -8 "$RUNNER_TEMP/scan.txt"
+          sed "s#$GITHUB_WORKSPACE/##" "$RUNNER_TEMP/unused.txt" | grep 'warning:' | sed 's/warning:/unused:/' | head -25
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
-        env:
-          COCOAPODS_DISABLE_STATS: "true"
         run: |
-          mkdir -p "$RUNNER_TEMP/pods" && cd "$RUNNER_TEMP/pods"
-          write() {
-            printf '%s\n' "install! 'cocoapods', :integrate_targets => false" "platform :ios, '15.0'" "target 'Shop' do" "  use_frameworks!" "  pod 'Alamofire', '$1'" "end" > Podfile
-          }
-          write 5.9.1
-          pod install
-          write 5.10.2
-          pod install --deployment
+          mkdir -p "$RUNNER_TEMP/next/Sources/Next" && cd "$RUNNER_TEMP/next"
+          printf '%s\n' '// swift-tools-version:9.0' 'import PackageDescription' 'let package = Package(name: "Next", targets: [.target(name: "Next")])' > Package.swift
+          echo 'public let ready = true' > Sources/Next/Next.swift
+          swift build
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp
         run: |
-          git init -q "$RUNNER_TEMP/shop" && cd "$RUNNER_TEMP/shop"
-          printf '[submodule "PrivateKit"]\n\tpath = PrivateKit\n\turl = https://github.com/xenoci-qa-test/private-kit.git\n' > .gitmodules
-          git update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,PrivateKit
-          git submodule update --init --depth 1
+          swift test --filter HabitCoreTests.StreakRulesTests
+          echo "NT sum the step went on, rc=0"
