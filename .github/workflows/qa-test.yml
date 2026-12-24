@@ -5,51 +5,41 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
-    env:
-      FASTLANE_SKIP_UPDATE_CHECK: "1"
-      FASTLANE_OPT_OUT_USAGE: "1"
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
       - shell: bash
         run: |
-          mkdir -p fastlane
-          printf '%s\n' 'lane :check do' '  run_tests(package_path: "HabitApp", scheme: "HabitCore", device: "iPhone 17", output_directory: File.expand_path("../report"), output_types: "junit", result_bundle: true)' 'end' > fastlane/Fastfile
-          for try in 1 2; do
-            s=$SECONDS
-            fastlane check > "$RUNNER_TEMP/log$try.txt" 2>&1 || { tail -30 "$RUNNER_TEMP/log$try.txt"; exit 1; }
-            echo "PF sum fastlane tests try=$try secs=$((SECONDS - s)) $(grep -oE 'Executed 1[0-9]+ tests, with [0-9]+ failures' "$RUNNER_TEMP/log$try.txt" | tail -1) files=$(ls report | tr '\n' ' ')"
-          done
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 6
-    steps:
-      - shell: bash
-        run: |
           set +e +o pipefail
-          cd "$RUNNER_TEMP" || exit 1
-          printf '%s\n' '#include <stdio.h>' '#include <time.h>' 'double hotLoop(void) { double x = 0; for (long i = 1; i < 200000000; i++) x += 1.0 / i; return x; }' 'int main(void) { time_t end = time(0) + 6; double s = 0; while (time(0) < end) s += hotLoop(); printf("%f\n", s); }' > busy.c
-          clang -g -O1 busy.c -o busy
-          xcrun xctrace list templates | tr '\n' ',' | cut -c1-400; echo
-          for template in "Time Profiler" "CPU Counters" "Allocations"; do
-            name=$(echo "$template" | tr -d ' ')
+          cd HabitApp/Xcode && mkdir UITests
+          printf '%s\n' 'name: HabitTracker' 'include: [project.yml]' 'targets:' '  HabitUITests:' '    type: bundle.ui-testing' '    platform: iOS' '    sources: [UITests]' '    dependencies: [{target: HabitTracker}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' 'schemes:' '  ScreenTests:' '    build: {targets: {HabitTracker: all, HabitUITests: [test]}}' '    test: {targets: [HabitUITests]}' > ui.yml
+          printf '%s\n' 'import XCTest' 'final class AuditTests: XCTestCase {' '  func testAudit() throws {' '    let app = XCUIApplication()' '    app.launch()' '    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))' '    try app.performAccessibilityAudit { issue in' '      print("UI issue \(issue.compactDescription) | \(issue.element?.label ?? "-")")' '      return true' '    }' '  }' '}' > UITests/AuditTests.swift
+          xcodegen generate --quiet --spec ui.yml
+          for size in large accessibility-extra-large; do
+            phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
+            xcrun simctl boot "$phone" 2> /dev/null; xcrun simctl bootstatus "$phone" > /dev/null
+            xcrun simctl ui "$phone" content_size "$size"
             s=$SECONDS
-            xcrun xctrace record --template "$template" --time-limit 5s --output "$name.trace" --launch -- "$PWD/busy" > "$name.txt" 2>&1 &
-            pid=$!
-            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 70 ]; do sleep 1; done
-            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; rc=stopped; else wait "$pid"; rc=$?; fi
-            hot=$(xcrun xctrace export --input "$name.trace" --xpath '/trace-toc/run[1]/data/table[@schema="time-profile"]' 2> /dev/null | grep -c hotLoop)
-            echo "PF sum trace=$name rc=$rc secs=$((SECONDS - s)) size=$(du -sh "$name.trace" 2> /dev/null | cut -f1) hot_lines=$hot"
-            grep -iE 'error|fail|not supported|unable' "$name.txt" | head -3 | cut -c1-200
+            xcodebuild test -project HabitTracker.xcodeproj -scheme ScreenTests -destination "id=$phone" > "$RUNNER_TEMP/$size.txt" 2>&1
+            echo "UI sum audit text=$size rc=$? secs=$((SECONDS - s)) issues=$(grep -c 'UI issue' "$RUNNER_TEMP/$size.txt")"
+            grep 'UI issue' "$RUNNER_TEMP/$size.txt" | sort | uniq -c | sort -rn | head -12 | cut -c1-160
+            grep -E 'error:' "$RUNNER_TEMP/$size.txt" | head -4 | cut -c1-240
           done
           exit 0
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          cd "$RUNNER_TEMP"
-          printf '%s\n' '#include <stdlib.h>' '#include <string.h>' 'void loadPhoto(void) { char *photo = malloc(4096); memset(photo, 1, 4096); }' 'int main(void) { for (int i = 0; i < 50; i++) loadPhoto(); return 0; }' > photos.c
-          clang -g -O0 photos.c -o photos
-          MallocStackLogging=1 leaks --atExit -- ./photos
+          cd HabitApp/Xcode && mkdir UITests
+          printf '%s\n' 'name: HabitTracker' 'include: [project.yml]' 'targets:' '  HabitUITests:' '    type: bundle.ui-testing' '    platform: iOS' '    sources: [UITests]' '    dependencies: [{target: HabitTracker}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' 'schemes:' '  ScreenTests:' '    build: {targets: {HabitTracker: all, HabitUITests: [test]}}' '    test: {targets: [HabitUITests]}' > ui.yml
+          printf '%s\n' 'import XCTest' 'final class PayTests: XCTestCase {' '  func testPayButton() {' '    let app = XCUIApplication()' '    app.launch()' '    XCTAssertTrue(app.buttons["Pay now"].waitForExistence(timeout: 3), "the Pay now button is missing")' '  }' '}' > UITests/PayTests.swift
+          xcodegen generate --quiet --spec ui.yml
+          xcodebuild test -project HabitTracker.xcodeproj -scheme ScreenTests -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -resultBundlePath "$RUNNER_TEMP/ui.xcresult"
+      - if: always()
+        shell: bash
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/files" || true
+          echo "UI sum saved files=$(find "$RUNNER_TEMP/files" -type f | wc -l | tr -d ' ') kinds=$(find "$RUNNER_TEMP/files" -type f | sed 's/.*\.//' | sort | uniq -c | tr -s ' \n' ' ') size=$(du -sh "$RUNNER_TEMP/files" | cut -f1)"
