@@ -5,7 +5,7 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v5
       - shell: bash
@@ -13,32 +13,17 @@ jobs:
         run: |
           set +e
           xcodegen generate --quiet
-          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
-          app=dev.minjun.habittracker
-          xcrun simctl boot "$phone"
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination "id=$phone" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "PR sum build rc=$?"
-          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
-          xcrun simctl bootstatus "$phone" > /dev/null
-          xcrun simctl install "$phone" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/HabitTracker.app"
-          pid=$(xcrun simctl launch "$phone" "$app" | awk '{print $NF}')
-          sleep 8
-          echo "PR sum app pid=$pid alive=$(ps -p "$pid" -o comm= | wc -l | xargs)"
-          try() {
-            name=$1; shift
-            begin=$SECONDS
-            perl -e 'alarm 60; exec @ARGV' "$@" > "$RUNNER_TEMP/$name.txt" 2>&1
-            echo "PR sum tool=$name rc=$? secs=$((SECONDS - begin)) lines=$(wc -l < "$RUNNER_TEMP/$name.txt" | xargs)"
-          }
-          try leaks leaks "$pid"
-          grep -E 'leaks for|Physical footprint' "$RUNNER_TEMP/leaks.txt" | head -4 | sed 's/^/PR sum /'
-          try footprint footprint "$pid"
-          grep -i 'footprint:' "$RUNNER_TEMP/footprint.txt" | head -2 | sed 's/^/PR sum /'
-          try sample sample "$pid" 2 -file "$RUNNER_TEMP/sample.out"
-          try trace xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 5s --no-prompt --output "$RUNNER_TEMP/app.trace"
-          tail -3 "$RUNNER_TEMP/trace.txt" | sed 's/^/PR sum /'
-          try export xcrun xctrace export --input "$RUNNER_TEMP/app.trace" --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
-          echo "PR sum profile_rows=$(grep -o '<row>' "$RUNNER_TEMP/export.txt" | wc -l | xargs)"
+          for setup in Debug Release; do
+            xcodebuild clean build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" -configuration $setup CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/$setup.txt" 2>&1
+            echo "WN sum setup=$setup rc=$? warnings=$(grep -c 'warning:' "$RUNNER_TEMP/$setup.txt")"
+            grep 'warning:' "$RUNNER_TEMP/$setup.txt" | sort -u | cut -c1-300 | head -8 | sed 's/^/WN sum /'
+          done
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd6" SWIFT_VERSION=6 CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/six.txt" 2>&1
+          echo "WN sum swift6_app rc=$? errors=$(grep 'error:' "$RUNNER_TEMP/six.txt" | sort -u | wc -l | xargs)"
+          cd ..
+          swift build -Xswiftc -swift-version -Xswiftc 6 > "$RUNNER_TEMP/core.txt" 2>&1
+          echo "WN sum swift6_core rc=$? errors=$(grep -E 'swift:[0-9]+:[0-9]+: error:' "$RUNNER_TEMP/core.txt" | sort -u | wc -l | xargs)"
+          grep -hE 'swift:[0-9]+:[0-9]+: error:' "$RUNNER_TEMP/six.txt" "$RUNNER_TEMP/core.txt" | sed 's/.*HabitApp/HabitApp/' | sort -u | cut -c1-260 | head -10 | sed 's/^/WN sum /'
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -46,15 +31,17 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/web" && cd "$RUNNER_TEMP/web"
-          echo '{ "name": "web", "version": "1.0.0", "scripts": { "build": "echo build" } }' > package.json
-          npm run build
-          npm run release
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop")])' > Package.swift
+          printf '%s\n' 'public func total() -> Int {' '    let price: Int = "four"' '    return price' '}' > Sources/Shop/Total.swift
+          xcodebuild build -scheme Shop -destination 'generic/platform=iOS Simulator' | xcbeautify --renderer terminal
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/store" && cd "$RUNNER_TEMP/store"
-          bundle exec fastlane beta
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop")])' > Package.swift
+          printf '%s\n' 'public func total() -> Int {' '    let price: Int = "four"' '    return price' '}' > Sources/Shop/Total.swift
+          xcodebuild build -scheme Shop -destination 'generic/platform=iOS Simulator' 2>&1 | tee build.log | xcbeautify --quiet || { grep -E 'error:' build.log | sort -u; exit 1; }
