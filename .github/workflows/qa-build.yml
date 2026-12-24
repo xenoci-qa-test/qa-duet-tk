@@ -5,42 +5,57 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - shell: bash
+      - &begin
+        shell: bash
         run: |
-          set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App {' '  #if DEBUG' '  let mode = "mode-is-debug"' '  #else' '  let mode = "mode-is-release"' '  #endif' '  var body: some Scene { WindowGroup { Text(mode) } }' '}' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          xcodegen generate --quiet
-          for name in Debug Release Staging debug; do
-            s=$SECONDS
-            xcodebuild build -project Shop.xcodeproj -scheme Shop -configuration "$name" -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath "dd-$name" > log.txt 2>&1
-            code=$?
-            text=$(find "dd-$name/Build/Products" -type f \( -name Shop -o -name '*.dylib' \) -exec strings - {} + 2> /dev/null | grep -oE 'mode-is-[a-z]+' | sort -u | tr '\n' ' ')
-            echo "CF sum asked=$name rc=$code secs=$((SECONDS - s)) folder=$(ls "dd-$name/Build/Products" 2> /dev/null | grep iphonesimulator | tr '\n' ' ') built=$text mentions=$(grep -ciE "configuration.*$name|$name.*configuration" log.txt)"
-            grep -iE '(warning|note|error):.*config' log.txt | head -2 | cut -c 1-250
-          done
-          exit 0
+          rm -rf "$RUNNER_TEMP/big" && mkdir -p "$RUNNER_TEMP/big"
+          dd if=/dev/urandom of="$RUNNER_TEMP/big/build.bin" bs=1048576 count=100 2> /dev/null
+          echo "start=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: usual
+          path: ${{ runner.temp }}/big
+          retention-days: 1
+          compression-level: 0
+      - shell: bash
+        run: echo "UQ sum usual 100MB secs=$(($(date +%s) - start))"
+      - *begin
+      - uses: actions/upload-artifact@v5
+        env:
+          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "2"
+        with:
+          name: two-at-a-time
+          path: ${{ runner.temp }}/big
+          retention-days: 1
+          compression-level: 0
+      - shell: bash
+        run: echo "UQ sum two at a time 100MB secs=$(($(date +%s) - start))"
+      - *begin
+      - uses: actions/upload-artifact@v5
+        env:
+          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
+        with:
+          name: thirty-two-at-a-time
+          path: ${{ runner.temp }}/big
+          retention-days: 1
+          compression-level: 0
+      - shell: bash
+        run: echo "UQ sum thirty-two at a time 100MB secs=$(($(date +%s) - start))"
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/flows"
-          printf '%s\n' 'appId: dev.qa.shop' '---' '- launchApp' > "$RUNNER_TEMP/flows/open.yaml"
-          maestro test "$RUNNER_TEMP/flows/open.yaml"
+      - uses: actions/checkout@v5
+        with:
+          ref: release/9.9.9
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - shell: bash
+        timeout-minutes: 1
         run: |
-          cd "$RUNNER_TEMP"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=QA throwaway" -keyout qa.key -out qa.crt 2> /dev/null
-          openssl pkcs12 -export -inkey qa.key -in qa.crt -name qa -passout pass:right -out qa.p12
-          security create-keychain -p qa qa.keychain-db
-          security unlock-keychain -p qa qa.keychain-db
-          security import qa.p12 -k qa.keychain-db -P wrong -T /usr/bin/codesign
+          echo "waiting for the test server"
+          sleep 90
