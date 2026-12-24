@@ -5,48 +5,89 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
         run: |
           set +e
-          cat > Tests/HabitCoreTests/LongHistoryTests.swift <<'SWIFT'
+          mkdir -p UITests
+          cat > UITests/AuditTests.swift <<'SWIFT'
           import XCTest
-          @testable import HabitCore
 
-          final class LongHistoryTests: XCTestCase {
-              func bestMilliseconds(_ work: () -> Int) -> Double {
-                  var best = Double.infinity
-                  for _ in 0..<7 {
-                      let begin = DispatchTime.now().uptimeNanoseconds
-                      let answer = work()
-                      let spent = Double(DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000
-                      XCTAssertGreaterThan(answer, 0)
-                      best = min(best, spent)
+          final class AuditTests: XCTestCase {
+              func audit(_ app: XCUIApplication, _ screen: String) throws {
+                  var count = 0
+                  try app.performAccessibilityAudit { issue in
+                      count += 1
+                      let label = issue.element.map { "\($0.elementType.rawValue):\($0.label)" } ?? "-"
+                      print("AX item screen=\(screen) what=\(issue.compactDescription) where=\(label)")
+                      return true
                   }
-                  return (best * 100).rounded() / 100
+                  print("AX sum screen=\(screen) issues=\(count)")
               }
 
-              func testOneDrawOfTheList() {
-                  let calendar = Calendar.current
-                  let today = Date()
-                  for years in [1, 3, 5, 10] {
-                      let checkIns = (0..<(365 * years)).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-                      let habits = Array(repeating: checkIns, count: 20)
-                      let checked = bestMilliseconds { habits.filter { CheckIn.isChecked($0, on: today) }.count }
-                      let week = bestMilliseconds { habits.reduce(0) { $0 + WeeklyGoal.doneThisWeek(checkIns: $1, today: today, weekStart: .monday) } }
-                      let streak = bestMilliseconds { habits.reduce(0) { $0 + Streak.current(checkIns: $1, today: today) } }
-                      let widget = bestMilliseconds { WidgetSnapshot.make(checkIns: habits, today: today).total }
-                      print("LH sum habits=20 years=\(years) checked=\(checked)ms week=\(week)ms streak=\(streak)ms list=\(((checked + week + streak) * 10).rounded() / 10)ms widget=\(widget)ms")
-                  }
+              func testScreens() throws {
+                  continueAfterFailure = false
+                  let app = XCUIApplication()
+                  app.launch()
+                  let field = app.textFields["새 습관"]
+                  XCTAssertTrue(field.waitForExistence(timeout: 60))
+                  field.tap()
+                  field.typeText("water")
+                  app.buttons["추가"].tap()
+                  let row = app.staticTexts["water"]
+                  XCTAssertTrue(row.waitForExistence(timeout: 30))
+                  try audit(app, "list")
+                  row.tap()
+                  XCTAssertTrue(app.buttons["분홍"].waitForExistence(timeout: 30))
+                  try audit(app, "detail")
+                  app.buttons["월간 보기"].tap()
+                  sleep(3)
+                  try audit(app, "month")
+                  app.terminate()
+                  app.launch()
+                  let settings = app.buttons["설정"]
+                  XCTAssertTrue(settings.waitForExistence(timeout: 60))
+                  settings.tap()
+                  sleep(3)
+                  try audit(app, "settings")
               }
           }
           SWIFT
-          swift test -c release -Xswiftc -enable-testing --filter LongHistoryTests > "$RUNNER_TEMP/long.txt" 2>&1
-          echo "LH sum rc=$?"
-          grep 'LH sum' "$RUNNER_TEMP/long.txt" || tail -20 "$RUNNER_TEMP/long.txt"
+          python3 - <<'PY'
+          text = open("project.yml").read().rstrip("\n")
+          open("project.yml", "w").write(text + """
+            HabitUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              sources: [UITests]
+              dependencies:
+                - target: HabitTracker
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
+                  GENERATE_INFOPLIST_FILE: YES
+                  SWIFT_VERSION: "5.9"
+          schemes:
+            HabitUI:
+              build:
+                targets:
+                  HabitTracker: all
+                  HabitUITests: [test]
+              test:
+                targets: [HabitUITests]
+          """)
+          PY
+          xcodegen generate --quiet
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" > /dev/null
+          xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/audit.txt" 2>&1
+          echo "AX sum rc=$?"
+          grep -E '^AX (sum|item)' "$RUNNER_TEMP/audit.txt" | head -60
+          grep -E 'error:' "$RUNNER_TEMP/audit.txt" | sort -u | head -8
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -54,16 +95,37 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/notes" && cd "$RUNNER_TEMP/notes"
-          echo '{"name": "HabitTracker"}' > app.json
-          printf '%s\n' 'import json' '' 'def version(path):' '    with open(path) as source:' '        return json.load(source)["version"]' '' 'print("Release", version("app.json"))' > notes.py
-          python3 notes.py
+          mkdir -p "$RUNNER_TEMP/three/Sources/Three" && cd "$RUNNER_TEMP/three"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Three", targets: [.target(name: "Three")])' > Package.swift
+          printf '%s\n' 'public func price() -> Int {' '    "free"' '}' '' 'public func name() -> String {' '    titel' '}' > Sources/Three/Shop.swift
+          printf '%s\n' 'public func total() -> Int {' '    price(tax: 10)' '}' > Sources/Three/Cart.swift
+          swift build
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp
         run: |
-          mkdir -p "$RUNNER_TEMP/lane" && cd "$RUNNER_TEMP/lane"
-          printf '%s\n' 'def build_number(settings)' '  settings.fetch(:build_number)' 'end' '' 'def release(settings)' '  puts "Build #{build_number(settings)}"' 'end' '' 'release({ version: "1.4.0" })' > release.rb
-          ruby release.rb
+          set +e
+          cat > Tests/HabitCoreTests/OtherCalendarTests.swift <<'SWIFT'
+          import XCTest
+          @testable import HabitCore
+
+          final class OtherCalendarTests: XCTestCase {
+              func testExportedDay() {
+                  let noon = Date(timeIntervalSince1970: 1_798_084_800)
+                  for (name, kind) in [("gregorian", Calendar.Identifier.gregorian), ("buddhist", .buddhist), ("japanese", .japanese), ("persian", .persian)] {
+                      var calendar = Calendar(identifier: kind)
+                      calendar.timeZone = TimeZone(identifier: "UTC")!
+                      let csv = HabitExport.csv([.init(name: "water", checkIns: [noon])], calendar: calendar)
+                      print("CX sum calendar=\(name) line=\(csv.split(separator: "\n").last ?? "") title=\(MonthGrid.title(noon, calendar: calendar))")
+                  }
+              }
+          }
+          SWIFT
+          swift test --filter OtherCalendarTests > "$RUNNER_TEMP/csv.txt" 2>&1
+          echo "CX sum rc=$?"
+          grep 'CX sum' "$RUNNER_TEMP/csv.txt" || tail -15 "$RUNNER_TEMP/csv.txt"
+          true
