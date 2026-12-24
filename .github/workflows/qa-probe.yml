@@ -5,71 +5,120 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
         run: |
           set +e
-          cat > Tests/HabitCoreTests/ZoneWeekTests.swift <<'SWIFT'
+          mkdir -p UITests
+          cat > UITests/LeaveTests.swift <<'SWIFT'
           import XCTest
-          @testable import HabitCore
 
-          final class ZoneWeekTests: XCTestCase {
-              func testWeekAndRest() throws {
-                  for zone in ["Asia/Seoul", "America/New_York", "America/Santiago", "Africa/Cairo", "Asia/Beirut"] {
-                      var calendar = Calendar(identifier: .gregorian)
-                      calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
-                      let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 20, hour: 12)))
-                      var week: [String] = []
-                      var rest: [String] = []
-                      for offset in 0..<330 {
-                          let today = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: first))
-                          let checkIns = (0..<10).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-                          let parts = calendar.dateComponents([.month, .day, .weekday], from: today)
-                          let label = "\(parts.month ?? 0)/\(parts.day ?? 0)"
-                          for start in WeekStart.allCases {
-                              let expected = ((parts.weekday ?? 1) - start.rawValue + 7) % 7 + 1
-                              let done = WeeklyGoal.doneThisWeek(checkIns: checkIns, today: today, weekStart: start, calendar: calendar)
-                              if done != expected { week.append("\(label):\(done)of\(expected)") }
-                          }
-                          let days = LongestIdle.daysSince(checkIns: [checkIns[1]], createdAt: first, today: today, calendar: calendar)
-                          if days != 1 { rest.append("\(label):\(days)of1") }
-                      }
-                      print("ZW sum zone=\(zone) week_wrong=\(week.count) \(week.joined(separator: " "))")
-                      print("ZW sum zone=\(zone) rest_wrong=\(rest.count) \(rest.joined(separator: " "))")
-                      XCTAssertEqual(week.count + rest.count, 0, zone)
-                  }
+          final class LeaveTests: XCTestCase {
+              func testPinkHabitThenHome() {
+                  continueAfterFailure = false
+                  let app = XCUIApplication()
+                  app.launch()
+                  let field = app.textFields["새 습관"]
+                  XCTAssertTrue(field.waitForExistence(timeout: 60))
+                  field.tap()
+                  field.typeText("water")
+                  app.buttons["추가"].tap()
+                  let row = app.staticTexts["water"]
+                  XCTAssertTrue(row.waitForExistence(timeout: 30))
+                  row.tap()
+                  let pink = app.buttons["분홍"]
+                  XCTAssertTrue(pink.waitForExistence(timeout: 30))
+                  pink.tap()
+                  sleep(2)
+                  XCUIDevice.shared.press(.home)
+                  sleep(3)
               }
           }
           SWIFT
-          echo "ZW sum code=now"
-          swift test --filter ZoneWeekTests > "$RUNNER_TEMP/now.txt" 2>&1
-          echo "ZW sum rc=$?"
-          grep 'ZW sum' "$RUNNER_TEMP/now.txt" || tail -15 "$RUNNER_TEMP/now.txt"
-          sed -i '' -e 's/day = next$/day = cal.startOfDay(for: next)/' Sources/HabitCore/WeekStart.swift
-          sed -i '' -e 's/let from = calendar.startOfDay(for: last)$/let from = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: last) ?? last/' -e 's/let to = calendar.startOfDay(for: today)$/let to = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: today) ?? today/' Sources/HabitCore/LongestIdle.swift
-          git diff --unified=0 Sources | grep '^[+-] '
-          echo "ZW sum code=fixed"
-          swift test > "$RUNNER_TEMP/fixed.txt" 2>&1
-          echo "ZW sum rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/fixed.txt" | tail -1 | xargs)"
-          grep 'ZW sum' "$RUNNER_TEMP/fixed.txt" || tail -15 "$RUNNER_TEMP/fixed.txt"
+          python3 - <<'PY'
+          text = open("project.yml").read().rstrip("\n")
+          open("project.yml", "w").write(text + """
+            HabitUITests:
+              type: bundle.ui-testing
+              platform: iOS
+              sources: [UITests]
+              dependencies:
+                - target: HabitTracker
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
+                  GENERATE_INFOPLIST_FILE: YES
+                  SWIFT_VERSION: "5.9"
+          schemes:
+            HabitUI:
+              build:
+                targets:
+                  HabitTracker: all
+                  HabitUITests: [test]
+              test:
+                targets: [HabitUITests]
+          """)
+          PY
+          xcodegen generate --quiet
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" > /dev/null
+          check() {
+            local begin=$(date +%s)
+            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
+            local rc=$?
+            [ "$rc" = 0 ] || grep -E 'error:|failed' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
+            group=$(xcrun simctl get_app_container "$phone" dev.minjun.habittracker group.dev.minjun.habittracker)
+            sleep 3
+            python3 - "$1" "$rc" "$(($(date +%s) - begin))" "$group" <<'PY'
+          import glob, json, plistlib, sys
+          name, rc, secs, group = sys.argv[1:]
+          found = "no widget file"
+          for path in glob.glob(group + "/Library/Preferences/*.plist"):
+              data = plistlib.load(open(path, "rb")).get("widgetSnapshot")
+              if data:
+                  snapshot = json.loads(data)
+                  found = {key: snapshot.get(key) for key in ("done", "total", "colors")}
+          print("WE sum code=" + name, "rc=" + rc, "secs=" + secs, "widget=" + str(found))
+          PY
+            xcrun simctl uninstall "$phone" dev.minjun.habittracker
+          }
+          check now
+          python3 - <<'PY'
+          path = "App/HabitTrackerApp.swift"
+          text = open(path).read()
+          old = """        WidgetSnapshot.make(checkIns: habits.map(\\.checkIns), today: .now)
+                      .save(to: UserDefaults(suiteName: WidgetSnapshot.appGroup))
+                  WidgetCenter.shared.reloadAllTimelines()
+          """
+          new = """        let sorted = habits.sorted { ($0.sortIndex, $0.createdAt) < ($1.sortIndex, $1.createdAt) }
+                  WidgetRefresh.run(habits: sorted, storedWeekStart: UserDefaults.standard.object(forKey: WeekStart.key) as? Int)
+          """
+          assert text.count(old) == 1
+          open(path, "w").write(text.replace(old, new))
+          PY
+          git diff --stat App
+          check fixed
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp/Xcode
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/tool.zip" https://github.com/realm/SwiftLint/releases/download/0.0.999/portable_swiftlint.zip
-          unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP/tool"
+          xcodegen generate --quiet
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd"
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/release/scripts" && cd "$RUNNER_TEMP/release"
-          echo 'const config = require("../release.config"); console.log(config.version);' > scripts/bump.js
-          node scripts/bump.js
+          version=$(git describe --tags)
+          echo "Building $version"
