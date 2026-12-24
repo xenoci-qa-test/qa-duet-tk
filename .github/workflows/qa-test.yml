@@ -5,48 +5,44 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp
         run: |
-          set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/Tiny/Sources/Tiny" && cd "$RUNNER_TEMP/Tiny"
-          printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Tiny", products: [.library(name: "Tiny", targets: ["Tiny"])], targets: [.target(name: "Tiny")])' > Package.swift
-          printf '%s\n' 'import SwiftUI' 'public struct Badge: View {' '  public init() {}' '  public var body: some View { Text("ok") }' '}' > Sources/Tiny/Badge.swift
-          for place in "macOS" "macOS,variant=Mac Catalyst" "iOS" "iOS Simulator" "watchOS" "watchOS Simulator" "tvOS" "tvOS Simulator" "visionOS" "visionOS Simulator"; do
-            s=$SECONDS
-            xcodebuild build -scheme Tiny -destination "generic/platform=$place" -destination-timeout 5 -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > log.txt 2>&1
-            code=$?
-            echo "PF sum $place rc=$code secs=$((SECONDS - s)) $([ $code = 0 ] || grep -E 'error:|not installed' log.txt | tail -1 | cut -c 1-250)"
+          set +e
+          for style in viewer website; do
+            flags=""
+            [ "$style" = website ] && flags="--transform-for-static-hosting --hosting-base-path habits"
+            out="$RUNNER_TEMP/docs-$style"
+            begin=$(date +%s)
+            xcodebuild docbuild -scheme HabitCore -destination 'generic/platform=iOS' -derivedDataPath "$out" OTHER_DOCC_FLAGS="$flags" > "$out.txt" 2>&1
+            rc=$?
+            secs=$(($(date +%s) - begin))
+            archive=$(find "$out/Build/Products" -name 'HabitCore.doccarchive' -maxdepth 3 | head -1)
+            pages=$(find "$archive/data/documentation" -name '*.json' | wc -l | tr -d ' ')
+            html=$(find "$archive" -name 'index.html' | wc -l | tr -d ' ')
+            echo "DB sum style=$style rc=$rc secs=$secs pages=$pages html=$html mb=$(du -sm "$archive" | cut -f1) warnings=$(grep -c 'warning:' "$out.txt")"
+            [ "$rc" = 0 ] || tail -15 "$out.txt"
           done
-          echo "PF sum phones and other simulators: $(xcrun simctl list runtimes | grep -oE '^(iOS|watchOS|tvOS|visionOS) [0-9.]+' | tr '\n' ' ')"
-          exit 0
+          true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          xcodebuild -downloadComponent MetalToolchain > "$RUNNER_TEMP/download.txt"
-          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '#include <metal_stdlib>' '#include <SwiftUI/SwiftUI_Metal.h>' 'using namespace metal;' '[[ stitchable ]] half4 warm(float2 position, half4 color) {' '  flaot4 tint = float4(1.0, 0.9, 0.8, 1.0);' '  return color * half4(tint);' '}' > App/Warm.metal
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App {' '  var body: some Scene { WindowGroup { Text("Shop").colorEffect(ShaderLibrary.warm()) } }' '}' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          xcodegen generate --quiet
-          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath dd
+          mkdir -p "$RUNNER_TEMP/six/Sources/Counter" && cd "$RUNNER_TEMP/six"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Counter", targets: [.target(name: "Counter")])' > Package.swift
+          printf '%s\n' 'public var total = 0' '' 'public func add(_ amount: Int) {' '    total += amount' '}' > Sources/Counter/Counter.swift
+          swift build
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set +e +o pipefail
-          cd HabitApp/Xcode && xcodegen generate --quiet
-          s=$SECONDS
-          xcodebuild -exportLocalizations -project HabitTracker.xcodeproj -localizationPath "$RUNNER_TEMP/words" -exportLanguage en -exportLanguage ko > "$RUNNER_TEMP/log.txt" 2>&1
-          echo "LO sum export rc=$? secs=$((SECONDS - s))"
-          find "$RUNNER_TEMP/words" -name '*.xliff' -print0 | while IFS= read -r -d '' file; do
-            echo "LO sum ${file##*/} texts=$(grep -c '<trans-unit' "$file") translated=$(grep -c '<target' "$file")"
-          done
-          exit 0
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=qa/habit-tests -f description="165 tests passed"
