@@ -13,51 +13,56 @@ jobs:
         run: |
           set +e
           mkdir -p UITests
-          cat > UITests/BigTextTests.swift <<'SWIFT'
+          cat > UITests/MidnightTests.swift <<'SWIFT'
           import XCTest
 
-          final class BigTextTests: XCTestCase {
-              func look(_ app: XCUIApplication, _ size: String, _ way: String) {
-                  for name in ["월간 보기", "오늘 체크", "분홍"] {
-                      let button = app.buttons[name]
-                      var swipes = 0
-                      while !(button.exists && button.isHittable) && swipes < 5 {
-                          app.swipeUp()
-                          swipes += 1
-                      }
-                      let reachable = button.exists && button.isHittable
-                      print("BT sum text=\(size) way=\(way) button=\(name) reachable=\(reachable) swipes=\(swipes)")
-                  }
-              }
-
-              func testDetail() {
+          final class MidnightTests: XCTestCase {
+              func testMidnight() {
                   continueAfterFailure = false
+                  var utc = Calendar(identifier: .gregorian)
+                  utc.timeZone = TimeZone(secondsFromGMT: 0)!
+                  let parts = utc.dateComponents([.hour, .minute, .second], from: Date())
+                  let late = parts.second! > 10 ? 1 : 0
+                  var offset = (1439 - late - parts.hour! * 60 - parts.minute! + 1440) % 1440
+                  if offset > 720 { offset -= 1440 }
+                  let zone = String(format: "GMT%@%02d%02d", offset < 0 ? "-" : "+", abs(offset) / 60, abs(offset) % 60)
+                  let midnight = Date().addingTimeInterval(Double(60 + late * 60 - parts.second!))
+
                   let app = XCUIApplication()
-                  var added = false
-                  for (size, category) in [("normal", "UICTContentSizeCategoryL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")] {
-                      for (way, turn) in [("tall", UIDeviceOrientation.portrait), ("wide", .landscapeLeft)] {
-                          XCUIDevice.shared.orientation = .portrait
-                          app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
-                          app.launch()
-                          let field = app.textFields["새 습관"]
-                          XCTAssertTrue(field.waitForExistence(timeout: 60))
-                          if !added {
-                              field.tap()
-                              field.typeText("water")
-                              app.buttons["추가"].tap()
-                              added = true
-                          }
-                          let row = app.staticTexts["water"]
-                          XCTAssertTrue(row.waitForExistence(timeout: 30))
-                          row.tap()
-                          XCTAssertTrue(app.buttons["월간 보기"].waitForExistence(timeout: 30))
-                          XCUIDevice.shared.orientation = turn
-                          sleep(2)
-                          look(app, size, way)
-                          app.terminate()
-                      }
+                  app.launchEnvironment["TZ"] = zone
+                  func show(_ step: String) {
+                      let left = Int(midnight.timeIntervalSinceNow)
+                      print("MN sum \(step) midnight_in=\(left)s checkmark=\(app.images["checkmark"].exists)")
                   }
-                  XCUIDevice.shared.orientation = .portrait
+                  app.launch()
+                  let field = app.textFields["새 습관"]
+                  XCTAssertTrue(field.waitForExistence(timeout: 40))
+                  field.tap()
+                  field.typeText("water")
+                  app.buttons["추가"].tap()
+                  let row = app.staticTexts["water"]
+                  XCTAssertTrue(row.waitForExistence(timeout: 20))
+                  row.tap()
+                  let check = app.buttons["오늘 체크"]
+                  XCTAssertTrue(check.waitForExistence(timeout: 20))
+                  check.tap()
+                  app.navigationBars.buttons.firstMatch.tap()
+                  XCTAssertTrue(field.waitForExistence(timeout: 20))
+                  show("checked zone=\(zone)")
+                  let wait = midnight.timeIntervalSinceNow + 8
+                  if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+                  show("left_open")
+                  XCUIDevice.shared.press(.home)
+                  sleep(3)
+                  app.activate()
+                  XCTAssertTrue(field.waitForExistence(timeout: 20))
+                  sleep(2)
+                  show("came_back")
+                  app.terminate()
+                  app.launch()
+                  XCTAssertTrue(row.waitForExistence(timeout: 20))
+                  sleep(1)
+                  show("restarted")
               }
           }
           SWIFT
@@ -91,22 +96,32 @@ jobs:
           xcrun simctl bootstatus "$phone" > /dev/null
           check() {
             xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$1.txt" 2>&1
-            echo "BT sum code=$1 rc=$?"
-            grep '^BT sum' "$RUNNER_TEMP/$1.txt"
+            echo "MN sum code=$1 rc=$?"
+            grep '^MN sum' "$RUNNER_TEMP/$1.txt"
             grep 'error:' "$RUNNER_TEMP/$1.txt" | sort -u | head -8
             xcrun simctl uninstall "$phone" dev.minjun.habittracker
           }
-          check now
           python3 - <<'PY'
-          path = "../Sources/HabitCore/HabitDetailView.swift"
+          path = "../Sources/HabitCore/HabitListView.swift"
           text = open(path).read()
-          for old, new in [
-              ("        VStack(spacing: 20) {\n", "        ScrollView {\n        VStack(spacing: 20) {\n"),
-              ("        .padding()\n        .navigationTitle(habit.name)\n", "        .padding()\n        .frame(maxWidth: .infinity)\n        }\n        .navigationTitle(habit.name)\n"),
-          ]:
-              assert text.count(old) == 1, old
-              text = text.replace(old, new)
-          open(path, "w").write(text)
+          assert text.count(".now") >= 4
+          head, rest = text.split("    public var body: some View {", 1)
+          body, tail = rest.split("    private func toggle(", 1)
+          body = body.replace("on: .now", "on: today").replace("today: .now", "today: today")
+          body = body.replace("            .onAppear {\n", """            .task(id: today) {
+                          let calendar = Calendar.current
+                          guard let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: today)) else { return }
+                          try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow) + 1))
+                          if !Task.isCancelled { today = .now }
+                      }
+                      .onChange(of: phase) { _, new in
+                          if new == .active { today = .now }
+                      }
+                      .onAppear {
+                          today = .now
+          """, 1)
+          head = head.replace('    @State private var newName = ""\n', '    @State private var newName = ""\n    @State private var today = Date.now\n    @Environment(\\.scenePhase) private var phase\n')
+          open(path, "w").write(head + "    public var body: some View {" + body + "    private func toggle(" + tail)
           PY
           check fixed
           true
@@ -114,50 +129,16 @@ jobs:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/vault/Sources/Vault" && cd "$RUNNER_TEMP/vault"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Vault", targets: [.executableTarget(name: "Vault", linkerSettings: [.linkedLibrary("sqlcipher")])])' > Package.swift
-          echo 'print("ready")' > Sources/Vault/main.swift
-          swift build
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "99"
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
         run: |
-          set +e
-          cat > Tests/HabitCoreTests/OtherCalendarTests.swift <<'SWIFT'
-          import XCTest
-          @testable import HabitCore
-
-          final class OtherCalendarTests: XCTestCase {
-              func testExportedDay() {
-                  let noon = Date(timeIntervalSince1970: 1_798_084_800)
-                  for kind in [Calendar.Identifier.gregorian, .buddhist, .japanese, .persian] {
-                      var calendar = Calendar(identifier: kind)
-                      calendar.timeZone = TimeZone(identifier: "Asia/Bangkok")!
-                      let csv = HabitExport.csv([.init(name: "water", checkIns: [noon])], calendar: calendar)
-                      print("CF sum calendar=\(kind) line=\(csv.split(separator: "\n").last ?? "")")
-                      XCTAssertTrue(csv.contains("water,2026-12-24"))
-                  }
-              }
-          }
-          SWIFT
-          python3 - <<'PY'
-          path = "Sources/HabitCore/HabitExport.swift"
-          text = open(path).read()
-          old = "        let c = calendar.dateComponents([.year, .month, .day], from: date)\n"
-          assert text.count(old) == 1
-          open(path, "w").write(text.replace(old, """        var gregorian = Calendar(identifier: .gregorian)
-                  gregorian.timeZone = calendar.timeZone
-                  let c = gregorian.dateComponents([.year, .month, .day], from: date)
-          """))
-          PY
-          git diff --stat Sources
-          swift test > "$RUNNER_TEMP/csv.txt" 2>&1
-          echo "CF sum rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/csv.txt" | tail -1 | xargs)"
-          grep '^CF sum' "$RUNNER_TEMP/csv.txt" || tail -15 "$RUNNER_TEMP/csv.txt"
-          true
+          branch=main
+          if [ "$branch" = main ]; then
+            echo release
+          echo finished
