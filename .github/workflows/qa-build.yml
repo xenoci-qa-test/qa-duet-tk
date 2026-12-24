@@ -7,48 +7,48 @@ jobs:
     runs-on: xenobox-macos-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
+        env:
+          TUIST_STATS_OPT_OUT: "1"
         run: |
           set +e +o pipefail
-          cd HabitApp
-          for try in first again; do
-            s=$SECONDS
-            xcodebuild docbuild -scheme HabitCore -destination "generic/platform=macOS" -derivedDataPath "$RUNNER_TEMP/docs" > "$RUNNER_TEMP/doc.txt" 2>&1
-            echo "DC sum docbuild $try rc=$? secs=$((SECONDS - s)) warnings=$(grep -c 'warning:' "$RUNNER_TEMP/doc.txt")"
-          done
-          grep -m 3 'error:' "$RUNNER_TEMP/doc.txt"
-          archive=$(find "$RUNNER_TEMP/docs" -name 'HabitCore.doccarchive' | head -1)
-          s=$SECONDS
-          xcrun docc process-archive transform-for-static-hosting "$archive" --output-path "$RUNNER_TEMP/site" --hosting-base-path habit
-          echo "DC sum website rc=$? secs=$((SECONDS - s)) pages=$(find "$RUNNER_TEMP/site/documentation" -name index.html | wc -l | tr -d ' ') size=$(du -sh "$RUNNER_TEMP/site" | cut -f1)"
+          measure() {
+            label=$1; shift; s=$SECONDS
+            "$@" > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
+            echo "TU sum $label rc=$code secs=$((SECONDS - s))"
+            [ $code = 0 ] || tail -5 "$RUNNER_TEMP/log.txt" | cut -c 1-300
+          }
+          echo "TU sum already installed=$(command -v tuist > /dev/null && echo yes || echo no)"
+          mkdir -p "$RUNNER_TEMP/tuist" "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/tuist"
+          measure "download" curl -fsSL -o tuist.zip https://github.com/tuist/tuist/releases/download/4.220.3/tuist.zip
+          unzip -q tuist.zip
+          cd "$RUNNER_TEMP/shop"
+          printf '%s\n' 'import ProjectDescription' 'let tuist = Tuist(project: .tuist())' > Tuist.swift
+          printf '%s\n' 'import ProjectDescription' 'let project = Project(name: "Shop", targets: [' '  .target(name: "Shop", destinations: .iOS, product: .app, bundleId: "dev.qa.shop", deploymentTargets: .iOS("17.0"),' '    infoPlist: .extendingDefault(with: ["UILaunchScreen": [:]]), sources: ["App/**"])' '])' > Project.swift
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
+          echo "TU sum version=$("$RUNNER_TEMP/tuist/tuist" version 2> /dev/null | tail -1)"
+          measure "generate" "$RUNNER_TEMP/tuist/tuist" generate --no-open
+          measure "generate again" "$RUNNER_TEMP/tuist/tuist" generate --no-open
+          measure "build" xcodebuild build -workspace Shop.xcworkspace -scheme Shop -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath "$RUNNER_TEMP/dd"
           exit 0
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - &broken
-        shell: bash
+      - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/App" "$RUNNER_TEMP/shop/Widget" "$RUNNER_TEMP/shop/Kit/Sources/Kit" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'settings: {base: {GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          if [ "$GITHUB_JOB" = tool ]; then
-            printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Kit", platforms: [.iOS(.v18)], products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Kit/Package.swift
-            printf '%s\n' 'public let greeting = "hello"' > Kit/Sources/Kit/Kit.swift
-            printf '%s\n' 'import Kit' 'let shopGreeting = greeting' > App/Greeting.swift
-            printf '%s\n' 'packages: {Kit: {path: Kit}}' >> project.yml
-            depends='{package: Kit}'
-          else
-            printf '%s\n' 'import SwiftUI' 'import WidgetKit' 'struct Now: TimelineEntry { let date: Date }' 'struct Provider: TimelineProvider {' '  func placeholder(in context: Context) -> Now { Now(date: .now) }' '  func getSnapshot(in context: Context, completion: @escaping (Now) -> Void) { completion(Now(date: .now)) }' '  func getTimeline(in context: Context, completion: @escaping (Timeline<Now>) -> Void) { completion(Timeline(entries: [Now(date: .now)], policy: .never)) }' '}' '@main struct ShopWidget: Widget { var body: some WidgetConfiguration { StaticConfiguration(kind: "shop", provider: Provider()) { _ in Text("Shop") } } }' > Widget/ShopWidget.swift
-            depends='{target: ShopWidget}'
-          fi
-          printf '%s\n' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' "    dependencies: [$depends]" '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop}}' >> project.yml
-          [ "$GITHUB_JOB" = tool ] || printf '%s\n' '  ShopWidget:' '    type: app-extension' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [Widget]' '    info: {path: Widget/Info.plist, properties: {NSExtension: {NSExtensionPointIdentifier: com.apple.widgetkit-extension}}}' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.widget}}' >> project.yml
-          xcodegen generate --quiet
-          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
+          mkdir -p "$RUNNER_TEMP/lint" && cd "$RUNNER_TEMP/lint"
+          printf '%s\n' 'import Foundation' '' 'func price(from value: Any) -> Int {' '    let number = value as! Int' '    return number' '}' > Price.swift
+          swiftlint lint --quiet Price.swift
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - *broken
+      - shell: bash
+        env:
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_OPT_OUT_USAGE: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/lane/fastlane" && cd "$RUNNER_TEMP/lane"
+          printf '%s\n' 'default_platform(:ios)' 'platform :ios do' '  lane :beta do' '    puts "beta"' '  end' 'end' > fastlane/Fastfile
+          fastlane ios release
