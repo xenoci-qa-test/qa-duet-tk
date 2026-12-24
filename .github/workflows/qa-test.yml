@@ -12,74 +12,56 @@ jobs:
         working-directory: HabitApp/Xcode
         run: |
           set +e
-          mkdir -p UITests
-          cat > UITests/LaunchTests.swift <<'SWIFT'
-          import XCTest
-
-          final class LaunchTests: XCTestCase {
-              func launch() {
-                  let options = XCTMeasureOptions()
-                  options.iterationCount = 5
-                  measure(metrics: [XCTApplicationLaunchMetric()], options: options) {
-                      XCUIApplication().launch()
-                  }
-              }
-
-              func testFirstRound() { launch() }
-              func testSecondRound() { launch() }
-          }
-          SWIFT
-          python3 - <<'PY'
-          text = open("project.yml").read().rstrip("\n")
-          open("project.yml", "w").write(text + """
-            HabitUITests:
-              type: bundle.ui-testing
-              platform: iOS
-              sources: [UITests]
-              dependencies:
-                - target: HabitTracker
-              settings:
-                base:
-                  PRODUCT_BUNDLE_IDENTIFIER: dev.minjun.habittracker.uitests
-                  GENERATE_INFOPLIST_FILE: YES
-                  SWIFT_VERSION: "5.9"
-          schemes:
-            HabitUI:
-              build:
-                targets:
-                  HabitTracker: all
-                  HabitUITests: [test]
-              test:
-                targets: [HabitUITests]
-          """)
-          PY
           xcodegen generate --quiet
           phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          app=dev.minjun.habittracker
           xcrun simctl boot "$phone"
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination "id=$phone" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
+          echo "PR sum build rc=$?"
+          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
           xcrun simctl bootstatus "$phone" > /dev/null
-          for round in 1 2; do
-            xcodebuild test -project HabitTracker.xcodeproj -scheme HabitUI -destination "id=$phone" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/$round.txt" 2>&1
-            echo "LT sum round=$round rc=$? secs=$SECONDS"
-            grep -o "test[A-Za-z]*Round.*average: [0-9.]*, relative standard deviation: [0-9.]*%, values: \[[^]]*\]" "$RUNNER_TEMP/$round.txt" | sed 's/^/LT sum /'
-            grep 'error:' "$RUNNER_TEMP/$round.txt" | sort -u | head -5
-          done
+          xcrun simctl install "$phone" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/HabitTracker.app"
+          echo "PR sum devtools=$(DevToolsSecurity -status 2>&1 | head -1) sudo=$(sudo -n true 2>/dev/null && echo yes || echo no)"
+          open_app() {
+            xcrun simctl terminate "$phone" "$app" 2>/dev/null
+            pid=$(xcrun simctl launch "$phone" "$app" | awk '{print $NF}')
+            sleep 6
+          }
+          try() {
+            name=$1; limit=$2; shift 2
+            begin=$SECONDS
+            perl -e 'alarm shift @ARGV; exec @ARGV' "$limit" "$@" > "$RUNNER_TEMP/$name.txt" 2>&1
+            echo "PR sum tool=$name rc=$? secs=$((SECONDS - begin)) lines=$(wc -l < "$RUNNER_TEMP/$name.txt" | xargs) app_alive=$(ps -p "$pid" -o comm= | wc -l | xargs)"
+          }
+          open_app
+          try trace 60 xcrun xctrace record --template 'Time Profiler' --device "$phone" --attach "$pid" --time-limit 5s --no-prompt --output "$RUNNER_TEMP/app.trace"
+          tail -3 "$RUNNER_TEMP/trace.txt" | sed 's/^/PR sum /'
+          try export 60 xcrun xctrace export --input "$RUNNER_TEMP/app.trace" --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
+          echo "PR sum profile_rows=$(grep -o '<row>' "$RUNNER_TEMP/export.txt" | wc -l | xargs)"
+          open_app
+          try leaks_sudo 40 sudo -n leaks "$pid"
+          grep -E 'leaks for|Physical footprint:' "$RUNNER_TEMP/leaks_sudo.txt" | head -3 | sed 's/^/PR sum /'
+          open_app
+          try leaks_in_phone 40 xcrun simctl spawn "$phone" leaks "$pid"
+          grep -E 'leaks for|Physical footprint:' "$RUNNER_TEMP/leaks_in_phone.txt" | head -3 | sed 's/^/PR sum /'
+          tail -2 "$RUNNER_TEMP/leaks_sudo.txt" "$RUNNER_TEMP/leaks_in_phone.txt" | cut -c1-200 | sed 's/^/PR sum /'
           true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp/Xcode
         run: |
-          mkdir -p "$RUNNER_TEMP/java" && cd "$RUNNER_TEMP/java"
-          printf '%s\n' 'public class Cart {' '    public static void main(String[] args) {' '        int total = "eight";' '        System.out.println(total);' '    }' '}' > Cart.java
-          javac Cart.java
+          xcodegen generate --quiet
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTraker -destination 'generic/platform=iOS Simulator'
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/make" && cd "$RUNNER_TEMP/make"
-          printf 'build:\n\techo build\n' > Makefile
-          make build
-          make release
+          mkdir -p "$RUNNER_TEMP/notes" && cd "$RUNNER_TEMP/notes"
+          printf '%s\n' 'def total(prices):' '    result = 0' '    for price in prices' '        result += price' '    return result' > notes.py
+          python3 notes.py
