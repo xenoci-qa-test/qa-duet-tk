@@ -1,57 +1,41 @@
 name: qa-build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "1"
 permissions:
   contents: read
+  actions: write
+env:
+  N: ${{ inputs.n || '1' }}
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 7
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v5
-      - shell: bash
+      - &mark
+        shell: bash
         run: |
-          set +e +o pipefail
-          cd HabitApp
-          swift test --enable-code-coverage > "$RUNNER_TEMP/mac.txt" 2>&1
-          echo "CO sum mac tests rc=$? $(grep -oE 'Executed 1[0-9]+ tests, with [0-9]+ failures' "$RUNNER_TEMP/mac.txt" | tail -1)"
-          jq -r '.data[0].files[] | select(.filename | contains("/Sources/")) | "\(.filename | split("/") | last) \(.summary.lines.covered) \(.summary.lines.count)"' "$(swift test --show-codecov-path)" | sort > "$RUNNER_TEMP/mac.list"
-          xcodebuild test -scheme HabitCore -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -enableCodeCoverage YES -resultBundlePath "$RUNNER_TEMP/phone.xcresult" > "$RUNNER_TEMP/phone.txt" 2>&1
-          echo "CO sum iPhone tests rc=$? $(grep -oE 'Executed 1[0-9]+ tests, with [0-9]+ failures' "$RUNNER_TEMP/phone.txt" | tail -1)"
-          xcrun xccov view --report --json "$RUNNER_TEMP/phone.xcresult" | jq -r '.targets[].files[] | select(.path | contains("/Sources/")) | "\(.name) \(.coveredLines) \(.executableLines)"' | sort > "$RUNNER_TEMP/phone.list"
-          for where in mac phone; do awk -v w="$where" '{c+=$2; n+=$3} END {printf "CO sum %s files=%d covered=%d lines=%d percent=%.1f\n", w, NR, c, n, n ? c*100/n : 0}' "$RUNNER_TEMP/$where.list"; done
-          join "$RUNNER_TEMP/mac.list" "$RUNNER_TEMP/phone.list" | awk '$3 > 0 && $5 > 0 {d = $2*100/$3 - $4*100/$5; if (d > 5 || d < -5) print "CO differs " $0}' | head -20
-          sort -k3 -rn "$RUNNER_TEMP/mac.list" | head -8 | sed 's/^/CO biggest /'
-          exit 0
+          file="$HOME/.xenoci-disk/home/qa-mark-$GITHUB_JOB.txt"
+          got=$(cat "$file" 2> /dev/null || echo none)
+          want=$((N - 1))
+          if [ "$N" = 1 ]; then state=start; elif [ "$got" = "$want" ]; then state=kept; else state=LOST; fi
+          echo "KP sum run=$N job=$GITHUB_JOB state=$state found=$got wanted=$want"
+          if [ "$N" = 5 ]; then rm -f "$file"; else echo "$N" > "$file"; fi
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 4
     steps:
-      - shell: bash
-        run: |
-          set +e +o pipefail
-          cd "$RUNNER_TEMP" || exit 1
-          phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
-          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
-          for codec in h264 hevc; do
-            xcrun simctl io "$phone" recordVideo --codec "$codec" --force "$codec.mov" > "$codec.txt" 2>&1 &
-            pid=$!
-            sleep 2
-            xcrun simctl launch "$phone" com.apple.Preferences > /dev/null; sleep 4
-            xcrun simctl terminate "$phone" com.apple.Preferences > /dev/null; sleep 2
-            s=$SECONDS
-            kill -INT "$pid"
-            for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$pid" 2> /dev/null || break; sleep 1; done
-            kill -0 "$pid" 2> /dev/null && kill "$pid"
-            echo "CO sum video codec=$codec close_secs=$((SECONDS - s)) size=$(du -h "$codec.mov" 2> /dev/null | cut -f1) $(avmediainfo "$codec.mov" 2> /dev/null | grep -iE 'duration|frame rate|dimensions' | head -4 | tr -s ' \n' ' ')"
-            grep -iE 'error|fail|unable' "$codec.txt" | head -2
-          done
-          xcrun simctl shutdown "$phone"
-          exit 0
+      - *mark
   tool:
+    needs: [app, probe]
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v5
-      - shell: bash
-        run: |
-          git push --dry-run origin HEAD:refs/heads/release-notes
+      - *mark
+      - if: env.N != '5'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run qa-build.yml --repo "$GITHUB_REPOSITORY" --ref main -f n=$((N + 1))
