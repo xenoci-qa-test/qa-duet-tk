@@ -5,48 +5,50 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - shell: bash
         run: |
           set +e +o pipefail
-          make_dir() { mkdir -p "$1" && cd "$1" && printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile; }
-          make_dir "$RUNNER_TEMP/look"
-          bundle config list > config.txt 2>&1
-          grep -iA3 mirror config.txt | cut -c1-200
-          mirror=$(grep -oE 'http://artifacts[^" ]*' config.txt | head -1); mirror=${mirror%/}
-          timed() {
-            label=$1; shift; s=$SECONDS
-            "$@" > log.txt 2>&1 &
-            pid=$!
-            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 40 ]; do sleep 1; done
-            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; echo "WA sum $label stopped by me after 40s"; else wait "$pid"; echo "WA sum $label rc=$? secs=$((SECONDS - s)) from=$(grep -oE 'https?://[^ ]*' log.txt | head -1)"; fi
-          }
-          make_dir "$RUNNER_TEMP/one"; timed "new user home" env BUNDLE_USER_HOME="$PWD/home" bundle lock
-          names=$(sed -n 's/^    \([a-zA-Z0-9_.-]*\) (.*/\1/p' Gemfile.lock | sort -u | head -50)
-          echo "WA sum names=$(echo "$names" | wc -l | tr -d ' ') mirror_found=$([ -n "$mirror" ] && echo yes || echo no)"
-          for base in "$mirror" https://rubygems.org; do
-            [ -z "$base" ] && continue
-            for together in 1 5 25; do
-              s=$SECONDS
-              times=$(echo "$names" | xargs -P "$together" -I{} curl -s -m 40 -o /dev/null -w '%{http_code} %{time_total}\n' "$base/info/{}")
-              echo "WA sum pages=50 together=$together from=${base#*//} secs=$((SECONDS - s)) $(echo "$times" | awk '{n[$1]++; t+=$2; if ($2>m) m=$2} END {for (c in n) printf "code%s=%d ", c, n[c]; printf "avg=%.2f max=%.2f", t/NR, m}')"
-            done
+          mkdir -p "$RUNNER_TEMP/p/Sources/Tiny" && cd "$RUNNER_TEMP/p" || exit 1
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Tiny", platforms: [.iOS(.v17), .macOS(.v14), .tvOS(.v17), .watchOS(.v10), .visionOS(.v1)], products: [.library(name: "Tiny", targets: ["Tiny"])], targets: [.target(name: "Tiny")])' > Package.swift
+          printf '%s\n' 'import SwiftUI' 'public struct TinyView: View {' '  public init() {}' '  public var body: some View { Text("hi") }' '}' > Sources/Tiny/Tiny.swift
+          for platform in "iOS" "macOS" "macOS,variant=Mac Catalyst" "tvOS" "tvOS Simulator" "watchOS" "watchOS Simulator" "visionOS" "visionOS Simulator"; do
+            s=$SECONDS
+            xcodebuild build -quiet -scheme Tiny -destination "generic/platform=$platform" -derivedDataPath "$RUNNER_TEMP/dd" > log.txt 2>&1
+            echo "PL sum build for=$platform rc=$? secs=$((SECONDS - s)) $(grep -E 'error:|not installed' log.txt | head -1 | cut -c1-220)"
           done
-          make_dir "$RUNNER_TEMP/two"
-          bundle config unset --global mirror.https://rubygems.org
-          bundle config unset --global mirror.https://rubygems.org/
-          timed "after bundle config unset" env BUNDLE_USER_CACHE="$PWD/cache" bundle lock
+          echo "PL sum simulators: $(xcrun simctl list runtimes | grep -oE '^(iOS|tvOS|watchOS|visionOS|xrOS) [0-9.]+' | tr '\n' ',')"
           exit 0
-  tool:
-    needs: app
+  probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/f/fastlane" && cd "$RUNNER_TEMP/f"
-          printf '%s\n' 'platform :ios do' '  lane :beta do' '    puts "hello"' '  end' 'end' > fastlane/Fastfile
-          export FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_OPT_OUT_USAGE=1
-          fastlane ios beta
-          fastlane ios release
+          set +e +o pipefail
+          cd HabitApp/Xcode && xcodegen generate --quiet
+          s=$SECONDS
+          xcodebuild -exportLocalizations -project HabitTracker.xcodeproj -localizationPath "$RUNNER_TEMP/words" -exportLanguage ko -exportLanguage en > "$RUNNER_TEMP/words.txt" 2>&1
+          echo "PL sum export words rc=$? secs=$((SECONDS - s)) files=$(find "$RUNNER_TEMP/words" -name '*.xliff' | wc -l | tr -d ' ') entries=$(cat "$RUNNER_TEMP"/words/*/"Localized Contents"/*.xliff 2> /dev/null | grep -c '<trans-unit')"
+          grep -E 'error' "$RUNNER_TEMP/words.txt" | head -3 | cut -c1-220
+          cd .. && s=$SECONDS
+          swift format lint --recursive Sources > "$RUNNER_TEMP/style.txt" 2>&1
+          echo "PL sum swift format rc=$? secs=$((SECONDS - s)) notes=$(grep -c warning "$RUNNER_TEMP/style.txt")"
+          exit 0
+  tool:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          cd HabitApp
+          swift test --enable-code-coverage 2>&1 | tail -3
+          percent=$(jq '[.data[0].files[] | select(.filename | contains("/Sources/")) | .summary.lines] | (map(.covered) | add) * 100 / (map(.count) | add) | floor' "$(swift test --show-codecov-path)")
+          echo "Line coverage: $percent%"
+          if [ "$percent" -lt 101 ]; then
+            echo "Coverage check failed: $percent% is below the required 101%"
+            exit 1
+          fi
