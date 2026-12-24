@@ -5,54 +5,52 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
-      - &kotlin
-        shell: bash
+      - uses: actions/checkout@v5
+      - shell: bash
         run: |
           set +e +o pipefail
-          version=2.5.0; target='iosSimulatorArm64 { binaries.framework { baseName = "Shared" } }'; extra=""
-          [ "$GITHUB_JOB" = probe ] && version=2.4.21
-          [ "$GITHUB_JOB" = tool ] && target='jvm()' && extra='sourceSets { commonTest.dependencies { implementation(kotlin("test")) } }'
-          mkdir -p "$RUNNER_TEMP/shared/src/commonMain/kotlin" "$RUNNER_TEMP/shared/src/commonTest/kotlin" && cd "$RUNNER_TEMP/shared"
-          printf '%s\n' 'pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }' 'rootProject.name = "shared"' > settings.gradle.kts
-          printf '%s\n' "plugins { kotlin(\"multiplatform\") version \"$version\" }" 'repositories { mavenCentral() }' "kotlin { $target; $extra }" > build.gradle.kts
-          printf '%s\n' 'class Cart(private val prices: List<Int>) {' '    fun total(): Int = prices.sum()' '}' > src/commonMain/kotlin/Cart.kt
-          printf '%s\n' 'import kotlin.test.Test' 'import kotlin.test.assertEquals' 'class CartTest {' '    @Test fun emptyCart() = assertEquals(0, Cart(emptyList()).total())' '    @Test fun twoItems() = assertEquals(9, Cart(listOf(3, 5)).total(), "3 and 5 should make 9")' '}' > src/commonTest/kotlin/CartTest.kt
-          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          gradle="$RUNNER_TEMP/gradle-9.9.4/bin/gradle"
-          if [ "$GITHUB_JOB" = tool ]; then
-            "$gradle" --console=plain jvmTest; exit $?
-          fi
+          cd HabitApp/Xcode && xcodegen generate --quiet
           measure() {
             label=$1; shift; s=$SECONDS
             "$@" > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
-            echo "KN sum $label rc=$code secs=$((SECONDS - s))"
-            [ $code = 0 ] || grep -E '^> |Could not|https?://|e: ' "$RUNNER_TEMP/log.txt" | head -12 | cut -c 1-300
+            echo "SZ sum $label rc=$code secs=$((SECONDS - s))"
+            [ $code = 0 ] || grep -E 'error' "$RUNNER_TEMP/log.txt" | head -3 | cut -c 1-250
           }
-          if [ "$GITHUB_JOB" = app ]; then
-            for file in 2.5.0/kotlin-native-prebuilt-2.5.0.pom 2.5.0/kotlin-native-prebuilt-2.5.0-macos-aarch64.tar.gz 2.4.21/kotlin-native-prebuilt-2.4.21-macos-aarch64.tar.gz; do
-              page=repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-native-prebuilt/$file
-              echo "KN sum ${file##*/} mirror=$(curl -sIL -m 40 -o /dev/null -w '%{http_code} %{time_total}s' "http://artifacts.ci.xeno/https/$page") original=$(curl -sIL -m 40 -o /dev/null -w '%{http_code} %{time_total}s' "https://$page")"
-            done
-            echo "KN sum gradle folder=$(ls -p "$HOME/.gradle" 2> /dev/null | tr '\n' ' ')"
-            address=${HTTPS_PROXY#*://}; address=${address%/}; address=${address##*@}
-            export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-home"
-            [ -n "$address" ] && export GRADLE_OPTS="-Dhttps.proxyHost=${address%:*} -Dhttps.proxyPort=${address##*:} -Dhttp.proxyHost=${address%:*} -Dhttp.proxyPort=${address##*:}"
-          fi
-          measure "first framework $version" "$gradle" --console=plain linkDebugFrameworkIosSimulatorArm64
-          sed -i '' 's/prices.sum()/prices.sum() + 0/' src/commonMain/kotlin/Cart.kt
-          measure "after an edit $version" "$gradle" --console=plain linkDebugFrameworkIosSimulatorArm64
-          echo "KN sum framework=$(find build -name 'Shared.framework' | head -1) konan=$(du -sh "$HOME/.konan" 2> /dev/null | cut -f1)"
+          size() { find "$1" -type f -exec stat -f %z {} + 2> /dev/null | awk '{total += $1} END {printf "%.2fMB", total / 1000000}'; }
+          measure "archive" xcodebuild archive -project HabitTracker.xcodeproj -scheme HabitTracker -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/Habit.xcarchive" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO
+          app="$RUNNER_TEMP/Habit.xcarchive/Products/Applications/HabitTracker.app"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qr Habit.ipa Payload)
+          echo "SZ sum app=$(size "$app") download=$(size "$RUNNER_TEMP/ipa/Habit.ipa") symbols=$(size "$RUNNER_TEMP/Habit.xcarchive/dSYMs")"
+          find "$app" -type f -exec stat -f '%z %N' {} + | sort -rn | head -4 | sed "s#$app/##; s/^/SZ sum file /"
+          address=$(nm -arch arm64 "$app/HabitTracker" 2> /dev/null | awk '$2 == "T" {print $1; exit}')
+          uuid_app=$(dwarfdump --uuid "$app/HabitTracker" | awk '{print $2; exit}')
+          uuid_symbols=$(dwarfdump --uuid "$RUNNER_TEMP/Habit.xcarchive/dSYMs/HabitTracker.app.dSYM" | awk '{print $2; exit}')
+          echo "SZ sum symbols match=$([ -n "$uuid_app" ] && [ "$uuid_app" = "$uuid_symbols" ] && echo yes || echo no) example=$(atos -arch arm64 -o "$RUNNER_TEMP/Habit.xcarchive/dSYMs/HabitTracker.app.dSYM/Contents/Resources/DWARF/HabitTracker" "0x$address" 2> /dev/null | cut -c 1-120)"
           exit 0
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
     steps:
-      - *kotlin
+      - &export
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          xcodegen generate --quiet
+          if [ "$GITHUB_JOB" = probe ]; then
+            xcodebuild build -project Shop.xcodeproj -scheme Shop -configuration Staging -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath dd
+          else
+            xcodebuild archive -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS" -archivePath Shop.xcarchive -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > archive.txt
+            plutil -create xml1 options.plist
+            plutil -insert method -string debugging options.plist
+            xcodebuild -exportArchive -archivePath Shop.xcarchive -exportOptionsPlist options.plist -exportPath out
+          fi
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - *kotlin
+      - *export
