@@ -5,42 +5,51 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
+    env:
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_OPT_OUT_USAGE: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          mkdir -p fastlane
+          printf '%s\n' 'lane :check do' '  run_tests(package_path: "HabitApp", scheme: "HabitCore", device: "iPhone 17", output_directory: File.expand_path("../report"), output_types: "junit", result_bundle: true)' 'end' > fastlane/Fastfile
+          for try in 1 2; do
+            s=$SECONDS
+            fastlane check > "$RUNNER_TEMP/log$try.txt" 2>&1 || { tail -30 "$RUNNER_TEMP/log$try.txt"; exit 1; }
+            echo "PF sum fastlane tests try=$try secs=$((SECONDS - s)) $(grep -oE 'Executed 1[0-9]+ tests, with [0-9]+ failures' "$RUNNER_TEMP/log$try.txt" | tail -1) files=$(ls report | tr '\n' ' ')"
+          done
+  probe:
+    runs-on: xenobox-macos-latest
+    timeout-minutes: 6
     steps:
       - shell: bash
         run: |
           set +e +o pipefail
           cd "$RUNNER_TEMP" || exit 1
-          python3 -m venv v
-          index=$(v/bin/pip config list | sed -n "s/.*index-url='\(.*\)'/\1/p" | head -1); index=${index:-$PIP_INDEX_URL}
-          page() { for i in 1 2 3 4 5; do curl -s -m 30 -o /dev/null -H 'Accept: application/vnd.pypi.simple.v1+json' -w '%{time_starttransfer} ' "${index%/}/packaging/"; done; }
-          echo "GM sum cache idle first_byte_s=$(page)"
-          clear=(); while IFS='=' read -r name _; do case "$name" in BUNDLE_*) clear+=(-u "$name");; esac; done < <(env)
-          gemfile() { mkdir -p "$1" && cd "$1" && printf '%s\n' 'source "https://rubygems.org"' 'gem "fastlane"' 'gem "cocoapods"' > Gemfile; }
-          for try in 1 2; do
-            gemfile "$RUNNER_TEMP/direct$try"
+          printf '%s\n' '#include <stdio.h>' '#include <time.h>' 'double hotLoop(void) { double x = 0; for (long i = 1; i < 200000000; i++) x += 1.0 / i; return x; }' 'int main(void) { time_t end = time(0) + 6; double s = 0; while (time(0) < end) s += hotLoop(); printf("%f\n", s); }' > busy.c
+          clang -g -O1 busy.c -o busy
+          xcrun xctrace list templates | tr '\n' ',' | cut -c1-400; echo
+          for template in "Time Profiler" "CPU Counters" "Allocations"; do
+            name=$(echo "$template" | tr -d ' ')
             s=$SECONDS
-            env "${clear[@]}" BUNDLE_USER_HOME="$PWD/home" BUNDLE_APP_CONFIG="$PWD/config" bundle lock > log.txt 2>&1
-            echo "GM sum bundle direct try=$try rc=$? secs=$((SECONDS - s)) gems=$(grep -cE '^    [a-z]' Gemfile.lock)"
+            xcrun xctrace record --template "$template" --time-limit 5s --output "$name.trace" --launch -- "$PWD/busy" > "$name.txt" 2>&1 &
+            pid=$!
+            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 70 ]; do sleep 1; done
+            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; rc=stopped; else wait "$pid"; rc=$?; fi
+            hot=$(xcrun xctrace export --input "$name.trace" --xpath '/trace-toc/run[1]/data/table[@schema="time-profile"]' 2> /dev/null | grep -c hotLoop)
+            echo "PF sum trace=$name rc=$rc secs=$((SECONDS - s)) size=$(du -sh "$name.trace" 2> /dev/null | cut -f1) hot_lines=$hot"
+            grep -iE 'error|fail|not supported|unable' "$name.txt" | head -3 | cut -c1-200
           done
-          gemfile "$RUNNER_TEMP/cached"
-          s=$SECONDS
-          BUNDLE_USER_CACHE="$PWD/cache" bundle lock > log.txt 2>&1 &
-          pid=$!
-          sleep 5
-          echo "GM sum cache while bundler runs first_byte_s=$(page)"
-          while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 90 ]; do sleep 1; done
-          if kill -0 "$pid" 2> /dev/null; then kill "$pid"; echo "GM sum bundle cache stopped by me after $((SECONDS - s))s"; else wait "$pid"; echo "GM sum bundle cache rc=$? secs=$((SECONDS - s))"; fi
-          sleep 3
-          echo "GM sum cache after first_byte_s=$(page)"
           exit 0
   tool:
-    needs: app
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/g" && cd "$RUNNER_TEMP/g"
-          printf '%s\n' 'source "https://rubygems.org"' 'gem "rake", "99.0"' > Gemfile
-          bundle install
+          cd "$RUNNER_TEMP"
+          printf '%s\n' '#include <stdlib.h>' '#include <string.h>' 'void loadPhoto(void) { char *photo = malloc(4096); memset(photo, 1, 4096); }' 'int main(void) { for (int i = 0; i < 50; i++) loadPhoto(); return 0; }' > photos.c
+          clang -g -O0 photos.c -o photos
+          MallocStackLogging=1 leaks --atExit -- ./photos
