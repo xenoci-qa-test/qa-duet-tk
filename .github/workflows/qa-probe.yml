@@ -5,43 +5,43 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: "true"
+      CI: "true"
     steps:
       - shell: bash
         run: |
           set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/n/App" && cd "$RUNNER_TEMP/n" || exit 1
-          printf '%s\n' 'name: PushQA' 'targets:' '  PushQA:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.push, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          printf '%s\n' 'import SwiftUI' 'import UserNotifications' '@main struct PushQA: App {' '  init() {' '    let center = UNUserNotificationCenter.current()' '    if CommandLine.arguments.contains("count") {' '      center.getDeliveredNotifications { list in print("delivered=\(list.count) \(list.first?.request.content.title ?? "-")"); fflush(stdout); exit(0) }' '    } else {' '      center.requestAuthorization(options: [.alert, .provisional]) { ok, error in print("allowed=\(ok) \(error?.localizedDescription ?? "-")"); fflush(stdout); exit(0) }' '    }' '  }' '  var body: some Scene { WindowGroup { Text("push") } }' '}' > App/PushQA.swift
-          xcodegen generate --quiet
-          xcodebuild build -quiet -project PushQA.xcodeproj -scheme PushQA -destination "generic/platform=iOS Simulator" -derivedDataPath dd > build.txt 2>&1
-          echo "PU sum build rc=$?"; grep 'error:' build.txt | head -3
-          phone=$(xcrun simctl list devices available -j | jq -r '.devices | to_entries[] | select(.key | endswith("iOS-27-2")) | .value[] | select(.name == "iPhone 17") | .udid' | head -1)
-          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" > /dev/null
-          xcrun simctl install "$phone" dd/Build/Products/Debug-iphonesimulator/PushQA.app
-          echo '{"aps":{"alert":{"title":"QA hello","body":"test"}}}' > push.json
-          try() {
+          cd "$RUNNER_TEMP" || exit 1
+          stage() {
             label=$1; shift; s=$SECONDS
-            "$@" > out.txt 2>&1 &
-            pid=$!
-            while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - s)) -lt 30 ]; do sleep 0.5; done
-            if kill -0 "$pid" 2> /dev/null; then kill "$pid"; rc=stopped; else wait "$pid"; rc=$?; fi
-            echo "PU sum $label rc=$rc secs=$((SECONDS - s)) $(tr '\n' ' ' < out.txt | cut -c1-260)"
+            "$@" > "$RUNNER_TEMP/$label.txt" 2>&1; rc=$?
+            echo "FT sum stage=$label rc=$rc secs=$((SECONDS - s))"
+            if [ "$rc" != 0 ]; then tail -25 "$RUNNER_TEMP/$label.txt" | cut -c1-260; exit 1; fi
           }
-          try "push before permission" xcrun simctl push "$phone" dev.qa.push push.json
-          try "ask permission" xcrun simctl launch --console-pty "$phone" dev.qa.push
-          try "push after permission" xcrun simctl push "$phone" dev.qa.push push.json
-          sleep 2
-          try "count messages" xcrun simctl launch --console-pty "$phone" dev.qa.push count
-          try "push to Safari" xcrun simctl push "$phone" com.apple.mobilesafari push.json
-          xcrun simctl shutdown "$phone"
-          exit 0
+          echo "FT sum flutter already installed=$(command -v flutter > /dev/null && echo yes || echo no)"
+          stage download git clone --quiet --depth 1 --branch stable https://github.com/flutter/flutter.git sdk
+          export PATH="$RUNNER_TEMP/sdk/bin:$PATH"
+          stage prepare flutter precache --ios
+          flutter --version 2> /dev/null | head -1
+          stage create flutter create --platforms ios --project-name shop shop
+          cd shop || exit 1
+          stage test flutter test
+          stage build flutter build ios --simulator --debug
+          echo "// changed" >> lib/main.dart
+          stage again flutter build ios --simulator --debug
+          stage release flutter build ios --release --no-codesign
+          echo "FT sum app=$(du -sh build/ios/iphoneos/Runner.app | cut -f1) sdk=$(du -sh ../sdk | cut -f1) packages=$(du -sh ~/.pub-cache 2> /dev/null | cut -f1)"
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/pods" && cd "$RUNNER_TEMP/pods"
-          printf '%s\n' "platform :ios, '17.0'" "install! 'cocoapods', :integrate_targets => false" "target 'Shop' do" "  pod 'Alamofire', '99.0'" 'end' > Podfile
-          pod install
+          mkdir -p "$RUNNER_TEMP/icon/App/Assets.xcassets" && cd "$RUNNER_TEMP/icon"
+          echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
+          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9", ASSETCATALOG_COMPILER_APPICON_NAME: ShopIcon}}' > project.yml
+          xcodegen generate --quiet
+          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
