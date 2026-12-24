@@ -5,66 +5,73 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
+        working-directory: HabitApp
         run: |
           set +e
-          xcodegen generate --quiet
-          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
-          app=dev.minjun.habittracker
-          xcrun simctl boot "$phone"
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination "id=$phone" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "PR sum build rc=$?"
-          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
-          xcrun simctl bootstatus "$phone" > /dev/null
-          xcrun simctl install "$phone" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/HabitTracker.app"
-          open_app() {
-            xcrun simctl terminate "$phone" "$app" 2>/dev/null
-            pid=$(xcrun simctl launch "$phone" "$app" | awk '{print $NF}')
-            sleep 6
+          phone='platform=iOS Simulator,name=iPhone 17,OS=27.2'
+          round() {
+            label=$1; where=$2; shift 2
+            env "$@" xcodebuild test -scheme HabitCore -destination "$where" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/$label.txt" 2>&1
+            echo "ZI sum $label rc=$? $(grep -E 'Executed [0-9]+ test' "$RUNNER_TEMP/$label.txt" | tail -1 | tr -s '\t ' ' ')"
+            grep -E 'error: -\[' "$RUNNER_TEMP/$label.txt" | sort -u | sed 's/^.*Tests\//ZI sum bad /' | head -12
           }
-          try() {
-            name=$1; limit=$2; shift 2
-            begin=$SECONDS
-            perl -e 'alarm shift @ARGV; exec @ARGV' "$limit" "$@" > "$RUNNER_TEMP/$name.txt" 2>&1
-            echo "PR sum tool=$name rc=$? secs=$((SECONDS - begin)) lines=$(wc -l < "$RUNNER_TEMP/$name.txt" | xargs) app_alive=$(ps -p "$pid" -o comm= | wc -l | xargs)"
-          }
-          open_app
-          echo "PR sum devices=$(xcrun xctrace list devices 2>&1 | grep -c "$phone")"
-          try trace_name 60 xcrun xctrace record --template 'Time Profiler' --device "$phone" --attach HabitTracker --time-limit 5s --no-prompt --output name.trace
-          tail -1 "$RUNNER_TEMP/trace_name.txt" | sed 's/^/PR sum /'
-          try trace_all 60 xcrun xctrace record --template 'Time Profiler' --all-processes --time-limit 5s --no-prompt --output all.trace
-          tail -1 "$RUNNER_TEMP/trace_all.txt" | sed 's/^/PR sum /'
-          xcrun xctrace export --input all.trace --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' > all.xml 2>/dev/null
-          echo "PR sum all_rows=$(grep -o '<row>' all.xml | wc -l | xargs) mention_app=$(grep -c "HabitTracker ($pid)" all.xml)"
-          open_app
-          try leaks_short 60 leaks --nostacks --nosources --noContent "$pid"
-          open_app
-          try leaks_long 120 leaks "$pid"
-          open_app
-          try heap 40 heap "$pid"
-          grep -hE 'leaks for' "$RUNNER_TEMP/leaks_short.txt" "$RUNNER_TEMP/leaks_long.txt" | sed 's/^/PR sum /'
+          round mac-as-is 'platform=macOS' QA=1
+          round mac-utc 'platform=macOS' TEST_RUNNER_TZ=UTC
+          round iphone-as-is "$phone" QA=1
+          round iphone-utc "$phone" TEST_RUNNER_TZ=UTC
           true
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop")])' > Package.swift
-          printf '%s\n' 'public func total() -> Int {' '    let price: Int = "four"' '    return price' '}' > Sources/Shop/Total.swift
-          xcodebuild build -scheme Shop -destination 'generic/platform=iOS Simulator' | xcbeautify
+          set +e
+          mkdir -p "$RUNNER_TEMP/zone/Sources/Zone" "$RUNNER_TEMP/zone/Tests/ZoneTests" && cd "$RUNNER_TEMP/zone"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Zone", products: [.library(name: "Zone", targets: ["Zone"])], targets: [.target(name: "Zone"), .testTarget(name: "ZoneTests", dependencies: ["Zone"])])' > Package.swift
+          printf '%s\n' 'public let ready = true' > Sources/Zone/Zone.swift
+          cat > Tests/ZoneTests/ZoneTests.swift <<'EOF'
+          import XCTest
+
+          final class ZoneTests: XCTestCase {
+              func testZone() {
+                  let here = Locale.current
+                  let money = here.currency?.identifier ?? "none"
+                  print("LC sum zone=\(TimeZone.current.identifier) locale=\(here.identifier) money=\(money) firstWeekday=\(Calendar.current.firstWeekday) languages=\(Locale.preferredLanguages)")
+              }
+          }
+          EOF
+          phone='platform=iOS Simulator,name=iPhone 17,OS=27.2'
+          try() {
+            echo "LC sum try $1"
+            xcodebuild test -scheme Zone -destination "$2" > out.txt 2>&1
+            echo "LC sum rc=$?"
+            grep -h '^LC sum zone' out.txt | sort -u
+          }
+          echo "LC sum mac locale=$(defaults read -g AppleLocale 2>&1 | tail -1)"
+          sudo systemsetup -settimezone GMT > /dev/null 2>&1
+          echo "LC sum set rc=$? mac=$(readlink /etc/localtime)"
+          try mac-after-setting 'platform=macOS'
+          id=$(xcrun simctl list devices -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k,v in d.items() if k.endswith('iOS-27-2') for x in v if x['name']=='iPhone 17'][0])")
+          xcrun simctl bootstatus "$id" -b > /dev/null 2>&1
+          echo "LC sum phone locale=$(xcrun simctl spawn "$id" defaults read -g AppleLocale 2>&1 | tail -1)"
+          try iphone-after-setting "$phone"
+          xcrun simctl spawn "$id" defaults write -g AppleLocale -string en_US
+          try iphone-region-us "$phone"
+          true
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop")])' > Package.swift
-          printf '%s\n' 'public func total() -> Int {' '    let price: Int = "four"' '    return price' '}' > Sources/Shop/Total.swift
-          xcodebuild build -scheme Shop -destination 'generic/platform=iOS Simulator' | xcpretty
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
+          printf '%s\n' 'import Foundation' 'public func day(_ date: Date) -> String {' '    let format = DateFormatter()' '    format.dateFormat = "yyyy-MM-dd"' '    return format.string(from: date)' '}' > Sources/Shop/Day.swift
+          printf '%s\n' 'import XCTest' '@testable import Shop' '' 'final class DayTests: XCTestCase {' '    func testFirstDay() { XCTAssertEqual(day(Date(timeIntervalSince1970: 0)), "1970-01-01") }' '}' > Tests/ShopTests/DayTests.swift
+          swift test && echo "swift test is green, now the same test with xcodebuild"
+          xcodebuild test -scheme Shop -destination 'platform=macOS'
