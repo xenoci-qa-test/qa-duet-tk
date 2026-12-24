@@ -5,27 +5,40 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set +e +o pipefail
+          mkdir -p "$RUNNER_TEMP/Flaky/Sources/Flaky" "$RUNNER_TEMP/Flaky/Tests/FlakyTests" && cd "$RUNNER_TEMP/Flaky"
+          printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Flaky", products: [.library(name: "Flaky", targets: ["Flaky"])], targets: [.target(name: "Flaky"), .testTarget(name: "FlakyTests", dependencies: ["Flaky"])])' > Package.swift
+          printf '%s\n' 'public func double(_ number: Int) -> Int { number * 2 }' > Sources/Flaky/Flaky.swift
+          printf '%s\n' 'import XCTest' '@testable import Flaky' 'final class FlakyTests: XCTestCase {' '  func testSteady() { XCTAssertEqual(double(2), 4) }' '  func testFlaky() {' '    let marker = FileManager.default.temporaryDirectory.appendingPathComponent("flaky-marker")' '    let seen = FileManager.default.fileExists(atPath: marker.path)' '    FileManager.default.createFile(atPath: marker.path, contents: nil)' '    XCTAssertTrue(seen, "fails only the first time")' '  }' '}' > Tests/FlakyTests/FlakyTests.swift
+          measure() {
+            label=$1; shift; rm -f "${TMPDIR:-/tmp/}flaky-marker"; s=$SECONDS
+            xcodebuild test -scheme Flaky -destination "platform=macOS" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/$label.xcresult" "$@" > "$RUNNER_TEMP/log.txt" 2>&1
+            echo "FL sum $label rc=$? secs=$((SECONDS - s)) failed_lines=$(grep -c "' failed (" "$RUNNER_TEMP/log.txt") passed_lines=$(grep -c "' passed (" "$RUNNER_TEMP/log.txt")"
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/$label.xcresult" | jq -c '{result, totalTestCount, passedTests, failedTests}' | sed "s/^/FL sum $label result /"
+          }
+          measure once
+          measure retry -retry-tests-on-failure -test-iterations 3
+          exit 0
+  probe:
+    runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - &broken
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
-          extra=""
-          case "$GITHUB_JOB" in
-            app) mkdir App/en.lproj; printf '%s\n' '"cart.title" = "Cart";' '"cart.pay" = "Pay now"' '"cart.empty" = "Your cart is empty";' > App/en.lproj/Localizable.strings ;;
-            probe) extra=", CODE_SIGN_ENTITLEMENTS: App/Shop.entitlements" ;;
-            tool) printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23000" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES">' '  <scenes><scene sceneID="abc">' '</document>' > App/Main.storyboard ;;
-          esac
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' "    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: \"5.9\"$extra}}" > project.yml
-          xcodegen generate --quiet
-          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
-  probe:
-    runs-on: xenobox-macos-latest
-    timeout-minutes: 3
-    steps:
-      - *broken
+          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" "$RUNNER_TEMP/shop/Tests/ShopTests" && cd "$RUNNER_TEMP/shop"
+          printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' 'let package = Package(name: "Shop", platforms: [.macOS(.v14)], targets: [.target(name: "Shop"), .testTarget(name: "ShopTests", dependencies: ["Shop"])])' > Package.swift
+          printf '%s\n' 'public func price(of item: String) -> Int {' '  let prices = ["tea": 3, "coffee": 5]' '  return prices[item]!' '}' > Sources/Shop/Shop.swift
+          if [ "$GITHUB_JOB" = probe ]; then
+            printf '%s\n' 'import XCTest' '@testable import Shop' 'final class ShopTests: XCTestCase {' '  func testTea() { XCTAssertEqual(price(of: "tea"), 3) }' '  func testUnknownItem() { XCTAssertEqual(price(of: "juice"), 0) }' '}' > Tests/ShopTests/ShopTests.swift
+          else
+            printf '%s\n' 'import Testing' '@testable import Shop' '@Test func tea() { #expect(price(of: "tea") == 3) }' '@Test func coffee() { #expect(price(of: "coffee") == 4, "coffee should cost 4") }' > Tests/ShopTests/ShopTests.swift
+          fi
+          swift test
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
