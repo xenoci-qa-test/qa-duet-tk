@@ -9,26 +9,52 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
-        env:
-          GH_TOKEN: ${{ github.token }}
+        working-directory: HabitApp
         run: |
           set +e
-          get="$RUNNER_TEMP/get"
-          mkdir -p "$get"
-          gh release download --repo peripheryapp/periphery --pattern 'periphery-*.zip' --dir "$get"
-          ls "$get"
-          for zip in "$get"/*.zip; do unzip -q -o "$zip" -d "$get/out"; done
-          scan=$(find "$get/out" -type f -name periphery -perm +111 | head -1)
-          [ -n "$scan" ] || { echo "PE sum no program found"; exit 0; }
-          echo "PE sum version=$("$scan" version)"
-          xcodegen generate --quiet
-          begin=$(date +%s)
-          "$scan" scan --disable-update-check --quiet --project HabitTracker.xcodeproj --schemes HabitTracker -- -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/unused.txt" 2> "$RUNNER_TEMP/scan.txt"
-          rc=$?
-          echo "PE sum scan rc=$rc secs=$(($(date +%s) - begin)) unused=$(grep -c 'warning:' "$RUNNER_TEMP/unused.txt")"
-          [ "$rc" = 0 ] || tail -8 "$RUNNER_TEMP/scan.txt"
-          sed "s#$GITHUB_WORKSPACE/##" "$RUNNER_TEMP/unused.txt" | grep 'warning:' | sed 's/warning:/unused:/' | head -25
+          cat > Tests/HabitCoreTests/ZoneWeekTests.swift <<'SWIFT'
+          import XCTest
+          @testable import HabitCore
+
+          final class ZoneWeekTests: XCTestCase {
+              func testWeekAndRest() throws {
+                  for zone in ["Asia/Seoul", "America/New_York", "America/Santiago", "Africa/Cairo", "Asia/Beirut"] {
+                      var calendar = Calendar(identifier: .gregorian)
+                      calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+                      let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 20, hour: 12)))
+                      var week: [String] = []
+                      var rest: [String] = []
+                      for offset in 0..<330 {
+                          let today = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: first))
+                          let checkIns = (0..<10).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+                          let parts = calendar.dateComponents([.month, .day, .weekday], from: today)
+                          let label = "\(parts.month ?? 0)/\(parts.day ?? 0)"
+                          for start in WeekStart.allCases {
+                              let expected = ((parts.weekday ?? 1) - start.rawValue + 7) % 7 + 1
+                              let done = WeeklyGoal.doneThisWeek(checkIns: checkIns, today: today, weekStart: start, calendar: calendar)
+                              if done != expected { week.append("\(label):\(done)of\(expected)") }
+                          }
+                          let days = LongestIdle.daysSince(checkIns: [checkIns[1]], createdAt: first, today: today, calendar: calendar)
+                          if days != 1 { rest.append("\(label):\(days)of1") }
+                      }
+                      print("ZW sum zone=\(zone) week_wrong=\(week.count) \(week.joined(separator: " "))")
+                      print("ZW sum zone=\(zone) rest_wrong=\(rest.count) \(rest.joined(separator: " "))")
+                      XCTAssertEqual(week.count + rest.count, 0, zone)
+                  }
+              }
+          }
+          SWIFT
+          echo "ZW sum code=now"
+          swift test --filter ZoneWeekTests > "$RUNNER_TEMP/now.txt" 2>&1
+          echo "ZW sum rc=$?"
+          grep 'ZW sum' "$RUNNER_TEMP/now.txt" || tail -15 "$RUNNER_TEMP/now.txt"
+          sed -i '' -e 's/day = next$/day = cal.startOfDay(for: next)/' Sources/HabitCore/WeekStart.swift
+          sed -i '' -e 's/let from = calendar.startOfDay(for: last)$/let from = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: last) ?? last/' -e 's/let to = calendar.startOfDay(for: today)$/let to = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: today) ?? today/' Sources/HabitCore/LongestIdle.swift
+          git diff --unified=0 Sources | grep '^[+-] '
+          echo "ZW sum code=fixed"
+          swift test > "$RUNNER_TEMP/fixed.txt" 2>&1
+          echo "ZW sum rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/fixed.txt" | tail -1 | xargs)"
+          grep 'ZW sum' "$RUNNER_TEMP/fixed.txt" || tail -15 "$RUNNER_TEMP/fixed.txt"
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -36,17 +62,14 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/next/Sources/Next" && cd "$RUNNER_TEMP/next"
-          printf '%s\n' '// swift-tools-version:9.0' 'import PackageDescription' 'let package = Package(name: "Next", targets: [.target(name: "Next")])' > Package.swift
-          echo 'public let ready = true' > Sources/Next/Next.swift
-          swift build
+          curl -fsSL -o "$RUNNER_TEMP/tool.zip" https://github.com/realm/SwiftLint/releases/download/0.0.999/portable_swiftlint.zip
+          unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP/tool"
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
         run: |
-          swift test --filter HabitCoreTests.StreakRulesTests
-          echo "NT sum the step went on, rc=0"
+          mkdir -p "$RUNNER_TEMP/release/scripts" && cd "$RUNNER_TEMP/release"
+          echo 'const config = require("../release.config"); console.log(config.version);' > scripts/bump.js
+          node scripts/bump.js
