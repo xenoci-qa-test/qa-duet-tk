@@ -5,162 +5,67 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - shell: bash
+        working-directory: HabitApp
         run: |
           set +e
-          cat > "$RUNNER_TEMP/fix.diff" <<'DIFF'
-          diff --git a/HabitApp/Sources/HabitCore/CheckIn.swift b/HabitApp/Sources/HabitCore/CheckIn.swift
-          --- a/HabitApp/Sources/HabitCore/CheckIn.swift
-          +++ b/HabitApp/Sources/HabitCore/CheckIn.swift
-          @@ -6 +6,4 @@ public enum CheckIn {
-          -        checkIns.contains { calendar.isDate($0, inSameDayAs: day) }
-          +        let start = calendar.startOfDay(for: day)
-          +        guard let next = calendar.date(byAdding: .day, value: 1, to: start) else { return false }
-          +        let end = calendar.startOfDay(for: next)
-          +        return checkIns.contains { $0 >= start && $0 < end }
-          diff --git a/HabitApp/Sources/HabitCore/Habit.swift b/HabitApp/Sources/HabitCore/Habit.swift
-          --- a/HabitApp/Sources/HabitCore/Habit.swift
-          +++ b/HabitApp/Sources/HabitCore/Habit.swift
-          @@ -32 +32,3 @@ public enum Streak {
-          -        let days = Set(checkIns.map { calendar.startOfDay(for: $0) })
-          +        func before(_ day: Date) -> Date? {
-          +            calendar.date(byAdding: .day, value: -1, to: day).map { calendar.startOfDay(for: $0) }
-          +        }
-          @@ -34,3 +36,7 @@ public enum Streak {
-          -        if !days.contains(day) {
-          -            guard let y = calendar.date(byAdding: .day, value: -1, to: day) else { return 0 }
-          -            day = y
-          +        guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return 0 }
-          +        let end = calendar.startOfDay(for: next)
-          +        var past = checkIns.sorted()
-          +        while let last = past.last, last >= end { past.removeLast() }
-          +        if let last = past.last, last < day {
-          +            guard let yesterday = before(day) else { return 0 }
-          +            day = yesterday
-          @@ -39 +45 @@ public enum Streak {
-          -        while days.contains(day) {
-          +        while let last = past.last, last >= day {
-          @@ -41,2 +47,3 @@ public enum Streak {
-          -            guard let prev = calendar.date(byAdding: .day, value: -1, to: day) else { break }
-          -            day = prev
-          +            while let same = past.last, same >= day { past.removeLast() }
-          +            guard let previous = before(day) else { break }
-          +            day = previous
-          diff --git a/HabitApp/Sources/HabitCore/HabitDetailView.swift b/HabitApp/Sources/HabitCore/HabitDetailView.swift
-          --- a/HabitApp/Sources/HabitCore/HabitDetailView.swift
-          +++ b/HabitApp/Sources/HabitCore/HabitDetailView.swift
-          @@ -50,0 +51 @@ public struct HabitDetailView: View {
-          +        ScrollView {
-          @@ -105,0 +107,2 @@ public struct HabitDetailView: View {
-          +        .frame(maxWidth: .infinity)
-          +        }
-          diff --git a/HabitApp/Sources/HabitCore/HabitExport.swift b/HabitApp/Sources/HabitCore/HabitExport.swift
-          --- a/HabitApp/Sources/HabitCore/HabitExport.swift
-          +++ b/HabitApp/Sources/HabitCore/HabitExport.swift
-          @@ -41 +41,3 @@ public enum HabitExport {
-          -        let c = calendar.dateComponents([.year, .month, .day], from: date)
-          +        var gregorian = Calendar(identifier: .gregorian)
-          +        gregorian.timeZone = calendar.timeZone
-          +        let c = gregorian.dateComponents([.year, .month, .day], from: date)
-          diff --git a/HabitApp/Sources/HabitCore/LongestIdle.swift b/HabitApp/Sources/HabitCore/LongestIdle.swift
-          --- a/HabitApp/Sources/HabitCore/LongestIdle.swift
-          +++ b/HabitApp/Sources/HabitCore/LongestIdle.swift
-          @@ -17,2 +17,2 @@ public enum LongestIdle {
-          -        let from = calendar.startOfDay(for: last)
-          -        let to = calendar.startOfDay(for: today)
-          +        let from = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: last) ?? last
-          +        let to = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: today) ?? today
-          diff --git a/HabitApp/Sources/HabitCore/WeekStart.swift b/HabitApp/Sources/HabitCore/WeekStart.swift
-          --- a/HabitApp/Sources/HabitCore/WeekStart.swift
-          +++ b/HabitApp/Sources/HabitCore/WeekStart.swift
-          @@ -42 +42 @@ public enum WeekStart: Int, CaseIterable {
-          -            day = next
-          +            day = cal.startOfDay(for: next)
-          diff --git a/HabitApp/Sources/HabitCore/WeeklyGoal.swift b/HabitApp/Sources/HabitCore/WeeklyGoal.swift
-          --- a/HabitApp/Sources/HabitCore/WeeklyGoal.swift
-          +++ b/HabitApp/Sources/HabitCore/WeeklyGoal.swift
-          @@ -15 +15,2 @@ public enum WeeklyGoal {
-          -        let checked = Set(checkIns.map { calendar.startOfDay(for: $0) })
-          +        guard let begin = days.min() else { return 0 }
-          +        let checked = Set(checkIns.lazy.filter { $0 >= begin }.map { calendar.startOfDay(for: $0) })
-          diff --git a/HabitApp/Xcode/App/HabitTrackerApp.swift b/HabitApp/Xcode/App/HabitTrackerApp.swift
-          --- a/HabitApp/Xcode/App/HabitTrackerApp.swift
-          +++ b/HabitApp/Xcode/App/HabitTrackerApp.swift
-          @@ -30,3 +30,2 @@ struct HabitTrackerApp: App {
-          -        WidgetSnapshot.make(checkIns: habits.map(\.checkIns), today: .now)
-          -            .save(to: UserDefaults(suiteName: WidgetSnapshot.appGroup))
-          -        WidgetCenter.shared.reloadAllTimelines()
-          +        let sorted = habits.sorted { ($0.sortIndex, $0.createdAt) < ($1.sortIndex, $1.createdAt) }
-          +        WidgetRefresh.run(habits: sorted, storedWeekStart: UserDefaults.standard.object(forKey: WeekStart.key) as? Int)
-          DIFF
-          git apply --unidiff-zero "$RUNNER_TEMP/fix.diff"
-          echo "AF sum apply rc=$? $(git diff --shortstat | xargs)"
-          cd HabitApp
-          cat > Tests/HabitCoreTests/AllFixesTests.swift <<'SWIFT'
-          import XCTest
-          @testable import HabitCore
-
-          final class AllFixesTests: XCTestCase {
-              func testClocksChangeAtMidnight() throws {
-                  var checked = 0
-                  for zone in ["Asia/Seoul", "America/New_York", "America/Santiago", "Africa/Cairo", "Asia/Beirut"] {
-                      var calendar = Calendar(identifier: .gregorian)
-                      calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
-                      let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 20, hour: 12)))
-                      for offset in 0..<330 {
-                          let today = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: first))
-                          let checkIns = (0..<10).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-                          XCTAssertEqual(Streak.current(checkIns: checkIns, today: today, calendar: calendar), 10)
-                          XCTAssertEqual(Streak.current(checkIns: Array(checkIns.dropFirst()), today: today, calendar: calendar), 9)
-                          let weekday = calendar.component(.weekday, from: today)
-                          for start in WeekStart.allCases {
-                              XCTAssertEqual(WeeklyGoal.doneThisWeek(checkIns: checkIns, today: today, weekStart: start, calendar: calendar), (weekday - start.rawValue + 7) % 7 + 1)
-                          }
-                          XCTAssertEqual(LongestIdle.daysSince(checkIns: [checkIns[3]], createdAt: first, today: today, calendar: calendar), 3)
-                          XCTAssertTrue(CheckIn.isChecked(checkIns, on: today, calendar: calendar))
-                          XCTAssertFalse(CheckIn.isChecked(Array(checkIns.dropFirst()), on: today, calendar: calendar))
-                          checked += 1
-                      }
-                  }
-                  print("AF sum days_checked=\(checked)")
-              }
-
-              func testExportInThailand() {
-                  var calendar = Calendar(identifier: .buddhist)
-                  calendar.timeZone = TimeZone(identifier: "Asia/Bangkok")!
-                  XCTAssertEqual(HabitExport.day(Date(timeIntervalSince1970: 1_798_084_800), calendar: calendar), "2026-12-24")
-              }
-          }
-          SWIFT
-          swift test > "$RUNNER_TEMP/test.txt" 2>&1
-          echo "AF sum test rc=$? $(grep -E 'Executed [0-9]+ tests' "$RUNNER_TEMP/test.txt" | tail -1 | xargs)"
-          grep '^AF sum' "$RUNNER_TEMP/test.txt"
-          grep 'error:' "$RUNNER_TEMP/test.txt" | sort -u | head -8
-          cd Xcode
-          xcodegen generate --quiet
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" -configuration Release CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.txt" 2>&1
-          echo "AF sum iphone_build rc=$? warnings=$(grep -c 'warning:' "$RUNNER_TEMP/build.txt")"
-          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -8
+          python3 - <<'PY'
+          import re
+          text = open("Package.swift").read()
+          text, count = re.subn(r'\.library\(\s*name: "HabitCore",', '.library(name: "HabitCore", type: .dynamic,', text)
+          assert count == 1
+          open("Package.swift", "w").write(text)
+          PY
+          out="$RUNNER_TEMP/xcf"
+          args=()
+          for platform in "iOS" "iOS Simulator"; do
+            name=${platform// /}
+            begin=$SECONDS
+            xcodebuild archive -scheme HabitCore -destination "generic/platform=$platform" -archivePath "$out/$name.xcarchive" -derivedDataPath "$out/dd" SKIP_INSTALL=NO BUILD_LIBRARY_FOR_DISTRIBUTION=YES > "$out.$name.txt" 2>&1
+            echo "XF sum archive=$name rc=$? secs=$((SECONDS - begin))"
+            grep 'error:' "$out.$name.txt" | sort -u | head -5
+            framework=$(find "$out/$name.xcarchive" -type d -name HabitCore.framework | head -1)
+            modules=$(find "$out/dd" -type d -name HabitCore.swiftmodule -path "*$([ "$name" = iOS ] && echo iphoneos || echo iphonesimulator)*" | head -1)
+            mkdir -p "$framework/Modules" && cp -R "$modules" "$framework/Modules/"
+            args+=(-framework "$framework")
+          done
+          xcodebuild -create-xcframework "${args[@]}" -output "$out/HabitCore.xcframework" > "$out.make.txt" 2>&1
+          echo "XF sum make rc=$? size=$(du -sh "$out/HabitCore.xcframework" | cut -f1)"
+          grep 'error:' "$out.make.txt" | head -5
+          mkdir -p "$RUNNER_TEMP/user/Sources/User" && cd "$RUNNER_TEMP/user"
+          cp -R "$out/HabitCore.xcframework" .
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "User", platforms: [.iOS(.v17)], products: [.library(name: "User", targets: ["User"])], targets: [.binaryTarget(name: "HabitCore", path: "HabitCore.xcframework"), .target(name: "User", dependencies: ["HabitCore"])])' > Package.swift
+          printf '%s\n' 'import Foundation' 'import HabitCore' '' 'public func streak(_ days: [Date]) -> Int { Streak.current(checkIns: days, today: .now) }' > Sources/User/User.swift
+          for platform in "iOS" "iOS Simulator"; do
+            xcodebuild build -scheme User -destination "generic/platform=$platform" -derivedDataPath "$out/user" > "$out.user.txt" 2>&1
+            echo "XF sum use=${platform// /} rc=$?"
+            grep 'error:' "$out.user.txt" | sort -u | head -5
+          done
           true
   probe:
+    needs: app
+    if: ${{ !cancelled() }}
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/words" && cd "$RUNNER_TEMP/words"
-          printf '%s\n' 'import polib' '' 'print(len(polib.pofile("ko.po")))' > count.py
-          python3 count.py
+          cargo new --quiet "$RUNNER_TEMP/cart" && cd "$RUNNER_TEMP/cart"
+          printf '%s\n' 'fn total(prices: &[i32]) -> i32 {' '    prices.iter().sum()' '}' '' 'fn main() {' '    let label: String = total(&[4, 4]);' '    println!("{label}");' '}' > src/main.rs
+          cargo build
   tool:
+    needs: probe
+    if: ${{ !cancelled() }}
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", dependencies: [.package(url: "https://github.com/xenoci-qa-test/private-kit.git", from: "1.0.0")], targets: [.target(name: "Shop", dependencies: [.product(name: "PrivateKit", package: "private-kit")])])' > Package.swift
-          echo 'public let ready = true' > Sources/Shop/Shop.swift
-          swift build
+          mkdir -p "$RUNNER_TEMP/native" && cd "$RUNNER_TEMP/native"
+          printf '%s\n' '#include <opencv2/core.hpp>' 'int main() { return 0; }' > main.cpp
+          printf '%s\n' 'cmake_minimum_required(VERSION 3.20)' 'project(Native CXX)' 'add_executable(native main.cpp)' > CMakeLists.txt
+          cmake -S . -B build > /dev/null
+          cmake --build build
