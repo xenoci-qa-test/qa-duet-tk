@@ -11,18 +11,20 @@ jobs:
       - shell: bash
         run: |
           set +e +o pipefail
-          cd HabitApp/Xcode && xcodegen generate --quiet
-          build() {
-            label=$1; folder=$2; shift 2; s=$SECONDS
-            xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -derivedDataPath "$RUNNER_TEMP/$folder" "$@" > "$RUNNER_TEMP/log.txt" 2>&1
-            echo "AR sum $label rc=$? secs=$((SECONDS - s)) compiles=$(grep -c '^SwiftCompile ' "$RUNNER_TEMP/log.txt") chips=$(lipo -archs "$RUNNER_TEMP/$folder"/Build/Products/*/HabitTracker.app/HabitTracker 2> /dev/null)"
+          measure() {
+            label=$1; shift; s=$SECONDS
+            "$@" > "$RUNNER_TEMP/log.txt" 2>&1
+            echo "AP sum $label rc=$? secs=$((SECONDS - s)) lines=$(wc -l < "$RUNNER_TEMP/log.txt" | tr -d ' ')"
           }
-          build "warm up" w -destination "generic/platform=iOS Simulator"
-          for try in 1 2; do
-            build "both chips try=$try" "both$try" -destination "generic/platform=iOS Simulator"
-            build "arm64 only try=$try" "arm$try" -destination "generic/platform=iOS Simulator" ARCHS=arm64
-            build "iPhone 17 try=$try" "phone$try" -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2"
-          done
+          measure "format check" xcrun swift-format lint --recursive HabitApp/Sources HabitApp/Tests
+          sed -E 's/.*\[([A-Za-z]+)\].*/\1/' "$RUNNER_TEMP/log.txt" | sort | uniq -c | sort -rn | head -3 | sed 's/^/AP sum rule /'
+          measure "clone" git clone --quiet https://github.com/apple/swift-argument-parser "$RUNNER_TEMP/parser"
+          cd "$RUNNER_TEMP/parser" && git checkout --quiet 1.5.0
+          measure "api compare old" swift package diagnose-api-breaking-changes 1.4.0
+          grep -vE '^\[|^Build|^Fetch' "$RUNNER_TEMP/log.txt" | tail -4 | cut -c 1-200 | sed 's/^/AP sum result /'
+          perl -pi -e 's/public static func main\(/static func main(/' Sources/ArgumentParser/Parsable\ Types/ParsableCommand.swift
+          measure "api compare broken" swift package diagnose-api-breaking-changes 1.5.0
+          grep -E 'breaking|removed|error:' "$RUNNER_TEMP/log.txt" | head -4 | cut -c 1-200 | sed 's/^/AP sum result /'
           exit 0
   probe:
     runs-on: xenobox-macos-latest
@@ -30,12 +32,11 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '{' '  "sourceLanguage" : "en",' '  "strings" : { "Cart" : { }, "Pay now" : { },' '  "version" : "1.0"' '}' > App/Localizable.xcstrings
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          xcodegen generate --quiet
-          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd
+          hdiutil create -quiet -size 50m -fs APFS -volname QAFull "$RUNNER_TEMP/full.dmg"
+          hdiutil attach -quiet -mountpoint "$RUNNER_TEMP/full" "$RUNNER_TEMP/full.dmg"
+          mkdir "$RUNNER_TEMP/full/build"
+          dd if=/dev/zero of="$RUNNER_TEMP/full/build/output.bin" bs=1m count=100
+          echo "should not get here"
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
@@ -44,6 +45,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
           printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App { var body: some Scene { WindowGroup { Text("Shop") } } }' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'packages:' '  ArgumentParser: {url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"}' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    dependencies: [{package: ArgumentParser}]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
+          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
           xcodegen generate --quiet
-          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "generic/platform=iOS Simulator" -derivedDataPath dd -onlyUsePackageVersionsFromResolvedFile
+          xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "platform=iOS Simulator,name=iPhone 15,OS=18.0" -destination-timeout 5 -derivedDataPath dd
