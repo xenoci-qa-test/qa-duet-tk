@@ -2,77 +2,45 @@ name: qa-build
 on: workflow_dispatch
 permissions:
   contents: read
+env:
+  FASTLANE_SKIP_UPDATE_CHECK: "1"
+  FASTLANE_OPT_OUT_USAGE: "1"
+  FASTLANE_HIDE_CHANGELOG: "1"
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 6
-    env:
-      CIBW_BUILD: cp312-* cp313-*
-      CIBW_ARCHS_MACOS: arm64 x86_64
-      CIBW_TEST_COMMAND: python -c "import qafast; assert qafast.add(2, 3) == 5"
+    timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/wheel" && cd "$RUNNER_TEMP/wheel"
-          printf '%s\n' '[build-system]' 'requires = ["setuptools"]' 'build-backend = "setuptools.build_meta"' '[project]' 'name = "qafast"' 'version = "0.1.0"' > pyproject.toml
-          printf '%s\n' 'from setuptools import setup, Extension' 'setup(ext_modules=[Extension("qafast", ["qafast.c"])])' > setup.py
-          cat > qafast.c <<'C'
-          #include <Python.h>
-          static PyObject *add(PyObject *self, PyObject *args) {
-            long a, b;
-            if (!PyArg_ParseTuple(args, "ll", &a, &b)) return NULL;
-            return PyLong_FromLong(a + b);
-          }
-          static PyMethodDef methods[] = {{"add", add, METH_VARARGS, "add"}, {NULL, NULL, 0, NULL}};
-          static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "qafast", NULL, -1, methods};
-          PyMODINIT_FUNC PyInit_qafast(void) { return PyModule_Create(&module); }
-          C
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q cibuildwheel
+          mkdir -p fastlane
+          printf '%s\n' 'lane :check do' '  run_tests(package_path: "HabitApp", scheme: "HabitCore", device: "iPhone 17", output_directory: "report", result_bundle: true)' 'end' > fastlane/Fastfile
           s=$SECONDS
-          "$RUNNER_TEMP/venv/bin/cibuildwheel" --platform macos --output-dir out . && rc=0 || rc=$?
-          echo "WB sum wheels rc=$rc secs=$((SECONDS - s)) count=$(ls out 2> /dev/null | wc -l | tr -d ' ')"
-          ls out
-          exit "$rc"
+          fastlane check
+          echo "FL sum tests rc=0 secs=$((SECONDS - s)) files=$(ls report | tr '\n' ' ')"
   probe:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          set +e +o pipefail
-          s=$SECONDS; brew install --build-from-source tree > "$RUNNER_TEMP/brew.log" 2>&1
-          echo "BR sum source build rc=$? secs=$((SECONDS - s)) $(tail -1 "$RUNNER_TEMP/brew.log")"
-          grep -iE 'error|warning' "$RUNNER_TEMP/brew.log" | head -5
-          s=$SECONDS; brew test tree > "$RUNNER_TEMP/test.log" 2>&1
-          echo "BR sum test rc=$? secs=$((SECONDS - s)) $(tail -1 "$RUNNER_TEMP/test.log")"
-          exit 0
+          (cd HabitApp/Xcode && xcodegen generate)
+          mkdir -p fastlane
+          printf '%s\n' 'lane :pack do' '  build_app(project: "HabitApp/Xcode/HabitTracker.xcodeproj", scheme: "HabitTracker", configuration: "Release", skip_codesigning: true, skip_package_ipa: true, archive_path: "out/App.xcarchive")' 'end' > fastlane/Fastfile
+          s=$SECONDS
+          fastlane pack
+          echo "FL sum archive rc=0 secs=$((SECONDS - s)) app=$(du -sh out/App.xcarchive/Products/Applications/*.app | cut -f1)"
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/addon" && cd "$RUNNER_TEMP/addon"
-          echo '{"name":"qa-addon","version":"1.0.0","private":true}' > package.json
-          echo '{"targets":[{"target_name":"addon","sources":["addon.cc"]}]}' > binding.gyp
-          cat > addon.cc <<'C'
-          #include <node_api.h>
-          static napi_value Hello(napi_env env, napi_callback_info info) {
-            napi_value text;
-            napi_create_string_utf8(env, "hello", NAPI_AUTO_LENGTH, &text);
-            return text;
-          }
-          static napi_value Init(napi_env env, napi_value exports) {
-            napi_value fn;
-            napi_create_function(env, "hello", NAPI_AUTO_LENGTH, Hello, nullptr, &fn);
-            napi_set_named_property(env, exports, "hello", fn);
-            return exports;
-          }
-          NAPI_MODULE(NODE_GYP_MODULE_NAME, Init)
-          C
-          s=$SECONDS
-          npx --yes node-gyp rebuild > good.log 2>&1 || { tail -20 good.log; exit 1; }
-          echo "NA sum build secs=$((SECONDS - s)) says=$(node -p 'require("./build/Release/addon").hello()')"
-          sed -i '' 's/return text;/return missing_text;/' addon.cc
-          npx --yes node-gyp rebuild
+          mkdir -p fastlane
+          folder=$(dirname "$(find HabitApp/Tests -name StreakTests.swift | head -1)")
+          printf '%s\n' 'import XCTest' 'final class PlannedFailureTests: XCTestCase {' '  func testPriceTotal() {' '    XCTAssertEqual(3 * 4, 13, "price total is wrong")' '  }' '}' > "$folder/PlannedFailureTests.swift"
+          printf '%s\n' 'lane :check do' '  run_tests(package_path: "HabitApp", scheme: "HabitCore", device: "iPhone 17", output_directory: "report")' 'end' > fastlane/Fastfile
+          fastlane check
