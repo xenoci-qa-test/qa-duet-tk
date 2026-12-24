@@ -7,53 +7,48 @@ jobs:
     runs-on: xenobox-macos-latest
     timeout-minutes: 8
     steps:
-      - &metal
-        shell: bash
+      - shell: bash
         run: |
-          set +e +o pipefail
-          mkdir -p "$RUNNER_TEMP/shop/App" && cd "$RUNNER_TEMP/shop"
-          type=float4; [ "$GITHUB_JOB" = probe ] && type=flaot4
-          printf '%s\n' '#include <metal_stdlib>' '#include <SwiftUI/SwiftUI_Metal.h>' 'using namespace metal;' "[[ stitchable ]] half4 warm(float2 position, half4 color) {" "  $type tint = float4(1.0, 0.9, 0.8, 1.0);" '  return color * half4(tint);' '}' > App/Warm.metal
-          printf '%s\n' 'import SwiftUI' '@main struct ShopApp: App {' '  var body: some Scene { WindowGroup { Text("Shop").colorEffect(ShaderLibrary.warm()) } }' '}' > App/ShopApp.swift
-          printf '%s\n' 'name: Shop' 'targets:' '  Shop:' '    type: application' '    platform: iOS' '    deploymentTarget: "17.0"' '    sources: [App]' '    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: dev.qa.shop, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.9"}}' > project.yml
-          xcodegen generate --quiet
-          build() { xcodebuild build -project Shop.xcodeproj -scheme Shop -destination "platform=iOS Simulator,name=iPhone 17,OS=27.2" -derivedDataPath dd; }
-          if [ "$GITHUB_JOB" = probe ]; then build; exit $?; fi
+          set +e
+          url=https://github.com/wordpress-mobile/WordPress-iOS.git
           measure() {
-            label=$1; shift; s=$SECONDS
-            "$@" > "$RUNNER_TEMP/log.txt" 2>&1; code=$?
-            echo "ME sum $label rc=$code secs=$((SECONDS - s))"
-            [ $code = 0 ] || grep -iE 'error|metal toolchain' "$RUNNER_TEMP/log.txt" | head -4 | cut -c 1-300
+            local kind=$1; shift
+            local dir="$RUNNER_TEMP/$kind" begin=$(date +%s)
+            git clone --quiet "$@" "$url" "$dir" 2> "$RUNNER_TEMP/$kind.txt"
+            local rc=$? secs=$(($(date +%s) - begin))
+            local count=$(git -C "$dir" rev-list --count HEAD)
+            local mb=$(du -sm "$dir/.git" | cut -f1)
+            echo "BR sum kind=$kind rc=$rc secs=$secs build_number=$count git_mb=$mb"
+            [ "$rc" = 0 ] || tail -3 "$RUNNER_TEMP/$kind.txt"
+            rm -rf "$dir"
           }
-          echo "ME sum compiler=$(xcrun metal --version 2>&1 | head -1 | cut -c 1-200)"
-          measure "build" build
-          if [ $code != 0 ]; then
-            measure "download Metal toolchain" xcodebuild -downloadComponent MetalToolchain
-            measure "build after the download" build
-          fi
-          echo "ME sum shader files=$(find dd/Build/Products -name '*.metallib' -exec du -h {} + | awk '{print $1}' | tr '\n' ' ')"
-          exit 0
+          measure latest --depth 1
+          measure history --filter=blob:none
+          measure whole --single-branch
+          true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - *metal
+      - shell: bash
+        env:
+          COCOAPODS_DISABLE_STATS: "true"
+        run: |
+          mkdir -p "$RUNNER_TEMP/pods" && cd "$RUNNER_TEMP/pods"
+          write() {
+            printf '%s\n' "install! 'cocoapods', :integrate_targets => false" "platform :ios, '15.0'" "target 'Shop' do" "  use_frameworks!" "  pod 'Alamofire', '$1'" "end" > Podfile
+          }
+          write 5.9.1
+          pod install
+          write 5.10.2
+          pod install --deployment
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
         run: |
-          set +e +o pipefail
-          cd HabitApp/Xcode && xcodegen generate --quiet
-          for try in first again; do
-            s=$SECONDS
-            xcodebuild -exportLocalizations -project HabitTracker.xcodeproj -localizationPath "$RUNNER_TEMP/words-$try" -exportLanguage en -exportLanguage ko > "$RUNNER_TEMP/log.txt" 2>&1
-            echo "LO sum $try rc=$? secs=$((SECONDS - s)) files=$(find "$RUNNER_TEMP/words-$try" -name '*.xliff' | wc -l | tr -d ' ')"
-          done
-          grep -E 'error' "$RUNNER_TEMP/log.txt" | head -3 | cut -c 1-250
-          for file in $(find "$RUNNER_TEMP/words-again" -name '*.xliff'); do
-            echo "LO sum ${file##*/} texts=$(grep -c '<trans-unit' "$file") translated=$(grep -c '<target' "$file")"
-          done
-          exit 0
+          git init -q "$RUNNER_TEMP/shop" && cd "$RUNNER_TEMP/shop"
+          printf '[submodule "PrivateKit"]\n\tpath = PrivateKit\n\turl = https://github.com/xenoci-qa-test/private-kit.git\n' > .gitmodules
+          git update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,PrivateKit
+          git submodule update --init --depth 1
