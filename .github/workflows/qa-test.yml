@@ -9,23 +9,44 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
-        env:
-          GH_TOKEN: ${{ github.token }}
+        working-directory: HabitApp
         run: |
           set +e
-          get="$RUNNER_TEMP/get"
-          mkdir -p "$get"
-          gh release download 3.8.0 --repo peripheryapp/periphery --pattern 'periphery-3.8.0.zip' --dir "$get"
-          unzip -q -o "$get/periphery-3.8.0.zip" -d "$get/out"
-          scan=$(find "$get/out" -type f -name periphery -perm +111 | head -1)
-          xcodegen generate --quiet
-          begin=$(date +%s)
-          "$scan" scan --disable-update-check --quiet --disable-redundant-public-analysis --project HabitTracker.xcodeproj --schemes HabitTracker -- -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/unused.txt" 2> "$RUNNER_TEMP/scan.txt"
-          rc=$?
-          echo "UC sum rc=$rc secs=$(($(date +%s) - begin)) really_unused=$(grep -c 'warning:' "$RUNNER_TEMP/unused.txt")"
-          [ "$rc" = 0 ] || tail -8 "$RUNNER_TEMP/scan.txt"
-          sed "s#$GITHUB_WORKSPACE/##" "$RUNNER_TEMP/unused.txt" | grep 'warning:' | sed 's/warning:/unused:/' | head -40
+          cat > Tests/HabitCoreTests/LongHistoryTests.swift <<'SWIFT'
+          import XCTest
+          @testable import HabitCore
+
+          final class LongHistoryTests: XCTestCase {
+              func bestMilliseconds(_ work: () -> Int) -> Double {
+                  var best = Double.infinity
+                  for _ in 0..<7 {
+                      let begin = DispatchTime.now().uptimeNanoseconds
+                      let answer = work()
+                      let spent = Double(DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000
+                      XCTAssertGreaterThan(answer, 0)
+                      best = min(best, spent)
+                  }
+                  return (best * 100).rounded() / 100
+              }
+
+              func testOneDrawOfTheList() {
+                  let calendar = Calendar.current
+                  let today = Date()
+                  for years in [1, 3, 5, 10] {
+                      let checkIns = (0..<(365 * years)).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+                      let habits = Array(repeating: checkIns, count: 20)
+                      let checked = bestMilliseconds { habits.filter { CheckIn.isChecked($0, on: today) }.count }
+                      let week = bestMilliseconds { habits.reduce(0) { $0 + WeeklyGoal.doneThisWeek(checkIns: $1, today: today, weekStart: .monday) } }
+                      let streak = bestMilliseconds { habits.reduce(0) { $0 + Streak.current(checkIns: $1, today: today) } }
+                      let widget = bestMilliseconds { WidgetSnapshot.make(checkIns: habits, today: today).total }
+                      print("LH sum habits=20 years=\(years) checked=\(checked)ms week=\(week)ms streak=\(streak)ms list=\(((checked + week + streak) * 10).rounded() / 10)ms widget=\(widget)ms")
+                  }
+              }
+          }
+          SWIFT
+          swift test -c release -Xswiftc -enable-testing --filter LongHistoryTests > "$RUNNER_TEMP/long.txt" 2>&1
+          echo "LH sum rc=$?"
+          grep 'LH sum' "$RUNNER_TEMP/long.txt" || tail -20 "$RUNNER_TEMP/long.txt"
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -33,30 +54,16 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/old/Kit/Sources/Kit" "$RUNNER_TEMP/old/App/Sources/App" && cd "$RUNNER_TEMP/old"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Kit", platforms: [.macOS(.v14), .iOS(.v17)], products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Kit/Package.swift
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "App", platforms: [.macOS(.v12), .iOS(.v15)], dependencies: [.package(path: "../Kit")], targets: [.executableTarget(name: "App", dependencies: ["Kit"])])' > App/Package.swift
-          echo 'public let ready = true' > Kit/Sources/Kit/Kit.swift
-          printf '%s\n' 'import Kit' 'print(ready)' > App/Sources/App/main.swift
-          cd App
-          swift build
+          mkdir -p "$RUNNER_TEMP/notes" && cd "$RUNNER_TEMP/notes"
+          echo '{"name": "HabitTracker"}' > app.json
+          printf '%s\n' 'import json' '' 'def version(path):' '    with open(path) as source:' '        return json.load(source)["version"]' '' 'print("Release", version("app.json"))' > notes.py
+          python3 notes.py
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
         run: |
-          set +e
-          for kind in class method; do
-            only=HabitCoreTests/StreakRulesTests
-            [ "$kind" = method ] && only=HabitCoreTests/CheckInTests/testRemovedLastYear
-            result="$RUNNER_TEMP/$kind.xcresult"
-            xcodebuild test -scheme HabitCore -destination 'platform=macOS' -only-testing:"$only" -resultBundlePath "$result" > "$RUNNER_TEMP/$kind.txt" 2>&1
-            rc=$?
-            total=$(xcrun xcresulttool get test-results summary --path "$result" | jq -r '.totalTestCount')
-            echo "XT sum missing=$kind rc=$rc total_tests=$total"
-            grep -vE '^(20|    |$)' "$RUNNER_TEMP/$kind.txt" | tail -4
-          done
-          true
+          mkdir -p "$RUNNER_TEMP/lane" && cd "$RUNNER_TEMP/lane"
+          printf '%s\n' 'def build_number(settings)' '  settings.fetch(:build_number)' 'end' '' 'def release(settings)' '  puts "Build #{build_number(settings)}"' 'end' '' 'release({ version: "1.4.0" })' > release.rb
+          ruby release.rb
