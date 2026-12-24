@@ -5,57 +5,57 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
-      - &begin
-        shell: bash
+      - uses: actions/checkout@v5
+      - shell: bash
+        working-directory: HabitApp/Xcode
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
         run: |
-          rm -rf "$RUNNER_TEMP/big" && mkdir -p "$RUNNER_TEMP/big"
-          dd if=/dev/urandom of="$RUNNER_TEMP/big/build.bin" bs=1048576 count=100 2> /dev/null
-          echo "start=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v5
-        with:
-          name: usual
-          path: ${{ runner.temp }}/big
-          retention-days: 1
-          compression-level: 0
-      - shell: bash
-        run: echo "UQ sum usual 100MB secs=$(($(date +%s) - start))"
-      - *begin
-      - uses: actions/upload-artifact@v5
-        env:
-          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "2"
-        with:
-          name: two-at-a-time
-          path: ${{ runner.temp }}/big
-          retention-days: 1
-          compression-level: 0
-      - shell: bash
-        run: echo "UQ sum two at a time 100MB secs=$(($(date +%s) - start))"
-      - *begin
-      - uses: actions/upload-artifact@v5
-        env:
-          ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
-        with:
-          name: thirty-two-at-a-time
-          path: ${{ runner.temp }}/big
-          retention-days: 1
-          compression-level: 0
-      - shell: bash
-        run: echo "UQ sum thirty-two at a time 100MB secs=$(($(date +%s) - start))"
+          set +e
+          begin=$(date +%s)
+          brew install --quiet periphery > "$RUNNER_TEMP/brew.txt" 2>&1 || brew install --quiet peripheryapp/periphery/periphery >> "$RUNNER_TEMP/brew.txt" 2>&1
+          echo "PD sum install rc=$? secs=$(($(date +%s) - begin)) version=$(periphery version)"
+          command -v periphery > /dev/null || { tail -5 "$RUNNER_TEMP/brew.txt"; exit 0; }
+          xcodegen generate --quiet
+          begin=$(date +%s)
+          periphery scan --disable-update-check --quiet --project HabitTracker.xcodeproj --schemes HabitTracker -- -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/unused.txt" 2> "$RUNNER_TEMP/scan.txt"
+          rc=$?
+          echo "PD sum scan rc=$rc secs=$(($(date +%s) - begin)) unused=$(grep -c 'warning:' "$RUNNER_TEMP/unused.txt")"
+          [ "$rc" = 0 ] || tail -8 "$RUNNER_TEMP/scan.txt"
+          sed "s#$GITHUB_WORKSPACE/##" "$RUNNER_TEMP/unused.txt" | grep 'warning:' | sed 's/warning:/unused:/' | head -25
+          true
   probe:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: release/9.9.9
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kit/Sources/Kit" && cd "$RUNNER_TEMP/kit"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Package.swift
+          echo '.build' > .gitignore
+          printf '%s\n' 'public func open(_ page: Int) {}' 'public func close() {}' > Sources/Kit/Kit.swift
+          save() { git -c user.name=qa -c user.email=qa@example.com commit -qam "$1"; git tag "$1"; }
+          git init -q . && git add -A
+          save 1.0.0
+          echo 'public func open(_ page: String) {}' > Sources/Kit/Kit.swift
+          save 1.1.0
+          swift package diagnose-api-breaking-changes 1.0.0
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - shell: bash
-        timeout-minutes: 1
         run: |
-          echo "waiting for the test server"
-          sleep 90
+          mkdir -p "$RUNNER_TEMP/twice" && cd "$RUNNER_TEMP/twice"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Twice", targets: [.target(name: "LibA"), .target(name: "LibB"), .executableTarget(name: "Twice", dependencies: ["LibA", "LibB"])])' > Package.swift
+          for lib in LibA LibB; do
+            mkdir -p "Sources/$lib/include"
+            printf '%s\n' "int start_$lib(void);" > "Sources/$lib/include/$lib.h"
+            printf '%s\n' "#include \"$lib.h\"" 'int log_level(void) { return 1; }' "int start_$lib(void) { return log_level(); }" > "Sources/$lib/$lib.c"
+          done
+          mkdir -p Sources/Twice
+          printf '%s\n' 'import LibA' 'import LibB' 'print(start_LibA() + start_LibB())' > Sources/Twice/main.swift
+          swift build
