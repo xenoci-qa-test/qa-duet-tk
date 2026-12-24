@@ -5,67 +5,56 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
         run: |
           set +e
-          python3 - <<'PY'
-          import re
-          text = open("Package.swift").read()
-          text, count = re.subn(r'\.library\(\s*name: "HabitCore",', '.library(name: "HabitCore", type: .dynamic,', text)
-          assert count == 1
-          open("Package.swift", "w").write(text)
-          PY
-          out="$RUNNER_TEMP/xcf"
-          args=()
-          for platform in "iOS" "iOS Simulator"; do
-            name=${platform// /}
+          xcodegen generate --quiet
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27-2")) | .value[] | select(.name == "iPhone 17")][0].udid')
+          app=dev.minjun.habittracker
+          xcrun simctl boot "$phone"
+          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination "id=$phone" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/build.txt" 2>&1
+          echo "PR sum build rc=$?"
+          grep 'error:' "$RUNNER_TEMP/build.txt" | sort -u | head -5
+          xcrun simctl bootstatus "$phone" > /dev/null
+          xcrun simctl install "$phone" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/HabitTracker.app"
+          pid=$(xcrun simctl launch "$phone" "$app" | awk '{print $NF}')
+          sleep 8
+          echo "PR sum app pid=$pid alive=$(ps -p "$pid" -o comm= | wc -l | xargs)"
+          try() {
+            name=$1; shift
             begin=$SECONDS
-            xcodebuild archive -scheme HabitCore -destination "generic/platform=$platform" -archivePath "$out/$name.xcarchive" -derivedDataPath "$out/dd" SKIP_INSTALL=NO BUILD_LIBRARY_FOR_DISTRIBUTION=YES > "$out.$name.txt" 2>&1
-            echo "XF sum archive=$name rc=$? secs=$((SECONDS - begin))"
-            grep 'error:' "$out.$name.txt" | sort -u | head -5
-            framework=$(find "$out/$name.xcarchive" -type d -name HabitCore.framework | head -1)
-            modules=$(find "$out/dd" -type d -name HabitCore.swiftmodule -path "*$([ "$name" = iOS ] && echo iphoneos || echo iphonesimulator)*" | head -1)
-            mkdir -p "$framework/Modules" && cp -R "$modules" "$framework/Modules/"
-            args+=(-framework "$framework")
-          done
-          xcodebuild -create-xcframework "${args[@]}" -output "$out/HabitCore.xcframework" > "$out.make.txt" 2>&1
-          echo "XF sum make rc=$? size=$(du -sh "$out/HabitCore.xcframework" | cut -f1)"
-          grep 'error:' "$out.make.txt" | head -5
-          mkdir -p "$RUNNER_TEMP/user/Sources/User" && cd "$RUNNER_TEMP/user"
-          cp -R "$out/HabitCore.xcframework" .
-          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "User", platforms: [.iOS(.v17)], products: [.library(name: "User", targets: ["User"])], targets: [.binaryTarget(name: "HabitCore", path: "HabitCore.xcframework"), .target(name: "User", dependencies: ["HabitCore"])])' > Package.swift
-          printf '%s\n' 'import Foundation' 'import HabitCore' '' 'public func streak(_ days: [Date]) -> Int { Streak.current(checkIns: days, today: .now) }' > Sources/User/User.swift
-          for platform in "iOS" "iOS Simulator"; do
-            xcodebuild build -scheme User -destination "generic/platform=$platform" -derivedDataPath "$out/user" > "$out.user.txt" 2>&1
-            echo "XF sum use=${platform// /} rc=$?"
-            grep 'error:' "$out.user.txt" | sort -u | head -5
-          done
+            perl -e 'alarm 60; exec @ARGV' "$@" > "$RUNNER_TEMP/$name.txt" 2>&1
+            echo "PR sum tool=$name rc=$? secs=$((SECONDS - begin)) lines=$(wc -l < "$RUNNER_TEMP/$name.txt" | xargs)"
+          }
+          try leaks leaks "$pid"
+          grep -E 'leaks for|Physical footprint' "$RUNNER_TEMP/leaks.txt" | head -4 | sed 's/^/PR sum /'
+          try footprint footprint "$pid"
+          grep -i 'footprint:' "$RUNNER_TEMP/footprint.txt" | head -2 | sed 's/^/PR sum /'
+          try sample sample "$pid" 2 -file "$RUNNER_TEMP/sample.out"
+          try trace xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 5s --no-prompt --output "$RUNNER_TEMP/app.trace"
+          tail -3 "$RUNNER_TEMP/trace.txt" | sed 's/^/PR sum /'
+          try export xcrun xctrace export --input "$RUNNER_TEMP/app.trace" --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'
+          echo "PR sum profile_rows=$(grep -o '<row>' "$RUNNER_TEMP/export.txt" | wc -l | xargs)"
           true
   probe:
-    needs: app
-    if: ${{ !cancelled() }}
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          cargo new --quiet "$RUNNER_TEMP/cart" && cd "$RUNNER_TEMP/cart"
-          printf '%s\n' 'fn total(prices: &[i32]) -> i32 {' '    prices.iter().sum()' '}' '' 'fn main() {' '    let label: String = total(&[4, 4]);' '    println!("{label}");' '}' > src/main.rs
-          cargo build
+          mkdir -p "$RUNNER_TEMP/web" && cd "$RUNNER_TEMP/web"
+          echo '{ "name": "web", "version": "1.0.0", "scripts": { "build": "echo build" } }' > package.json
+          npm run build
+          npm run release
   tool:
-    needs: probe
-    if: ${{ !cancelled() }}
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/native" && cd "$RUNNER_TEMP/native"
-          printf '%s\n' '#include <opencv2/core.hpp>' 'int main() { return 0; }' > main.cpp
-          printf '%s\n' 'cmake_minimum_required(VERSION 3.20)' 'project(Native CXX)' 'add_executable(native main.cpp)' > CMakeLists.txt
-          cmake -S . -B build > /dev/null
-          cmake --build build
+          mkdir -p "$RUNNER_TEMP/store" && cd "$RUNNER_TEMP/store"
+          bundle exec fastlane beta
