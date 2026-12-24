@@ -9,23 +9,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp
+        working-directory: HabitApp/Xcode
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          for style in viewer website; do
-            flags=""
-            [ "$style" = website ] && flags="--transform-for-static-hosting --hosting-base-path habits"
-            out="$RUNNER_TEMP/docs-$style"
-            begin=$(date +%s)
-            xcodebuild docbuild -scheme HabitCore -destination 'generic/platform=iOS' -derivedDataPath "$out" OTHER_DOCC_FLAGS="$flags" > "$out.txt" 2>&1
-            rc=$?
-            secs=$(($(date +%s) - begin))
-            archive=$(find "$out/Build/Products" -name 'HabitCore.doccarchive' -maxdepth 3 | head -1)
-            pages=$(find "$archive/data/documentation" -name '*.json' | wc -l | tr -d ' ')
-            html=$(find "$archive" -name 'index.html' | wc -l | tr -d ' ')
-            echo "DB sum style=$style rc=$rc secs=$secs pages=$pages html=$html mb=$(du -sm "$archive" | cut -f1) warnings=$(grep -c 'warning:' "$out.txt")"
-            [ "$rc" = 0 ] || tail -15 "$out.txt"
-          done
+          get="$RUNNER_TEMP/get"
+          mkdir -p "$get"
+          gh release download 3.8.0 --repo peripheryapp/periphery --pattern 'periphery-3.8.0.zip' --dir "$get"
+          unzip -q -o "$get/periphery-3.8.0.zip" -d "$get/out"
+          scan=$(find "$get/out" -type f -name periphery -perm +111 | head -1)
+          xcodegen generate --quiet
+          begin=$(date +%s)
+          "$scan" scan --disable-update-check --quiet --disable-redundant-public-analysis --project HabitTracker.xcodeproj --schemes HabitTracker -- -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/unused.txt" 2> "$RUNNER_TEMP/scan.txt"
+          rc=$?
+          echo "UC sum rc=$rc secs=$(($(date +%s) - begin)) really_unused=$(grep -c 'warning:' "$RUNNER_TEMP/unused.txt")"
+          [ "$rc" = 0 ] || tail -8 "$RUNNER_TEMP/scan.txt"
+          sed "s#$GITHUB_WORKSPACE/##" "$RUNNER_TEMP/unused.txt" | grep 'warning:' | sed 's/warning:/unused:/' | head -40
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -33,16 +33,30 @@ jobs:
     steps:
       - shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/six/Sources/Counter" && cd "$RUNNER_TEMP/six"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Counter", targets: [.target(name: "Counter")])' > Package.swift
-          printf '%s\n' 'public var total = 0' '' 'public func add(_ amount: Int) {' '    total += amount' '}' > Sources/Counter/Counter.swift
+          mkdir -p "$RUNNER_TEMP/old/Kit/Sources/Kit" "$RUNNER_TEMP/old/App/Sources/App" && cd "$RUNNER_TEMP/old"
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Kit", platforms: [.macOS(.v14), .iOS(.v17)], products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])' > Kit/Package.swift
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "App", platforms: [.macOS(.v12), .iOS(.v15)], dependencies: [.package(path: "../Kit")], targets: [.executableTarget(name: "App", dependencies: ["Kit"])])' > App/Package.swift
+          echo 'public let ready = true' > Kit/Sources/Kit/Kit.swift
+          printf '%s\n' 'import Kit' 'print(ready)' > App/Sources/App/main.swift
+          cd App
           swift build
   tool:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v5
       - shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+        working-directory: HabitApp
         run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=qa/habit-tests -f description="165 tests passed"
+          set +e
+          for kind in class method; do
+            only=HabitCoreTests/StreakRulesTests
+            [ "$kind" = method ] && only=HabitCoreTests/CheckInTests/testRemovedLastYear
+            result="$RUNNER_TEMP/$kind.xcresult"
+            xcodebuild test -scheme HabitCore -destination 'platform=macOS' -only-testing:"$only" -resultBundlePath "$result" > "$RUNNER_TEMP/$kind.txt" 2>&1
+            rc=$?
+            total=$(xcrun xcresulttool get test-results summary --path "$result" | jq -r '.totalTestCount')
+            echo "XT sum missing=$kind rc=$rc total_tests=$total"
+            grep -vE '^(20|    |$)' "$RUNNER_TEMP/$kind.txt" | tail -4
+          done
+          true
