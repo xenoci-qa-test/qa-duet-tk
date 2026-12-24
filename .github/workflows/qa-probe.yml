@@ -5,25 +5,32 @@ permissions:
 jobs:
   app:
     runs-on: xenobox-macos-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v5
       - shell: bash
-        working-directory: HabitApp/Xcode
         run: |
           set +e
-          xcodegen generate --quiet
-          for setup in Debug Release; do
-            xcodebuild clean build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" -configuration $setup CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/$setup.txt" 2>&1
-            echo "WN sum setup=$setup rc=$? warnings=$(grep -c 'warning:' "$RUNNER_TEMP/$setup.txt")"
-            grep 'warning:' "$RUNNER_TEMP/$setup.txt" | sort -u | cut -c1-300 | head -8 | sed 's/^/WN sum /'
+          cd "$RUNNER_TEMP"
+          run() {
+            name=$1; label=$2; action=$3; shift 3
+            env "$@" xcodebuild "$action" -scheme "$name" -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd-$name" > "$RUNNER_TEMP/$name-$label.txt" 2>&1
+            code=$?
+            grep -oE "error: -\[[^]]+\]" "$RUNNER_TEMP/$name-$label.txt" | sort -u > "$RUNNER_TEMP/$name-$label.bad"
+            echo "OS sum $name $label rc=$code failing=$(wc -l < "$RUNNER_TEMP/$name-$label.bad" | tr -d ' ') $(grep -E 'Executed [0-9]+ test' "$RUNNER_TEMP/$name-$label.txt" | tail -1 | tr -s '\t ' ' ')"
+          }
+          for repo in malcommac/SwiftDate jpsim/Yams weichsel/ZIPFoundation; do
+            name=${repo#*/}
+            git clone -q --depth 1 "https://github.com/$repo" && cd "$name" && rm -rf ./*.xcodeproj
+            echo "OS sum $name commit=$(git rev-parse --short HEAD)"
+            run "$name" as-is test QA=1
+            run "$name" utc test-without-building TEST_RUNNER_TZ=UTC
+            echo "OS sum $name only as-is:"
+            comm -23 "$RUNNER_TEMP/$name-as-is.bad" "$RUNNER_TEMP/$name-utc.bad" | head -8
+            echo "OS sum $name only utc:"
+            comm -13 "$RUNNER_TEMP/$name-as-is.bad" "$RUNNER_TEMP/$name-utc.bad" | head -8
+            grep -E ': error: ' "$RUNNER_TEMP/$name-as-is.txt" | sort -u | cut -c1-260 | head -4
+            cd "$RUNNER_TEMP"
           done
-          xcodebuild build -project HabitTracker.xcodeproj -scheme HabitTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd6" SWIFT_VERSION=6 CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/six.txt" 2>&1
-          echo "WN sum swift6_app rc=$? errors=$(grep 'error:' "$RUNNER_TEMP/six.txt" | sort -u | wc -l | xargs)"
-          cd ..
-          swift build -Xswiftc -swift-version -Xswiftc 6 > "$RUNNER_TEMP/core.txt" 2>&1
-          echo "WN sum swift6_core rc=$? errors=$(grep -E 'swift:[0-9]+:[0-9]+: error:' "$RUNNER_TEMP/core.txt" | sort -u | wc -l | xargs)"
-          grep -hE 'swift:[0-9]+:[0-9]+: error:' "$RUNNER_TEMP/six.txt" "$RUNNER_TEMP/core.txt" | sed 's/.*HabitApp/HabitApp/' | sort -u | cut -c1-260 | head -10 | sed 's/^/WN sum /'
           true
   probe:
     runs-on: xenobox-macos-latest
@@ -31,17 +38,20 @@ jobs:
     steps:
       - shell: bash
         run: |
+          set +e
           mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop")])' > Package.swift
-          printf '%s\n' 'public func total() -> Int {' '    let price: Int = "four"' '    return price' '}' > Sources/Shop/Total.swift
-          xcodebuild build -scheme Shop -destination 'generic/platform=iOS Simulator' | xcbeautify --renderer terminal
+          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", targets: [.target(name: "Shop")])' > Package.swift
+          printf '%s\n' 'public func total(_ prices: [Int]) -> Int {' '    let sum: Int = "0"' '    return prices.reduce(sum, +)' '}' > Sources/Shop/Total.swift
+          swift build
+          result=$?
+          for step in {1..1500}; do echo "cleaning up old build folder $step of 1500, nothing to do here"; done
+          exit $result
   tool:
     runs-on: xenobox-macos-latest
     timeout-minutes: 3
     steps:
-      - shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/shop/Sources/Shop" && cd "$RUNNER_TEMP/shop"
-          printf '%s\n' '// swift-tools-version:6.0' 'import PackageDescription' 'let package = Package(name: "Shop", products: [.library(name: "Shop", targets: ["Shop"])], targets: [.target(name: "Shop")])' > Package.swift
-          printf '%s\n' 'public func total() -> Int {' '    let price: Int = "four"' '    return price' '}' > Sources/Shop/Total.swift
-          xcodebuild build -scheme Shop -destination 'generic/platform=iOS Simulator' 2>&1 | tee build.log | xcbeautify --quiet || { grep -E 'error:' build.log | sort -u; exit 1; }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: shop-app
+          path: build/Shop.ipa
+          if-no-files-found: error
